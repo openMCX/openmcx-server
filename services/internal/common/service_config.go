@@ -104,6 +104,11 @@ type MCPTTServiceConfiguration struct {
 	FloorQueueDepth int  `json:"floor_queue_depth,omitempty"`
 	// <fc-timers-counters>, by the timer and counter names of TS 24.380 (t1, t3, ..., c56).
 	FloorTimers map[string]int `json:"fc_timers_counters,omitempty"`
+	// <adhoc-group-call> of the <anyExt> of <on-network> (TS 24.484 clause 8.4.2.1 item 13 d), global element of the
+	// clause 8.4.2.3 schema in the mcpttServiceConfig namespace; semantics clause 8.4.2.7 items 47-50): absent, the
+	// MCPTT client does not set up an ad hoc group call within a pre-established session (TS 24.379 clause
+	// 17.2.2.2.1, first paragraph: "does not exist, or is set to a value of "false"").
+	AdhocGroupCall *AdhocGroupCallConfiguration `json:"adhoc_group_call,omitempty"`
 }
 
 // ------------------------------------------------------------------------------
@@ -120,7 +125,7 @@ type MCVideoServiceConfiguration struct {
 
 // ------------------------------------------------------------------------------
 // AdhocGroupCallConfiguration: <allow-adhoc-group-call-support>, <max-no-participants> and the optional <hang-time>
-// and <max-duration-of-call> (in seconds) of <adhoc-group-call> (TS 24.484 clause 9.4.2.3).
+// and <max-duration-of-call> (in seconds) of <adhoc-group-call> (TS 24.484 clauses 8.4.2.3 MCPTT, 9.4.2.3 MCVideo).
 type AdhocGroupCallConfiguration struct {
 	Allow            bool `json:"allow"`
 	MaxParticipants  int  `json:"max_participants"`
@@ -129,12 +134,30 @@ type AdhocGroupCallConfiguration struct {
 }
 
 // ------------------------------------------------------------------------------
-// TS 24.484 clause 9.4.2.3: the adhoc-group-callType.
+// TS 24.484 clauses 8.4.2.3 and 9.4.2.3: the adhoc-group-callType (the same sequence in both namespaces; the element
+// takes the namespace of the document it is in).
 type adhocGroupCallXML struct {
 	Allow           bool   `xml:"allow-adhoc-group-call-support"`
 	MaxParticipants int    `xml:"max-no-participants"`
 	HangTime        string `xml:"hang-time,omitempty"`
 	MaxDuration     string `xml:"max-duration-of-call,omitempty"`
+}
+
+// ------------------------------------------------------------------------------
+// Helper: the <adhoc-group-call> element of the site's values, nil (not written) when none is set;
+// <max-no-participants> is an xs:positiveInteger.
+func adhocGroupCallElement(adhoc *AdhocGroupCallConfiguration) *adhocGroupCallXML {
+	if adhoc == nil {
+		return nil
+	}
+	out := &adhocGroupCallXML{Allow: adhoc.Allow, MaxParticipants: max(adhoc.MaxParticipants, 1)}
+	if adhoc.HangTimeS > 0 {
+		out.HangTime = durationOf(adhoc.HangTimeS * 1000)
+	}
+	if adhoc.MaxCallDurationS > 0 {
+		out.MaxDuration = durationOf(adhoc.MaxCallDurationS * 1000)
+	}
+	return out
 }
 
 // ------------------------------------------------------------------------------
@@ -408,8 +431,10 @@ type mcpttServiceConfigXML struct {
 			Emergency            resourcePriorityXML      `xml:"emergency-resource-priority"`
 			Imminent             resourcePriorityXML      `xml:"imminent-peril-resource-priority"`
 			Normal               resourcePriorityXML      `xml:"normal-resource-priority"`
-			AnyExt               struct {
-				MaxAuthorizations int `xml:"max-simultaneous-authorizations"`
+			// <anyExt> (item 13): b) <max-simultaneous-authorizations>, d) <adhoc-group-call>.
+			AnyExt struct {
+				MaxAuthorizations int                `xml:"max-simultaneous-authorizations"`
+				AdhocGroupCall    *adhocGroupCallXML `xml:"adhoc-group-call,omitempty"`
 			} `xml:"anyExt"`
 		} `xml:"on-network"`
 	} `xml:"service-configuration-params"`
@@ -497,6 +522,7 @@ func (svc *service) serviceConfigDocument(auid string) ([]byte, string, *documen
 		rp := conf.ResourcePriority
 		on.Emergency, on.Imminent, on.Normal = resourcePriorityElement(rp.Emergency), resourcePriorityElement(rp.Imminent), resourcePriorityElement(rp.Normal)
 		on.AnyExt.MaxAuthorizations = maxSimultaneousAuthorizations
+		on.AnyExt.AdhocGroupCall = adhocGroupCallElement(conf.AdhocGroupCall)
 		on.SignallingProtection = signallingProtectionElement(conf.SignallingProtection)
 		if between := conf.ProtectionBetweenServers; between != nil {
 			on.BetweenServers = serverProtectionElement(serverProtectionXML{AllowSignalling: between.AllowSignalling,
@@ -511,15 +537,7 @@ func (svc *service) serviceConfigDocument(auid string) ([]byte, string, *documen
 		on := &out.Params.OnNetwork
 		on.Emergency, on.Imminent, on.Normal = resourcePriorityElement(rp.Emergency), resourcePriorityElement(rp.Imminent), resourcePriorityElement(rp.Normal)
 		on.AnyExt.MaxAuthorizations = maxSimultaneousAuthorizations
-		if adhoc := conf.AdhocGroupCall; adhoc != nil {
-			on.AnyExt.AdhocGroupCall = &adhocGroupCallXML{Allow: adhoc.Allow, MaxParticipants: max(adhoc.MaxParticipants, 1)}
-			if adhoc.HangTimeS > 0 {
-				on.AnyExt.AdhocGroupCall.HangTime = durationOf(adhoc.HangTimeS * 1000)
-			}
-			if adhoc.MaxCallDurationS > 0 {
-				on.AnyExt.AdhocGroupCall.MaxDuration = durationOf(adhoc.MaxCallDurationS * 1000)
-			}
-		}
+		on.AnyExt.AdhocGroupCall = adhocGroupCallElement(conf.AdhocGroupCall)
 		on.SignallingProtection = signallingProtectionElement(conf.SignallingProtection)
 		if between := conf.ProtectionBetweenServers; between != nil {
 			on.BetweenServers = serverProtectionElement(serverProtectionXML{AllowSignalling: between.AllowSignalling,

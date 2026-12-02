@@ -626,6 +626,31 @@ MediaDescription session_media_keeping_control(const MediaDescription &negotiate
 }
 
 //------------------------------------------------------------------------------
+MediaDescription pre_session_call_offer(const MediaDescription &session, const std::optional<MediaDescription> &entry,
+                                        bool session_implicit) {
+  auto media = session;
+  media.implicit_request = entry ? entry->implicit_request : session_implicit;
+  if (entry && entry->floor_priority) media.floor_priority = entry->floor_priority;
+  if (entry) {
+    media.direction = entry->direction; // TS 24.379 clause 6.2.1 item 2c: an ambient listening call's direction
+    media.control = entry->control;
+    if (!entry->key_mgmt.empty()) media.key_mgmt = entry->key_mgmt;
+    if (entry->control == MediaControl::none || entry->no_floor_control) {
+      media.control = MediaControl::none;
+      media.audio_ssrc = entry->audio_ssrc;
+      media.floor_ssrc = 0;
+      media.granted = media.implicit_request = media.queueing = false;
+      media.granted_audio_ssrc = media.granted_video_ssrc = 0;
+      media.floor_priority.reset();
+      media.reception_priority.reset();
+      media.no_floor_control = media.control_removed = false;
+    }
+  }
+  media.ice.reset();
+  return media;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.380 clause 14.2.7: "mc_floor_ssrc" in an offer only with multiplexing.
 MediaDescription floor_offer_media(MediaDescription local, bool multiplexing) {
   if (local.control == MediaControl::floor && !multiplexing) local.floor_ssrc = 0;

@@ -199,7 +199,7 @@ A group call among users the initiator lists at call time (TS 24.379 clause 17).
 
 ### Ad hoc coverage gaps
 
-End-to-end security is not implemented (the calls are clear) and pre-established ad hoc calls are not in the present edition. See the [full gap table](mcptt/ADHOC_CALL_TEST.md#coverage-gaps). The scenarios run in Docker labs, not on physical devices.
+End-to-end security is not implemented (the calls are clear); ad hoc calls over a pre-established session are originated (TS 24.379 clauses 17.3.2.2.1 and 17.3.4.2.1), their invitees invited on demand. See the [full gap table](mcptt/ADHOC_CALL_TEST.md#coverage-gaps). The scenarios run in Docker labs, not on physical devices.
 
 ## Emergency calls
 

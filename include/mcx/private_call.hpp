@@ -7,6 +7,7 @@
 //
 // Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), RFC 5373.
 #pragma once
+#include "mcx/protocol.hpp"
 #include "mcx/sip.hpp"
 #include "mcx/warning.hpp"
 
@@ -14,7 +15,9 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mcx {
@@ -119,6 +122,28 @@ private_call_passed_service(const std::map<std::string, std::string> &service) {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.3.1.2 step 11 with clause 11.1.1.2.1.1 14C) e) ii) and annex F.1.3 w): what of the caller's
+// MCPTT-Info the INVITE to the called user carries on: the passed service elements above, and the
+// <forwarding-immediate-list> and <forwarding-other-list> the forwarded call's client filled (14C) b) to e)), which the
+// called client and its participating function check (clauses 11.1.9.2.1 1A), 11.1.1.3.2 6) a), 6.3.2.5).
+inline McpttInfo private_call_passed_info(const McpttInfo &caller) {
+  McpttInfo out;
+  out.service = private_call_passed_service(caller.service);
+  out.forwarding_immediate_list = caller.forwarding_immediate_list;
+  out.forwarding_other_list = caller.forwarding_other_list;
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.3.1.2 step 11: adds what private_call_passed_info kept to the MCPTT-Info of the INVITE to the
+// called user.
+inline void add_private_call_passed_info(McpttInfo &invite, const McpttInfo &passed) {
+  invite.service.insert(passed.service.begin(), passed.service.end());
+  invite.forwarding_immediate_list = passed.forwarding_immediate_list;
+  invite.forwarding_other_list = passed.forwarding_other_list;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clause 11.1.1.3.1.1 steps 8 to 12 and 15 a): the originating checks for a first-to-answer call:
 // "first_to_answer" mirrors <allow-request-first-to-answer-call>. On success, targets holds the invitees permitted by
 // the <PrivateCall> list.
@@ -220,5 +245,67 @@ inline PrivateCallDecision authorize_private_callee(const nlohmann::json &policy
   if (!allowed.empty() && !any && std::find(allowed.begin(), allowed.end(), caller) == allowed.end())
     return {403, warning_text(service, Warning::caller_not_permitted)};
   return {};
+}
+
+//------------------------------------------------------------------------------
+// The SIP INFO request of TS 24.379 clause 11.1.6.3.2.3 step 1) a) to c): its header fields and body parts.
+struct InfoRequest {
+  std::vector<SipHeader> headers;
+  std::vector<BodyPart> parts;
+};
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 11.1.6.3.2.3 (the terminating participating function receives the controlling function's SIP BYE
+// request for an ambient listening call of a user with a pre-established session): step 1) applies only "if the SIP
+// BYE request contains an application/vnd.3gpp.mcptt-info+xml MIME body" (nothing otherwise); then the SIP INFO
+// request (RFC 6086) has b) the Info-Package header field "g.3gpp.mcptt-info" (annex J.2.2.4) with the
+// Content-Disposition "Info-Package" (annex J.2.2.7), and c) the contents of the BYE's MIME body: every part of the
+// BYE is copied as it is, so that an XML signature over the MCPTT-Info (TS 24.379 clause 6.6.3) stays with it.
+inline std::optional<InfoRequest> ambient_release_info(const std::vector<BodyPart> &bye_parts,
+                                                       const ServiceProfile &service = mcptt_service) {
+  if (std::none_of(bye_parts.begin(), bye_parts.end(),
+                   [&](const BodyPart &part) { return part.content_type == service.info_mime; }))
+    return std::nullopt;
+  return InfoRequest{
+      {{"Info-Package", std::string(service.feature_tag) + "-info"}, {"Content-Disposition", "Info-Package"}},
+      bye_parts};
+}
+
+//------------------------------------------------------------------------------
+// Whether the controlling function answers the caller of a call with one callee (a private call, not first-to-answer)
+// with the callee's own failure response (its status and Warning) rather than 480 (Temporarily Unavailable):
+//   - a private call: the callee's decline or busy outcome, 480, 486, 488 or 603 (other codes map to 480);
+//   - an ambient listening call: any failure response of the callee's client. The participating and controlling
+//     function procedures (TS 24.379 clauses 11.1.6.3.1.1, 11.1.6.3.2.1, 11.1.6.4.1, 11.1.6.4.2) have no busy
+//     check of their own; the terminating client rejects when occupied (clause 11.1.6.2.1.2 1) a), 2) a) i): "an
+//     appropriate reject code ... and warning texts"), and clause 11.1.6.4.2 "shall forward any other SIP response
+//     that does not contain SDP ... along the signalling path to the originating network".
+inline bool relay_callee_failure(bool ambient, int status) {
+  if (ambient) return status >= 300;
+  return status == 480 || status == 486 || status == 488 || status == 603;
+}
+
+//------------------------------------------------------------------------------
+// Whether the server initiated release of an ambient listening call (TS 24.379 clause 11.1.6.4.3) gives the
+// listened-to user's BYE the <release-reason> too. Clause 11.1.6.4.3 steps 3 and 4 only "generate a SIP BYE" towards
+// the listened-to client and list the <release-reason> for the listening user's BYE; annex F.1.3 19) b) ii) defines
+// "administrator-action" for any "ambient listening call ... released by an MCPTT administrator", and TS 37.579-2
+// test 6.2.16 (table 6.2.16.3.3-7/-8: the SS BYE to the listened-to UE with <release-reason> "administrator-action")
+// expects it. The listened-to client gives no indication either way (clause 11.1.6.2.1.4 2)). So: the
+// administrator's release only; the other reasons stay on the listening user's BYE alone.
+inline bool ambient_listened_to_release(std::string_view reason) { return reason == "administrator-action"; }
+
+//------------------------------------------------------------------------------
+// The MIME bodies of the callee's failure response that go with it to the caller (relay_callee_failure): for an
+// ambient listening call every one but an SDP body (TS 24.379 clause 11.1.6.4.2: "shall forward any other SIP response
+// that does not contain SDP, including any MIME bodies contained therein"); none for a private call (its status and
+// Warning only, as before). An XML signature of the callee's bodies (TS 24.379 clause 6.6.3) is not passed on: it was
+// checked on receipt, and the bodies are signed again for the caller (TS 33.180 clause 9.3).
+inline std::vector<BodyPart> relayed_failure_parts(bool ambient, const std::vector<BodyPart> &parts) {
+  std::vector<BodyPart> relayed;
+  if (!ambient) return relayed;
+  for (const auto &part : parts)
+    if (part.content_type != "application/sdp" && !part.content_type.ends_with("-signed+xml")) relayed.push_back(part);
+  return relayed;
 }
 } // namespace mcx

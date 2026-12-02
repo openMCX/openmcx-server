@@ -254,7 +254,10 @@ DataServer::DataServer(Json cfg, bool disable_tls)
            {},
            {},
            [](std::string_view error) { event("sip_error", {{"reason", error}}); },
-           {}}),
+           {},
+           [this](std::string_view dialog, int status) {
+             pending_.push_back([this, id = std::string(dialog), status] { subscription_ended(id, status); });
+           }}),
       core_address_(resolve_ipv4(cfg_.at("trusted_core"))) {
   service_uri_ = cfg_.at("mcdata").at("service_uri").get<std::string>();
   session_service_ = service_uri_;

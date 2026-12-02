@@ -298,6 +298,7 @@ ReferTo parse_refer_to(std::string_view value) {
     return refer_to;
   }
   const auto headers = address.find('?');
+  if (headers != std::string::npos) refer_to.headers = address.substr(headers + 1);
   const auto [uri, uri_parameters] = first_item(std::string_view(address).substr(0, headers));
   for (const auto &[name, parameter] : parameters(uri_parameters))
     if (name == "method") refer_to.method = parameter;
@@ -436,7 +437,8 @@ BodyPart refer_resource_list_part(const std::vector<ReferEntry> &entries, std::s
 }
 
 //------------------------------------------------------------------------------
-// TS 24.379 clause 10.1.1.3.1.2 conditions 1 to 3 (a call), clause 11.1.3.2.1.2 (method "BYE").
+// TS 24.379 clause 10.1.1.3.1.2 conditions 1 to 3 (a call), clause 11.1.3.2.1.2 (method "BYE"), clause 17.3.2.2.1
+// condition 1 a) and b) (an ad hoc group call by list or by criteria), clause 17.3.4.2.1 (an ad hoc group call rejoin).
 PreEstablishedReferRequest parse_pre_established_refer(const std::vector<SipHeader> &headers,
                                                        const std::vector<BodyPart> &parts) {
   const auto value = header_value(headers, "Refer-To", "r");
@@ -444,18 +446,38 @@ PreEstablishedReferRequest parse_pre_established_refer(const std::vector<SipHead
   const auto refer_to = parse_refer_to(value);
   PreEstablishedReferRequest request;
   if (refer_to.content_id.empty()) {
-    if (!same_token(refer_to.method, "BYE")) invalid("REFER for a pre-established session names no call to start");
-    request.leave = true;
+    if (same_token(refer_to.method, "BYE")) {
+      request.leave = true;
+      request.session_identity = refer_to.uri;
+      return request;
+    }
+    // TS 24.379 clause 17.3.4.2.1 (client: clause 17.2.5.2.1 1) and 2)): the session identity to rejoin, with the
+    // Content-Type and the hname "body" holding the MCPTT-Info in the headers portion of its SIP URI.
+    if (!refer_to.method.empty() || refer_to.headers.empty())
+      invalid("REFER for a pre-established session names no call to start");
+    request.entry = parse_refer_entry_uri(refer_to.uri + "?" + refer_to.headers);
+    if (request.entry.body.empty()) invalid("REFER for a pre-established session names no call to start");
+    request.rejoin = true;
     request.session_identity = refer_to.uri;
     return request;
   }
-  const auto part = std::ranges::find_if(parts, [&](const BodyPart &candidate) {
-    return candidate.content_id == refer_to.content_id && same_token(candidate.content_type, resource_lists_mime);
-  });
-  if (part == parts.end())
-    invalid("REFER Refer-To names no application/resource-lists+xml body: TS 24.379 clause 10.1.1.3.1.2");
-  request.entry_uris = entry_uris(part->body);
-  request.entry = parse_refer_entry_uri(request.entry_uris.front());
+  const auto part = std::ranges::find_if(
+      parts, [&](const BodyPart &candidate) { return candidate.content_id == refer_to.content_id; });
+  if (part == parts.end()) invalid("REFER Refer-To names no body: TS 24.379 clauses 10.1.1.3.1.2 and 17.3.2.2.1");
+  const auto type = lower(trim(std::string_view(part->content_type).substr(0, part->content_type.find(';'))));
+  if (type == resource_lists_mime) {
+    request.entry_uris = entry_uris(part->body);
+    request.entry = parse_refer_entry_uri(request.entry_uris.front());
+    return request;
+  }
+  // TS 24.379 clause 17.3.2.2.1 condition 1 b): "points to an MIME body section which conatins one or more MIME bodies
+  // and Content-Type header filed set to "application/vnd.3gpp.mcptt-info+xml" or set to "multipart/mixed"" (the
+  // MCVideo REFER of TS 24.281 clause 22.3.2.2.1 its own service's information).
+  const bool info = type.starts_with("application/vnd.3gpp.mc") && type.ends_with("-info+xml");
+  if (!info && type != "multipart/mixed")
+    invalid("REFER Refer-To names no resource list or MC service information: TS 24.379 clause 17.3.2.2.1");
+  request.criteria = true;
+  request.referred_parts = info ? std::vector<BodyPart>{*part} : parse_body_parts(part->content_type, part->body);
   return request;
 }
 

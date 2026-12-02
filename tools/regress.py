@@ -224,6 +224,15 @@ LABS = [
         ['pre_established_scenario'],
         ['mcptt', 'pre-established'],
     ),
+    # TS 24.379 clauses 17.3.2.2.1, 17.3.3.2.1 and 17.3.4.2.1: ad hoc group calls over a pre-established session (by
+    # list and by criteria), their release and the rejoin over the session (needs a client with these REFERs).
+    lab(
+        'adhoc-pre-established',
+        'single',
+        ['--pre-established', '--private-call', '--adhoc'],
+        ['adhoc_pre_established_scenario'],
+        ['mcptt', 'pre-established', 'adhoc'],
+    ),
     # TS 24.282 clause 18.3, TS 24.582 clause 12: MCData pre-established sessions set up, modified and released by
     # either side; one-to-one and group standalone SDS and SDS sessions over them by REFER, and communications offered
     # over them (TS 24.282 clause 9.2.5).

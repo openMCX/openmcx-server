@@ -78,6 +78,19 @@ void test_case_insensitive_header_lookup() {
 }
 
 //------------------------------------------------------------------------------
+// RFC 6665 section 4.2.2: the responses to a NOTIFY that remove the subscription (404, 405, 410, 416, 480-485, 489,
+// 501, 604, and 408 as a transaction timeout); 2xx, provisional and transaction-only failures (RFC 5057 section 5.1)
+// leave it.
+void test_notify_failure_ends_subscription() {
+  for (const int status : {404, 405, 408, 410, 416, 480, 481, 482, 483, 484, 485, 489, 501, 604})
+    check(mcx::notify_failure_ends_subscription(status),
+          "a NOTIFY answered " + std::to_string(status) + " removes the subscription");
+  for (const int status : {100, 180, 200, 202, 204, 300, 400, 401, 403, 407, 415, 486, 488, 491, 500, 503, 504, 603})
+    check(!mcx::notify_failure_ends_subscription(status),
+          "a NOTIFY answered " + std::to_string(status) + " keeps the subscription");
+}
+
+//------------------------------------------------------------------------------
 // SipEngine configuration: TLS with peer certificate verification is required (a debug-only TCP configuration
 // with plain sip: core URI is still accepted), a runtime identity is required, and digest credentials are either
 // both set or both absent (trusted server).
@@ -388,7 +401,9 @@ void run_subscribe_server(const std::string &directory) {
   bool received = false;
   std::vector<std::string> subscriptions;
   int rejected = 0;
+  std::vector<std::pair<std::string, int>> ended;
   mcx::SipCallbacks callbacks;
+  callbacks.on_subscription_ended = [&](std::string_view dialog, int status) { ended.emplace_back(dialog, status); };
   callbacks.on_request = [&](const mcx::SipMessage &message) {
     received = message.method == "SUBSCRIBE" && mcx::get_header(message.headers, "Event") == "presence" &&
                message.content_type == "application/vnd.3gpp.mcptt-info+xml" && message.body == "<mcptt-info/>" &&
@@ -445,6 +460,34 @@ void run_subscribe_server(const std::string &directory) {
   for (int iteration = 0; iteration < 500 && rejected < 3; ++iteration) engine.poll(std::chrono::milliseconds(10));
   check(rejected == 3, "server rejects repeated invalid subscriptions");
   check(engine.subscription_count() == 0, "rejected subscriptions retain no server dialog");
+  check(ended.empty(), "answered and terminating NOTIFYs report no failed subscription");
+  // RFC 6665 section 4.2.2 (RFC 6665 section 4.1.3 on the subscriber's side): a subscriber that no longer knows the
+  // subscription (a restarted client) answers 481; the notifier removes it, and no further NOTIFY goes on it.
+  for (int iteration = 0; iteration < 500 && subscriptions.size() < 4; ++iteration)
+    engine.poll(std::chrono::milliseconds(10));
+  check(subscriptions.size() == 4, "server receives the subscription its subscriber then forgets");
+  if (subscriptions.size() == 4) {
+    const auto dialog = subscriptions[3];
+    check(engine.subscription_count() == 1, "the forgotten subscription is held until a NOTIFY fails");
+    int refused_status = 0;
+    engine.notify(dialog, "presence", "active;expires=3600", "application/pidf+xml", "<presence version=\"4\"/>", {},
+                  [&](const mcx::SipResponse &response) { refused_status = response.status_code; });
+    for (int iteration = 0; iteration < 500 && refused_status == 0; ++iteration)
+      engine.poll(std::chrono::milliseconds(10));
+    check(refused_status == 481, "the NOTIFY of a forgotten subscription is answered 481");
+    check(engine.subscription_count() == 0, "a NOTIFY answered 481 removes the subscription dialog");
+    check(ended.size() == 1 && ended[0].first == dialog && ended[0].second == 481,
+          "the application is told the subscription ended with 481");
+    bool refused_again = false;
+    try {
+      engine.notify(dialog, "presence", "active;expires=3600", "application/pidf+xml", "<presence version=\"5\"/>");
+    } catch (const std::invalid_argument &) {
+      refused_again = true;
+    }
+    check(refused_again, "no NOTIFY is sent on a subscription removed after 481");
+  }
+  // The subscriber's last check: no further NOTIFY reaches it.
+  for (int iteration = 0; iteration < 150; ++iteration) engine.poll(std::chrono::milliseconds(10));
   engine.stop();
 }
 
@@ -455,9 +498,19 @@ void run_subscribe_server(const std::string &directory) {
 void run_subscribe_client(const std::string &directory) {
   int final_status = 0;
   int notify_count = 0;
+  int forgotten_notifies = 0;
+  bool forgotten = false;
   std::string expected_dialog;
   mcx::SipCallbacks callbacks;
   callbacks.on_request = [&](const mcx::SipMessage &message) {
+    if (forgotten && message.method == "NOTIFY") {
+      // As a restarted client (RFC 6665 section 4.1.3): no subscription matches, 481.
+      ++forgotten_notifies;
+      mcx::SipResponse response;
+      response.status_code = 481;
+      response.reason = "Subscription does not exist";
+      return response;
+    }
     const int expected_version = notify_count + 1;
     const bool valid = message.method == "NOTIFY" && message.dialog_id == expected_dialog &&
                        mcx::get_header(message.headers, "Event") == "presence" &&
@@ -508,6 +561,18 @@ void run_subscribe_client(const std::string &directory) {
     check(final_status == 400, "initial SUBSCRIBE rejection delivered to caller");
     check(engine.subscription_count() == 0, "failed initial SUBSCRIBE releases client dialog");
   }
+  // A subscription this side then forgets: its NOTIFYs are answered 481, and the notifier sends no second one.
+  final_status = 0;
+  forgotten = true;
+  (void)engine.subscribe((std::getenv("OPENMCX_SIP_TEST_TCP") ? "sip:service@127.0.0.1:15061;transport=tcp"
+                                                              : "sips:service@127.0.0.1:15061"),
+                         "presence", 3600, {}, [&](const mcx::SipResponse &response) { final_status = response.status_code; },
+                         "application/vnd.3gpp.mcptt-info+xml", "<mcptt-info/>");
+  for (int iteration = 0; iteration < 500 && (final_status == 0 || forgotten_notifies == 0); ++iteration)
+    engine.poll(std::chrono::milliseconds(10));
+  check(final_status == 200 && forgotten_notifies == 1, "the forgotten subscription's NOTIFY is answered 481");
+  for (int iteration = 0; iteration < 100; ++iteration) engine.poll(std::chrono::milliseconds(10));
+  check(forgotten_notifies == 1, "the notifier sends no NOTIFY after the 481");
   engine.stop();
 }
 
@@ -589,6 +654,18 @@ void run_call_server(const std::string &directory) {
       }
       check(message.body == "<client/>" && message.content_type == "application/test+xml",
             "established request preserves client MIME body");
+      if (mcx::get_header(message.headers, "X-Test-Defer") == "now") {
+        // RFC 3261 section 8.2.6: the application answers the request it defers while still handling it (as the
+        // participating function answers a REFER whose INVITE is refused at once, TS 24.379 clause 17.3.2.2.1).
+        mcx::SipResponse now;
+        now.status_code = 404;
+        now.body = "<deferred/>";
+        now.content_type = "application/test+xml";
+        now.headers = {{"X-Test-Deferred", "yes"}};
+        server_engine->respond(message.transaction_id, now);
+        response.deferred = true;
+        return response;
+      }
       if (!mcx::get_header(message.headers, "X-Test-Defer").empty()) {
         check(!message.transaction_id.empty(), "request carries a deferral handle");
         ++deferred_requests;
@@ -902,6 +979,16 @@ void run_call_client(const std::string &directory) {
     engine.poll(std::chrono::milliseconds(10));
   check(deferred_message == 202 && deferred_info == 202 && deferred_change == 200,
         "explicitly routed MESSAGE, INFO and re-INVITE receive deferred responses");
+  int answered_while_handled = 0;
+  auto now_headers = route;
+  now_headers.push_back({"X-Test-Defer", "now"});
+  engine.request("MESSAGE", target, "application/test+xml", "<client/>", now_headers,
+                 deferred_reply(answered_while_handled));
+  for (int iteration = 0; iteration < 500 && !answered_while_handled; ++iteration)
+    engine.poll(std::chrono::milliseconds(10));
+  check(answered_while_handled == 404,
+        "a deferred request answered while its handler runs gets that response, status=" +
+            std::to_string(answered_while_handled));
   // RFC 3311: the server's UPDATE, answered by the engine; the application sees the new remote media.
   const int media_before = media_updates;
   int update_request = 0;
@@ -1288,6 +1375,7 @@ int main() {
     return failures == 0 ? 0 : 1;
   }
   test_case_insensitive_header_lookup();
+  test_notify_failure_ends_subscription();
   test_tls_and_identity_configuration_are_required();
   test_native_mutual_tls_request_callbacks_when_configured();
   test_request_on_wire_at_return();

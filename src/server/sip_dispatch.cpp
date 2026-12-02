@@ -9,6 +9,8 @@
 
 #include "server.hpp"
 
+#include "mcx/remote_floor.hpp"
+
 namespace mcx {
 
 //------------------------------------------------------------------------------
@@ -76,6 +78,10 @@ SipResponse McServer::incoming(const SipMessage &message) {
       const auto found = legs_.find(message.dialog_id);
       const auto *owner = found == legs_.end() ? nullptr : by_id(found->second->user);
       if (!owner || owner->sip != message.from_uri) response.status_code = 481;
+      // TS 24.379 clause 6.3.3.2.4 3A): the Reason "User requested release" (client clause 17.2.3.1.1) of an ad hoc
+      // group call's participant, judged when its leg leaves the call (release_departed_leg).
+      else if (adhoc_release_requested(get_header(message.headers, "Reason")))
+        found->second->release_requested = true;
       return response;
     }
     // TS 24.379 clause 13.2.4.1: a location information report from a local client.
@@ -1212,9 +1218,9 @@ void McServer::affiliation_publish(const SipMessage &message, User &user, SipRes
 //------------------------------------------------------------------------------
 // SIP MESSAGE from a served user: an MBMS listening status (TS 24.379 clause 14.2.3), regroup (TS 24.379 clause
 // 16), private call services (TS 24.379 clauses 11.1.5 to 11.1.9), functional alias binding (TS 24.379 clause
-// 9A.4), ad hoc alerts (TS 24.379 clause 12.1A), group emergency alerts (TS 24.379 clause 12.1.3) and the cancel of a
-// group's in-progress imminent peril state (TS 24.379 clause 10.1.6); a request for a function controlled elsewhere
-// is passed on.
+// 9A.4), ad hoc alerts (TS 24.379 clause 12.1A), group emergency alerts (TS 24.379 clause 12.1.3), the cancel of a
+// group's in-progress imminent peril state (TS 24.379 clause 10.1.6) and the emergency remote floor request trigger
+// (TS 24.379 clause 18); a request for a function controlled elsewhere is passed on.
 void McServer::user_message(const SipMessage &message, User &user, SipResponse &response) {
   // TS 24.379 clause 14.2.3: a listening status report for the IP multicast profile (src/server/multicast.cpp).
   if (const auto usage = mbms_usage_part(message)) {
@@ -1233,7 +1239,20 @@ void McServer::user_message(const SipMessage &message, User &user, SipResponse &
     response = negotiated_affiliation(message, user.id, info, {});
     return;
   }
+  // TS 24.379 clause 18.1.2.1 step 4: the requester's authorisation is checked before the trigger goes to a
+  // controlling function elsewhere (remote_floor_trigger checks it for a trigger controlled here).
+  const bool remote_floor = svc_.service == Service::mcptt && is_remote_floor_trigger(info);
+  if (remote_floor && user.peer.empty() && !user_profile(user.id).value("trigger_remote_floor_request", false)) {
+    response.status_code = 403;
+    response.headers = {{"Warning", warning_value(warn(Warning::remote_floor_not_authorised))}};
+    return;
+  }
   if (user.peer.empty() && message_to_controller(message, user, info, response)) return;
+  // TS 24.379 clause 18: an emergency remote floor request trigger (private_services.cpp).
+  if (remote_floor) {
+    response = remote_floor_trigger(message, user, info);
+    return;
+  }
   if (info.adhoc_alert) {
     response = adhoc_alert_message(message, user, info);
     return;
@@ -1318,18 +1337,25 @@ void McServer::group_alert_message(const SipMessage &message, User &user, McpttI
   }
   std::optional<McpttInfo> correction;
   if (!validate_priority(message, user, profile, info, response, correction, true)) return;
+  // TS 24.379 clause 12.1.3.1 steps 3) and 3a): whether a call is ongoing on the group decides between clauses
+  // 12.1.3.2 and 12.1.3.3, and so the receipt (priority_receipt_info).
+  const auto session = sessions_.find(info.request_uri);
+  const bool call_ongoing = session != sessions_.end() && session->second && !session_legs(*session->second).empty();
   apply_priority(info.request_uri, user.id, info, profile, message_location(message));
-  schedule([this, info, id = user.id] {
+  // Whether the sender, an affiliated member, is told too (priority_fanout_tells_sender): joined is having a leg in
+  // the call on the group.
+  const bool tell_sender =
+      priority_fanout_tells_sender(info, call_ongoing && has_leg(*session->second, user.id));
+  schedule([this, info, id = user.id, call_ongoing, tell_sender] {
     // An imminent peril state cancel (TS 24.379 clause 10.1.6.4.1.1 steps 4 to 6) is a state change, like an
     // emergency one: each affiliated member is told, a participant of a call on the group in its dialog.
-    priority_fanout(info.request_uri, id, info, !info.emergency && !info.imminent_peril);
+    priority_fanout(info.request_uri, id, info, !info.emergency && !info.imminent_peril, EmergencyChange::none,
+                    tell_sender);
+    // TS 24.379 clauses 12.1.3.1 4) b) v), 12.1.3.2 2) g) to j), 12.1.3.3 2) g) to j) (clause 6.3.3.1.20), and the
+    // originator's own notification of clause 10.1.6.4.1.1 6).
     if (auto *target = by_id(id)) {
-      auto receipt = info;
-      receipt.calling_group = info.request_uri;
-      receipt.calling_user = id;
-      if (info.alert) receipt.alert_received = true;
-      if (info.emergency) receipt.emergency_received = true;
-      priority_message(*target, receipt);
+      const bool receipt = info.alert || info.emergency;
+      priority_message(*target, priority_receipt_info(info, info.request_uri, id, call_ongoing), receipt);
     }
   });
 }

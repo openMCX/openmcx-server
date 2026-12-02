@@ -174,9 +174,11 @@ std::vector<BodyPart> McServer::priority_parts(const McpttInfo &request, const P
 //------------------------------------------------------------------------------
 // TS 24.379 clause 6.3.3.1.11: a SIP MESSAGE notifying a member of the in-progress emergency or imminent
 // peril state or of an emergency alert.
-void McServer::priority_message(User &target, McpttInfo info) {
+// A receipt (TS 24.379 clause 6.3.3.1.20, priority_receipt_info) carries the MCPTT information only: the <mc-org> and
+// location of clause 6.3.3.1.12 belong to the notification of an alert to the other members.
+void McServer::priority_message(User &target, McpttInfo info, bool receipt) {
   info.request_uri = target.id;
-  const auto [type, body] = message_body(priority_parts(info), "mcx-" + random_id());
+  const auto [type, body] = message_body(receipt ? service_parts(info) : priority_parts(info), "mcx-" + random_id());
   sip_.request("MESSAGE", target.sip, type, body,
                user_route(target, {{"P-Asserted-Service", svc_.icsi},
                                    {"Accept-Contact", feature_accept()},
@@ -236,9 +238,12 @@ void McServer::send_priority_notification(const std::shared_ptr<Leg> &leg) {
 // in-progress emergency state (new_state, step 6 d)), the participants learn of it from the re-INVITE and the others
 // from one MESSAGE carrying the emergency and the alert indication; when the group is already in that state and
 // another user indicates an emergency (additional, step 6 c)), every other affiliated member gets that MESSAGE and
-// nothing else.
+// nothing else. The sender gets the MESSAGE as well only when tell_sender (priority_fanout_tells_sender: a cancellation
+// by SIP MESSAGE whose clause, 12.1.3.2 2) c) or 1) b) iv) and 2) d) iv), or 12.1.3.3, names every affiliated
+// member); it is never re-INVITEd (clause 12.1.3.2 1) b) iii) and 2) d) iii): "the other affiliated and joined
+// members").
 void McServer::priority_fanout(const std::string &group, const std::string &sender, McpttInfo change, bool alert_only,
-                               EmergencyChange emergency) {
+                               EmergencyChange emergency, bool tell_sender) {
   change.calling_group = group;
   change.calling_user = sender;
   change.broadcast.reset(); // state notifications describe priority, not the call type
@@ -255,8 +260,10 @@ void McServer::priority_fanout(const std::string &group, const std::string &send
       if (target.id != sender) priority_message(target, change);
       continue;
     }
-    // Alert state is per originator and independent of call-state coalescing.
-    if (target.id != sender && !alert_only && change.alert && emergency == EmergencyChange::none) {
+    // Alert state is per originator and independent of call-state coalescing; not with an emergency state
+    // cancellation, whose notifications carry the alert cancellation (separate_alert_notification).
+    if (target.id != sender && !alert_only && separate_alert_notification(change) &&
+        emergency == EmergencyChange::none) {
       auto alert = change;
       alert.emergency.reset();
       alert.imminent_peril.reset();
@@ -290,7 +297,8 @@ void McServer::priority_fanout(const std::string &group, const std::string &send
         send_priority_notification(leg);
       }
     // A chat member being invited into the priority call learns the state from that INVITE.
-    if (!participating && target.id != sender && !(session && session->chat && has_leg(*session, target.id)))
+    if (!participating && (target.id != sender || tell_sender) &&
+        !(session && session->chat && has_leg(*session, target.id)))
       priority_message(target, change);
   }
 }
@@ -339,7 +347,7 @@ bool McServer::validate_priority(const SipMessage &message, const User &user, co
   };
   const auto location = message_location(message);
   if (info.alert == true && !location)
-    return reject(warn(Warning::function_not_allowed, "emergency alert requires CurrentCoordinate location"));
+    return reject(warn(Warning::function_not_allowed, "emergency alert requires an Emergency location report"));
 
   // Broadcast is a call-setup indication; an alert MESSAGE never carries it. An
   // emergency or imminent-peril broadcast group call is allowed (local policy,

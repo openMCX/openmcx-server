@@ -3,12 +3,14 @@
 //
 
 // Private call and group services relayed by SIP MESSAGE: private call call-back, remotely initiated private and
-// group calls, private call transfer and forwarding, and remote change of the selected group (member functions of
-// McServer).
+// group calls, private call transfer and forwarding, remote change of the selected group and the emergency remote
+// floor request trigger (member functions of McServer).
 //
 // Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.229.
 
 #include "server.hpp"
+
+#include "mcx/remote_floor.hpp"
 
 namespace mcx {
 
@@ -250,6 +252,100 @@ SipResponse McServer::private_service_message(const SipMessage &message, const U
   relay_service_message(*recipient, info);
   event("private_service_relayed", {{"user_id", user.id}, {"target", target}, {"type", service_type}});
   response.status_code = 200;
+  return response;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 18.1.2.2 step 7 and annex G: the server's view of a client's MCPTT emergency state: its user has an
+// outstanding emergency group call or emergency alert on a group (clauses 10.1.1.4.x, 12.1.3.1), or an emergency
+// private call of its own (clause 11.1.1.4.3), not cancelled since.
+bool McServer::in_emergency_state(const std::string &id) const {
+  for (const auto &[group, state] : priorities_)
+    if ((state.emergency && state.emergency_users.contains(id)) || state.alerts.contains(id)) return true;
+  for (const auto &[key, session] : sessions_)
+    if (session && session->private_call && session->priority.emergency && session->priority.emergency_users.contains(id))
+      return true;
+  return false;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 18.1.2.2 steps 5 and 6: whether the trigger targets an ongoing emergency call: the group's call
+// with its in-progress emergency state set, or an emergency private call between the target and the requester.
+bool McServer::remote_floor_call_ongoing(const std::string &group, const std::string &target,
+                                         const std::string &requester) {
+  if (!group.empty()) {
+    const auto state = priorities_.find(group);
+    const auto session = sessions_.find(group);
+    return state != priorities_.end() && state->second.emergency && session != sessions_.end() && session->second &&
+           !session_legs(*session->second).empty();
+  }
+  for (const auto &[key, session] : sessions_)
+    if (session && session->private_call && session->ambient.empty() && session->priority.emergency &&
+        has_leg(*session, target) && has_leg(*session, requester))
+      return true;
+  return false;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 18.1.2.1 (originating participating function), 18.1.3 (controlling function) and 18.1.2.2
+// (terminating participating function), combined: an emergency remote floor request trigger from a served user goes,
+// after the checks of each, to the client of the user listed in its resource list (clause 6.3.2.2.11), and that
+// client's final response goes back to the requester (answered later: `response.deferred`).
+SipResponse McServer::remote_floor_trigger(const SipMessage &message, const User &user, const McpttInfo &info) {
+  SipResponse response;
+  const auto reject = [&](int status, const std::string &warning) {
+    response.status_code = status;
+    if (!warning.empty()) response.headers = {{"Warning", warning_value(warning)}};
+    event("remote_floor_trigger_rejected", {{"user_id", user.id}, {"status", status}, {"warning", warning}});
+    return response;
+  };
+  // TS 24.379 clause 18.1.1.1 2) b) and f): the MCPTT ICSI, to this participating function's PSI; TS 24.379 clause
+  // 18.1.2.1 step 4: <allow-trigger-remote-floor-request> of the requester's user profile (TS 24.484 clause 8.3.2.7).
+  // A trigger from a peer function was checked by the requester's participating function.
+  if (user.peer.empty()) {
+    if (!accepts_mcptt(message) || message.request_uri != cfg_.at(svc_.name).at("service_uri").get<std::string>())
+      return reject(403, "");
+    if (!user_profile(user.id).value("trigger_remote_floor_request", false))
+      return reject(403, warn(Warning::remote_floor_not_authorised));
+  }
+  // TS 24.379 clause 18.1.1.1 2) e) and clause 18.1.3 step 6) b): the targeted user, the single entry of the list.
+  std::string target;
+  for (const auto &part : message.parts)
+    if (part.content_type == resource_lists_mime) {
+      try {
+        if (!target.empty()) throw std::runtime_error("several resource lists");
+        target = parse_private_call_target(part.body);
+      } catch (const std::exception &) {
+        return reject(403, warn(Warning::called_party_unknown));
+      }
+    }
+  if (target.empty()) return reject(403, warn(Warning::called_party_unknown));
+  // TS 24.379 clause 18.1.2.2 steps 2 and 3: the binding of the targeted MCPTT ID.
+  const auto *recipient = by_id(target);
+  if (!recipient || recipient->expires <= std::time(nullptr)) return reject(404, "");
+  // TS 24.379 clause 18.1.2.2 steps 4 to 7.
+  const auto &group = info.request_uri;
+  if (const auto refusal = remote_floor_refusal(!group.empty(), remote_floor_call_ongoing(group, target, user.id),
+                                                in_emergency_state(target)))
+    return reject(403, warn(*refusal));
+
+  // TS 24.379 clause 18.1.2.2 steps 9 to 12 (clause 6.3.2.2.11): the SIP MESSAGE to the target's client, and its
+  // final response back to the requester (clauses 18.1.2.2, 18.1.3 and 18.1.2.1 on the response).
+  const auto out = remote_floor_trigger_out(info, user.id, target);
+  sip_.request("MESSAGE", recipient->sip, svc_.info_mime, service_info_xml_(out),
+               user_route(*recipient, {{"P-Asserted-Service", svc_.icsi},
+                                       {"Accept-Contact", feature_accept()},
+                                       {"Accept-Contact", icsi_accept()}}),
+               [this, transaction = message.transaction_id, id = user.id, target](const SipResponse &answer) {
+                 if (answer.status_code < 200) return;
+                 schedule([this, transaction, id, target, answer] {
+                   sip_.respond(transaction, remote_floor_reply(answer));
+                   event("remote_floor_trigger_answered",
+                         {{"user_id", id}, {"target", target}, {"status", answer.status_code}});
+                 });
+               });
+  event("remote_floor_trigger_relayed", {{"user_id", user.id}, {"target", target}, {"group", group}});
+  response.deferred = true;
   return response;
 }
 

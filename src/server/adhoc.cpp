@@ -275,6 +275,7 @@ std::shared_ptr<McServer::Session> McServer::make_adhoc_session(const User &user
   session->criteria = alert_group ? std::string{} : info.participant_criteria;
   if (has_criteria) session->criteria_matches = {invitees.begin(), invitees.end()};
   session->participant_aliases = via_alias; // reused for the called alias per invitee
+  session->used_priority = info.user_requested_priority; // TS 24.379 clause 17.4.2.2 step 14C, not modified
   session->broadcast = info.broadcast.value_or(false);
   if (!info.functional_alias.empty() && functional_alias_active(info.functional_alias, user.id))
     session->initiator_alias = info.functional_alias;
@@ -397,6 +398,9 @@ SipResponse McServer::adhoc_invite(const SipMessage &message, const User &user, 
   // TS 24.379 clause 17.4.2.2 (on the invitee's 200 (OK) or 183, step 4 b) / 5 b); TS 24.281 clause 22.4.2.2): with
   // end-to-end security, the preconfigured group identity of step 11.
   answer.preconfigured_group_id = session->security_group;
+  // TS 24.379 clause 17.4.2.2 (on the invitee's 200 (OK), step 4 d)): the <used-priority> of step 14C when the INVITE
+  // had a <user-requested-priority>.
+  answer.used_priority = session->used_priority;
   if (session->broadcast) answer.broadcast = true;
   response.parts = service_parts(answer);
   response.headers = priority_headers(cfg_.at(svc_.name), priority);
@@ -460,6 +464,8 @@ void McServer::invite_adhoc_member(const std::shared_ptr<Session> &session, cons
   // (TS 24.281 clause 22.4.2.1.1 step 4 c)); step 5: the offer follows the caller's, protected media included.
   info.preconfigured_group_id = session->security_group;
   info.functional_alias = session->initiator_alias;
+  // Step 4 f): the <user-requested-priority> of the initiator's INVITE as <used-priority> (step 14C).
+  info.used_priority = session->used_priority;
   if (session->participant_aliases.contains(id)) info.called_functional_alias = session->participant_aliases.at(id);
   if (session->broadcast) info.broadcast = true;
   if (session->priority.emergency)
@@ -661,16 +667,25 @@ SipResponse McServer::adhoc_modify(const SipMessage &message, const User &user, 
 //------------------------------------------------------------------------------
 // TS 24.379 clause 12.1A.3.3 steps 1 and 2: the SIP MESSAGE to one user with the ad hoc group emergency alert
 // (<adhoc-alert-ind> "true") or its withdrawal ("false").
+// A cancellation (canceller set) is the notification of clause 12.1A.3.2 step 4 d) (adhoc_alert_cancel_info): the
+// canceller as <mcptt-calling-user-id> and the request's <originated-by>.
 void McServer::send_adhoc_alert(const AdhocAlert &alert, const std::string &group, const std::string &target,
-                                bool active) {
+                                bool active, const std::string &canceller, const std::string &originated_by) {
   auto *user = by_id(target);
   if (!user || user->expires <= std::time(nullptr)) return;
   McpttInfo info;
-  info.request_uri = target;
-  info.calling_user = alert.initiator;
-  info.calling_group = group;
-  info.adhoc_alert = active;
-  info.participant_criteria = alert.criteria;
+  if (!active && !canceller.empty()) {
+    info = adhoc_alert_cancel_info(group, target, canceller, originated_by, alert.criteria);
+  } else {
+    info.request_uri = target;
+    info.calling_user = alert.initiator;
+    info.calling_group = group;
+    info.adhoc_alert = active;
+    info.participant_criteria = alert.criteria;
+  }
+  // TS 24.379 clause 12.1A.3.3 1) d): to a user meeting the criteria, the <used-priority> (the original request's
+  // <user-requested-priority>).
+  if (active) info.used_priority = alert.used_priority;
   // TS 24.379 clause 6.3.3.1.23 steps 3 and 4: the <mc-org> of the alert's originator (the system's organisation).
   if (active) info.organization = service_config_.value("organization", std::string{});
   auto parts = service_parts(info);
@@ -699,11 +714,9 @@ void McServer::update_adhoc_alert(const std::string &group) {
     event("adhoc_alert_criteria_failed", {{"group_id", group}, {"reason", error.what()}});
     return;
   }
-  for (const auto &id : now)
-    if (!alert.matching.contains(id) && alert.recipients.insert(id).second) send_adhoc_alert(alert, group, id, true);
-  for (const auto &id : alert.matching)
-    if (!now.contains(id) && alert.recipients.erase(id)) send_adhoc_alert(alert, group, id, false);
-  alert.matching = std::move(now);
+  const auto changes = rematch_adhoc_alert(alert.recipients, alert.matching, std::move(now));
+  for (const auto &id : changes.alerted) send_adhoc_alert(alert, group, id, true);
+  for (const auto &id : changes.withdrawn) send_adhoc_alert(alert, group, id, false);
 }
 
 //------------------------------------------------------------------------------
@@ -733,8 +746,12 @@ void McServer::adhoc_alert_joined(const std::string &group, const std::string &i
 }
 
 //------------------------------------------------------------------------------
-// TS 24.379 clauses 12.1A.3.1 and 12.1A.3.2: ad hoc group emergency alert and its cancellation.
+// TS 24.379 clauses 12.1A.3.1 and 12.1A.3.2: ad hoc group emergency alert and its cancellation; a participant
+// criteria modification of an outstanding alert (<req-type>, clause 12.1A.1.5 step 4 c) ii)) is handled by
+// adhoc_alert_modify (clause 12.1A.3.7).
 SipResponse McServer::adhoc_alert_message(const SipMessage &message, const User &user, const McpttInfo &info) {
+  if (adhoc_alert_request(*info.adhoc_alert, info.service) == AdhocAlertRequest::modification)
+    return adhoc_alert_modify(message, user, info);
   SipResponse response;
   const auto reject = [&](int status, const std::string &warning) {
     response.status_code = status;
@@ -761,8 +778,9 @@ SipResponse McServer::adhoc_alert_message(const SipMessage &message, const User 
       return reject(403, warn(Warning::adhoc_participants_unknown));
     }
     const auto group = adhoc_group_identity();
-    AdhocAlert alert{user.id,       user.client, info.participant_criteria, {}, {}, message_location(message),
-                     monotonic_ms()};
+    // TS 24.379 clauses 12.1A.3.1 3) e) iii) D) and 12.1A.3.3 1) d): the request's <user-requested-priority>.
+    AdhocAlert alert{user.id,        user.client, info.participant_criteria, {}, {}, message_location(message),
+                     monotonic_ms(), info.user_requested_priority};
     adhoc_alerts_[group] = alert;
     update_adhoc_alert(group);
     if (adhoc_alerts_.at(group).recipients.empty()) {
@@ -784,13 +802,27 @@ SipResponse McServer::adhoc_alert_message(const SipMessage &message, const User 
           {{"user_id", user.id}, {"group_id", group}, {"recipients", adhoc_alerts_.at(group).recipients}});
     return response;
   }
+  // Step 3 with clause 6.3.3.1.13.9: the calling user's <allow-cancel-adhoc-group-emergency-alert> alone decides, for
+  // its own alert or (with <originated-by>) another user's; unauthorised: 403 with <adhoc-alert-ind> "true".
   if (!policy.is_object() || !policy.value("alert_cancel", false))
     return reject(403, warn(Warning::function_not_allowed,
                             "user authorisation: adhoc group emergency alert cancellation not authorized"));
+  // Step 4: the alert named by its ad hoc group identity, the outstanding alert of the user <originated-by> names or
+  // of the sender (steps 4 b) and 4 c)); the clause names no response for an unknown one: 404.
   auto found = adhoc_alerts_.find(info.request_uri);
-  if (found == adhoc_alerts_.end() || found->second.initiator != user.id) return reject(404, "");
-  for (const auto &id : found->second.recipients) send_adhoc_alert(found->second, found->first, id, false);
-  event("adhoc_alert_cancelled", {{"user_id", user.id}, {"group_id", found->first}});
+  const auto notified = found == adhoc_alerts_.end() ? std::nullopt
+                                                     : adhoc_alert_cancel_notified(found->second.initiator,
+                                                                                   found->second.recipients, user.id,
+                                                                                   info.originated_by);
+  if (!notified) return reject(404, "");
+  // Step 4 d): every member of the ad hoc group (the canceller too when a member), with the canceller as
+  // <mcptt-calling-user-id> and the request's <originated-by>.
+  for (const auto &id : *notified)
+    send_adhoc_alert(found->second, found->first, id, false, user.id, info.originated_by);
+  event("adhoc_alert_cancelled", {{"user_id", user.id},
+                                  {"group_id", found->first},
+                                  {"originated_by", info.originated_by},
+                                  {"notified", *notified}});
 
   // TS 24.379 clause 12.1A.3.2 step 4 g) (TS 24.281 clause 12.1A.3.2 step 4 g)): after the 200 (OK), confirm
   // receipt of the cancellation to the originator, with the client ID of the request.
@@ -803,22 +835,89 @@ SipResponse McServer::adhoc_alert_message(const SipMessage &message, const User 
 }
 
 //------------------------------------------------------------------------------
-// TS 24.379 clauses 12.1A.3.1 step 3e and 12.1A.3.2 step 4 g) with clause 6.3.3.1.20: the SIP MESSAGE to the
-// originator confirming receipt of the ad hoc group emergency alert (<adhoc-alert-ind> "true") or of its
-// cancellation ("false"), with <adhoc-alert-ind-rcvd> "true" and the ad hoc group identity.
+// TS 24.379 clause 12.1A.3.7 (TS 24.281 clause 12.1A.3.5): "SIP MESSAGE request to modify participant criteria for ad
+// hoc group emergency alert to controlling MCPTT function", the request of clause 12.1A.1.5 (<adhoc-alert-ind> "true",
+// <req-type> "ad-hoc-emergency-alert-participant-criteria-modification", <mcptt-request-uri> the ad hoc group
+// identity, the new <call-participants-criterias>). The outstanding alert keeps its ad hoc group identity; its
+// participants are determined anew and those newly meeting the criteria alerted, those no longer meeting them
+// withdrawn (steps 3a and 5); 200 (OK) (steps 3b, 3c); the alert stays cached (step 3d); the originator is sent the
+// participant criteria modification response (steps 3e and 4).
+SipResponse McServer::adhoc_alert_modify(const SipMessage &message, const User &user, const McpttInfo &info) {
+  SipResponse response;
+  // A refusal leaves the alert as it was, so it carries no <adhoc-alert-ind> (clause 12.1A.3.7 names no body).
+  const auto reject = [&](int status, const std::string &warning) {
+    response.status_code = status;
+    if (!warning.empty()) response.headers = {{"Warning", warning_value(warning)}};
+    event("adhoc_alert_modify_rejected", {{"user_id", user.id}, {"status", status}, {"warning", warning}});
+    return response;
+  };
+  // Step 2: 403 without the service's g.3gpp.icsi-ref in Accept-Contact. The client ID is the one the receipt carries
+  // (step 3e i)); the Request-URI is the controlling function's PSI (clause 12.1A.2.7 step 7), as for an alert.
+  if (info.client_id != user.client || !accepts_mcptt(message) ||
+      message.request_uri != cfg_.at(svc_.name).at("service_uri").get<std::string>())
+    return reject(403, "");
+  // Clause 12.1A.2.7 step 5: "check whether the user is authorized to modify participant criteria". TS 24.484 has no
+  // element of its own for an alert's criteria (<allow-to-modify-adhoc-group-call-participants-info> is the call's),
+  // so the authorisation to initiate the alert (<allow-activate-adhoc-group-emergency-alert>) is the one applied.
+  const auto policy = user_profile(user.id).value("adhoc_call", Json::object());
+  if (!policy.is_object() || !policy.value("alert", false))
+    return reject(403, warn(Warning::function_not_allowed,
+                            "user authorisation: adhoc group emergency alert participant criteria modification not "
+                            "authorized"));
+  // The request names the alert by its ad hoc group identity (clause 12.1A.1.5 step 4 a)); only its initiator's
+  // outstanding alert can be modified (step 3d: the cache of "the MCPTT user has initiated"). Clause 12.1A.3.7 names no
+  // response for an unknown one: 404, as for the cancellation of an unknown alert (adhoc_alert_message).
+  auto found = adhoc_alerts_.find(info.request_uri);
+  if (found == adhoc_alerts_.end() || found->second.initiator != user.id) return reject(404, "");
+  // Step 3: the criteria, local policy (NOTE 2, clause 17.4.6.1); unusable ones refused as for the initiation.
+  if (info.participant_criteria.empty()) return reject(403, warn(Warning::adhoc_participants_unknown));
+  try {
+    (void)parse_participant_criteria(info.participant_criteria);
+  } catch (const std::exception &) {
+    return reject(403, warn(Warning::adhoc_participants_unknown));
+  }
+  const auto group = found->first;
+  auto &alert = found->second;
+  alert.criteria = info.participant_criteria;
+  alert.client = info.client_id;
+  // Clause 12.1A.1.5 step 5: a location in the request is the one the alert now carries.
+  if (auto location = message_location(message)) alert.location = std::move(location);
+  // Steps 3a and 5: clauses 12.1A.3.4 and 12.1A.3.3 with the new criteria.
+  update_adhoc_alert(group);
+  alert.last_check = monotonic_ms();
+  // Steps 3b and 3c: 200 (OK); the step lists no clarification, so it has no body.
+  response.status_code = 200;
+  // Steps 3e and 4: after the 200 (OK), the participant criteria modification response to the originator, through its
+  // participating function (clause 12.1A.2.8), as the alert's receipt.
+  schedule([this, group, id = user.id, client = info.client_id] {
+    if (adhoc_alerts_.contains(group))
+      send_adhoc_alert_receipt(group, id, client, true, adhoc_alerts_.at(group).criteria, true);
+  });
+  event("adhoc_alert_modified",
+        {{"user_id", user.id}, {"group_id", group}, {"criteria", alert.criteria}, {"recipients", alert.recipients}});
+  return response;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 12.1A.3.1 step 3e, 12.1A.3.2 step 4 g) and 12.1A.3.7 step 3e with clause 6.3.3.1.20: the SIP
+// MESSAGE to the originator confirming receipt of the ad hoc group emergency alert (<adhoc-alert-ind> "true"), of its
+// cancellation ("false") or of a participant criteria modification (<resp-type>), with <adhoc-alert-ind-rcvd> "true"
+// and the ad hoc group identity (adhoc_alert_receipt_info).
 void McServer::send_adhoc_alert_receipt(const std::string &group, const std::string &id, const std::string &client,
-                                        bool active, const std::string &criteria) {
+                                        bool active, const std::string &criteria, bool modification) {
   auto *target = by_id(id);
   if (!target) return;
-  McpttInfo receipt;
-  receipt.request_uri = id;
-  receipt.client_id = client;
-  receipt.calling_group = group;
-  receipt.adhoc_alert = active;
-  receipt.adhoc_alert_received = true;
-  receipt.participant_criteria = criteria;
+  auto receipt = adhoc_alert_receipt_info(group, id, client, active, criteria, modification);
+  // TS 24.379 clause 12.1A.3.1 3) e) iii) D): the receipt of an initiation carries the <used-priority>.
+  if (active && !modification)
+    if (const auto alert = adhoc_alerts_.find(group); alert != adhoc_alerts_.end())
+      receipt.used_priority = alert->second.used_priority;
+  // Clause 6.3.3.1.20 steps 2 and 3: Accept-Contact with g.3gpp.mcptt and with g.3gpp.icsi-ref, each "require" and
+  // "explicit".
   sip_.request("MESSAGE", target->sip, svc_.info_mime, service_info_xml_(receipt),
-               user_route(*target, {{"P-Asserted-Service", svc_.icsi}, {"Accept-Contact", feature_accept()}}));
+               user_route(*target, {{"P-Asserted-Service", svc_.icsi},
+                                    {"Accept-Contact", feature_accept()},
+                                    {"Accept-Contact", icsi_accept()}}));
 }
 
 //------------------------------------------------------------------------------

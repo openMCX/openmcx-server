@@ -89,6 +89,12 @@ int main() {
     if (static_cast<Warning>(code) != Warning::function_not_allowed)
       now.insert(warning_text(mcptt_service, static_cast<Warning>(code)));
   assert(now == before);
+  // TS 24.379 and TS 24.281 clauses 17.3.2.2.1 / 22.3.2.2.1 step 4 (and 17.3.2.1.1 / 22.3.2.1.1 step 4), table
+  // 4.4.2-2: 184.
+  assert(warning_text(mcptt_service, Warning::adhoc_calls_not_authorised) ==
+         "184 user not authorised to make adhoc group calls");
+  assert(warning_text(mcvideo_service, Warning::adhoc_calls_not_authorised) ==
+         "184 user not authorised to make adhoc group calls");
   assert(warning_text(mcptt_service, Warning::function_not_allowed, "group call in progress") ==
          "100 function not allowed due to group call in progress");
 
@@ -122,6 +128,14 @@ int main() {
   // TS 24.379 clause 9A.2.2.2.3 step 4B: warning 201, which TS 24.281 clause 20.2.2.2.3 does not send.
   assert(warning_text(mcptt_service, Warning::alias_status_not_authorised) ==
          "201 user not authorized to change the functional alias status");
+  // TS 24.379 clauses 18.1.2.1 step 4 and 18.1.2.2 steps 5 to 7: the emergency remote floor request trigger.
+  assert(warning_text(mcptt_service, Warning::emergency_group_call_not_ongoing) ==
+         "197 targeted emergency group call is not ongoing");
+  assert(warning_text(mcptt_service, Warning::emergency_private_call_not_ongoing) ==
+         "198 targeted emergency private call is not ongoing");
+  assert(warning_text(mcptt_service, Warning::remote_user_not_in_emergency) == "199 remote user is not in emergency state");
+  assert(warning_text(mcptt_service, Warning::remote_floor_not_authorised) ==
+         "200 user not authorised to trigger an emergency remote floor request");
 
   // Functions MCVideo does not have, and a 100 without its detailed reason, are programming errors.
   const auto refused = [](auto function) {
@@ -135,6 +149,7 @@ int main() {
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::transfer_not_authorised); }));
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::call_forwarded); }));
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::alias_status_not_authorised); }));
+  assert(refused([] { (void)warning_text(mcvideo_service, Warning::remote_user_not_in_emergency); }));
   assert(refused([] { (void)warning_text(mcptt_service, Warning::function_not_allowed); }));
   assert(refused([] { (void)warning_text(mcptt_service, Warning::not_affiliated, "detail"); }));
   std::cout << "warning tests passed\n";

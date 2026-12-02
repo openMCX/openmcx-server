@@ -382,6 +382,9 @@ class DataServer {
   void pre_session_idle(PreSession &pre);
   void end_media_leg(const std::string &dialog, const std::vector<SipHeader> &headers = {});
   void pre_session_state(const std::string &dialog, SipCallState state);
+  // RFC 6665 section 4.2.2: a NOTIFY of this server failed (481, a timeout, ...: notify_failure_ends_subscription);
+  // the subscription held under the dialog goes.
+  void subscription_ended(const std::string &dialog, int status);
   void pre_session_end(const std::string &dialog, const std::string &reason);
   void pre_sessions_end(const std::string &owner, const std::string &reason,
                         const std::optional<std::string> &keep_registration = std::nullopt);

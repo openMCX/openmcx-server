@@ -275,7 +275,22 @@ struct SipCallbacks {
   std::function<void(const SipResponse &)> on_response;
   std::function<void(std::string_view)> on_error;
   std::function<void(std::string_view)> on_ack;
+  // RFC 6665 section 4.2.2: a NOTIFY of this side (the notifier) failed in a way that removes the subscription (see
+  // notify_failure_ends_subscription); its dialog is gone, and a later notify() on it throws. The application drops
+  // what it holds for the subscription. Given the dialog and the status (408 for a transaction timeout). A NOTIFY
+  // with Subscription-State "terminated" ends the dialog too, without this call.
+  std::function<void(std::string_view, int)> on_subscription_ended;
 };
+
+//------------------------------------------------------------------------------
+// RFC 6665 section 4.2.2: whether the final response to a NOTIFY removes the subscription: "If the NOTIFY request
+// fails due to expiration of SIP Timer F (transaction timeout), the notifier SHOULD remove the subscription" (the
+// stack's own 408, and a received 408, which RFC 5057 section 5.1 treats as a timeout), and "If the NOTIFY
+// transaction fails due to the receipt of a 404, 405, 410, 416, 480-485, 489, 501, or 604 response to the NOTIFY
+// request, the notifier MUST remove the corresponding subscription". 481 is the subscriber's answer to a NOTIFY of a
+// subscription it does not know (RFC 6665 section 4.1.3), for example after it restarted. Other failures (RFC 5057
+// section 5.1 "Transaction Only") and 2xx leave it.
+[[nodiscard]] bool notify_failure_ends_subscription(int status) noexcept;
 
 //------------------------------------------------------------------------------
 // RFC 3261, RFC 4028, TS 24.229: the SIP user agent of an MC client or server, client and server transactions,

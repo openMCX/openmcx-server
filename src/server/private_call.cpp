@@ -319,7 +319,7 @@ std::optional<SipResponse> McServer::private_call_emergency(const SipMessage &me
   priority.emergency_users.insert(user.id);
   if (info.alert == true) {
     const auto location = message_location(message);
-    if (!location) return reject(403, "emergency alert requires CurrentCoordinate location");
+    if (!location) return reject(403, "emergency alert requires an Emergency location report");
     const bool alert_allowed =
         first_to_answer
             ? std::all_of(invitees.begin(), invitees.end(),
@@ -495,8 +495,9 @@ McServer::make_private_session(const SipMessage &message, const User &user, cons
   // The requested commencement mode (TS 24.379 clause 11.1.1.3.1.1 step 18, private_call_commencement_headers): a
   // Priv-Answer-Mode "Manual" of a forwarded or transferred call stays a manual commencement.
   session->answer_headers = private_call_commencement_headers(request, first_to_answer);
-  // TS 24.379 clause 6.3.3.1.2 step 11: the transfer and forwarding indications go on to the called user.
-  session->passed_service = private_call_passed_service(info.service);
+  // TS 24.379 clause 6.3.3.1.2 step 11: the transfer and forwarding indications, and the forwarding lists (clause
+  // 11.1.1.2.1.1 14C) e) ii) C), D)), go on to the called user.
+  session->passed_info = private_call_passed_info(info);
   session->arbitrator = make_media_control(session->members, floor_options());
 
   // TS 24.379 clause 11.1.2.4.2 and TS 24.281 clause 10.2.3: an offer without a media plane control
@@ -706,7 +707,7 @@ void McServer::invite_private_target(const std::shared_ptr<Session> &session, co
   info.functional_alias = session->initiator_alias;
   if (session->called_alias.size()) info.called_functional_alias = session->called_alias;
   populate_priority(info, session->priority);
-  info.service.insert(session->passed_service.begin(), session->passed_service.end());
+  add_private_call_passed_info(info, session->passed_info);
   if (session->transfer_announced) info.service["transfer-announced-ind"] = "true";
   auto headers = with_cached_answer_mode(session->answer_headers, *callee);
   for (const auto &header : priority_headers(cfg_.at(svc_.name), session->priority)) headers.push_back(header);
@@ -753,6 +754,7 @@ void McServer::invite_private_target(const std::shared_ptr<Session> &session, co
         if (response.status_code < 300) return;
         session->failure_status = response.status_code;
         session->failure_warning = std::string(get_header(response.headers, "Warning"));
+        session->failure_parts = relayed_failure_parts(!session->ambient.empty(), response.parts);
       },
       user_route(*callee, headers));
   leg->local.key_mgmt.clear(); // offered once; never in a re-INVITE or refresh
@@ -842,7 +844,7 @@ std::optional<SipResponse> McServer::private_priority_request(const SipMessage &
     next.emergency_users.insert(user.id);
     if (info.alert == true) {
       const auto location = message_location(message);
-      if (!location) return reject(403, "emergency alert requires CurrentCoordinate location");
+      if (!location) return reject(403, "emergency alert requires an Emergency location report");
       if (authorize_private_alert(policy, peer)) {
         next.alerts.insert(user.id);
         next.alert_locations[user.id] = *location;

@@ -6,8 +6,10 @@ package common
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -199,34 +201,85 @@ func TestServiceConfigurationProtection(test *testing.T) {
 }
 
 // ------------------------------------------------------------------------------
-// TS 24.484 clause 9.4.2.1 item c and 9.4.2.6: the MCVideo service configuration carries <adhoc-group-call> in the
-// <anyExt> of <on-network> when the site supports ad hoc group calls, valid against the schema; without it the element
-// is absent (ad hoc group calls not supported).
-func TestMCVideoServiceConfigurationAdhocGroupCall(test *testing.T) {
+// TS 24.484 clauses 8.4.2.1 item 13 d) (MCPTT) and 9.4.2.1 item c (MCVideo), 8.4.2.6 and 9.4.2.6: the service
+// configuration carries <adhoc-group-call> in the <anyExt> of <on-network>, in the namespace of the document (the
+// global element of the clause 8.4.2.3 or 9.4.2.3 schema), when the site supports ad hoc group calls, valid against the
+// schema; without it the element is absent (ad hoc group calls not supported: TS 24.379 clause 17.2.2.2.1, TS 24.281
+// clause 22.2.2.1.1). The other service's document is unaffected.
+func TestServiceConfigurationAdhocGroupCall(test *testing.T) {
 	key := testKey(test)
-	for _, adhoc := range []*AdhocGroupCallConfiguration{{Allow: true, MaxParticipants: 8, HangTimeS: 30}, {Allow: false, MaxParticipants: 8}, nil} {
-		cfg := testConfig()
-		cfg.ServiceConfig = ServiceConfiguration{MCVideo: &MCVideoServiceConfiguration{AdhocGroupCall: adhoc}}
-		cms := roleHandler(test, RoleCMS, cfg, key, test.TempDir())
-		alice := tokenFor(test, cfg, key, "alice", testNow, cfg.ServerClientID)
-		rr := httptest.NewRecorder()
-		cms.ServeHTTP(rr, bearerRequest("GET", "/xcap-root/org.3gpp.mcvideo.service-config/global/service-config.xml", alice, nil))
-		if rr.Code != http.StatusOK {
-			test.Fatalf("status %d", rr.Code)
-		}
-		if err := mcvideoServiceConfigSchema.validate(rr.Body.Bytes()); err != nil {
-			test.Fatalf("schema: %v\n%s", err, rr.Body.String())
-		}
-		want := "<adhoc-group-call><allow-adhoc-group-call-support>true</allow-adhoc-group-call-support>" +
-			"<max-no-participants>8</max-no-participants><hang-time>PT30S</hang-time></adhoc-group-call></anyExt>"
-		if adhoc != nil && !adhoc.Allow {
-			// ad hoc group calls not allowed (TS 24.281 22.2.2.1.1: the client skips the procedure)
-			want = "<adhoc-group-call><allow-adhoc-group-call-support>false</allow-adhoc-group-call-support>" +
-				"<max-no-participants>8</max-no-participants></adhoc-group-call></anyExt>"
-		}
-		if got := strings.Contains(rr.Body.String(), want); got != (adhoc != nil) ||
-			(adhoc == nil && strings.Contains(rr.Body.String(), "adhoc-group-call")) {
-			test.Fatalf("ad hoc group call configuration %v:\n%s", adhoc, rr.Body.String())
+	type document struct {
+		auid   string
+		ns     string
+		schema *documentSchema
+	}
+	mcptt := document{"org.3gpp.mcptt.service-config", mcpttServiceConfigNS, mcpttServiceConfigSchema}
+	mcvideo := document{"org.3gpp.mcvideo.service-config", mcvideoServiceConfigNS, mcvideoServiceConfigSchema}
+	for _, service := range []string{"mcptt", "mcvideo"} {
+		for _, adhoc := range []*AdhocGroupCallConfiguration{{Allow: true, MaxParticipants: 8, HangTimeS: 30},
+			{Allow: false, MaxParticipants: 8}, {Allow: true, MaxParticipants: 3, MaxCallDurationS: 30}, nil} {
+			cfg := testConfig()
+			configured, other := mcptt, mcvideo
+			if service == "mcptt" {
+				cfg.ServiceConfig = ServiceConfiguration{MCPTT: &MCPTTServiceConfiguration{AdhocGroupCall: adhoc}}
+			} else {
+				cfg.ServiceConfig = ServiceConfiguration{MCVideo: &MCVideoServiceConfiguration{AdhocGroupCall: adhoc}}
+				configured, other = mcvideo, mcptt
+			}
+			cms := roleHandler(test, RoleCMS, cfg, key, test.TempDir())
+			alice := tokenFor(test, cfg, key, "alice", testNow, cfg.ServerClientID)
+			read := func(doc document) string {
+				rr := httptest.NewRecorder()
+				cms.ServeHTTP(rr, bearerRequest("GET", "/xcap-root/"+doc.auid+"/global/service-config.xml", alice, nil))
+				if rr.Code != http.StatusOK {
+					test.Fatalf("%s: status %d", doc.auid, rr.Code)
+				}
+				if err := doc.schema.validate(rr.Body.Bytes()); err != nil {
+					test.Fatalf("%s schema: %v\n%s", doc.auid, err, rr.Body.String())
+				}
+				return rr.Body.String()
+			}
+			body := read(configured)
+			if strings.Contains(read(other), "adhoc-group-call") {
+				test.Fatalf("%s: <adhoc-group-call> in the %s document", service, other.auid)
+			}
+			if adhoc == nil {
+				if strings.Contains(body, "adhoc-group-call") {
+					test.Fatalf("%s: <adhoc-group-call> written without configuration:\n%s", service, body)
+				}
+				continue
+			}
+			// The element as the client reads it: <on-network>/<anyExt>/<adhoc-group-call> in the document's namespace.
+			var parsed struct {
+				Params struct {
+					OnNetwork struct {
+						AnyExt struct {
+							Adhoc []struct {
+								XMLName     xml.Name
+								Allow       string `xml:"allow-adhoc-group-call-support"`
+								Max         int    `xml:"max-no-participants"`
+								HangTime    string `xml:"hang-time"`
+								MaxDuration string `xml:"max-duration-of-call"`
+							} `xml:"adhoc-group-call"`
+						} `xml:"anyExt"`
+					} `xml:"on-network"`
+				} `xml:"service-configuration-params"`
+			}
+			if err := xml.Unmarshal([]byte(body), &parsed); err != nil {
+				test.Fatal(err)
+			}
+			found := parsed.Params.OnNetwork.AnyExt.Adhoc
+			hang, duration := "", ""
+			if adhoc.HangTimeS > 0 {
+				hang = "PT30S"
+			}
+			if adhoc.MaxCallDurationS > 0 {
+				duration = "PT30S"
+			}
+			if len(found) != 1 || found[0].XMLName.Space != configured.ns || found[0].Allow != strconv.FormatBool(adhoc.Allow) ||
+				found[0].Max != adhoc.MaxParticipants || found[0].HangTime != hang || found[0].MaxDuration != duration {
+				test.Fatalf("%s: ad hoc group call configuration %+v, document:\n%s", service, adhoc, body)
+			}
 		}
 	}
 }

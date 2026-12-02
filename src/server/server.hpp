@@ -32,6 +32,7 @@
 #include "mcx/media.hpp"
 #include "mcx/multicast.hpp"
 #include "mcx/pre_established.hpp"
+#include "mcx/priority_receipt.hpp"
 #include "mcx/refer.hpp"
 #include "mcx/private_call.hpp"
 #include "mcx/protected_call.hpp"
@@ -144,8 +145,8 @@ protected:
     bool transfer_announced = false;
     std::string replaces_value, replaces_header;
     // The caller's transfer and forwarding indications passed on to the called user (TS 24.379 clause 6.3.3.1.2
-    // step 11, private_call_passed_service).
-    std::map<std::string, std::string> passed_service;
+    // step 11, private_call_passed_info): the service elements and the forwarding lists.
+    McpttInfo passed_info;
     // Ambient listening call (TS 24.379 clause 11.1.6), also a private_call session:
     // the ambient listening type ("remote-init" or "local-init"), the listening
     // and listened-to MCPTT IDs, and once a release is triggered by the server
@@ -171,6 +172,8 @@ protected:
     std::vector<SipHeader> answer_headers;
     int failure_status = 0;
     std::string failure_warning;
+    // The callee's failure response bodies passed on with it (relayed_failure_parts).
+    std::vector<BodyPart> failure_parts;
     // A callee leg found no free media ports: the caller gets 500 with Retry-After (see CapacityReached).
     bool capacity_reached = false;
     // Call forwarding on no answer (TS 24.379 clause 6.3.2.5): timer TNP1's expiry and
@@ -214,6 +217,10 @@ protected:
     // <preconfigured-group-id>, and that group's document (its members hold the GMK). Empty: media in the clear.
     std::string security_group;
     Json security_document;
+    // An ad hoc group call's application priority (TS 24.379 clause 17.4.2.2 step 14C, TS 24.281 clause 22.4.2.2): the
+    // initiator's <user-requested-priority>, used as given (NOTE 4: how it may be modified is out of scope), sent as
+    // <used-priority> to every invitee (clause 17.4.2.1.1 4) f)) and to the initiator (2xx step 4 d)).
+    std::optional<unsigned> used_priority;
     // Broadcast group hierarchy (TS 23.379 clause 10.6.2.5.2; project profile, as TS
     // 24.379 clause 4.12 defines no stage-3 procedure): "group-broadcast" delivers via
     // the subordinate groups, "user-broadcast" to the group's users. Fan-out
@@ -252,6 +259,10 @@ protected:
     // Put on hold by its user (RFC 5359 section 2.1, for an announced transfer, TS 24.379
     // clause 11.1.8.2.3 step 1): no media or floor control is sent to or taken from it.
     bool held = false;
+    // TS 24.379 clause 6.3.3.2.4 3A): the user's BYE (or, over a pre-established session, its REFER "BYE", client
+    // clause 17.2.3.2.1 1)) carried the Reason "User requested release": an ad hoc group call ends for all when the user
+    // is authorised (adhoc_release_authorised).
+    bool release_requested = false;
     SipResponse answer;
     std::optional<McpttInfo> pending_priority_info;
 
@@ -309,6 +320,17 @@ protected:
   // How often the GKTP document of a key subscription is polled at the GMS (a local choice; TS 24.481 clause 7.7
   // gives no interval).
   static constexpr std::uint64_t key_poll_ms = 5000;
+  // The GMS's answer for one group, user and known key, shared by the subscriptions that ask the same within
+  // key_answer_ms: each poll is a blocking HTTP request, and a user may hold many subscriptions to one group's GKTP
+  // (TS 24.481 clause 7.7), such as those of an earlier client instance that no NOTIFY has yet shown to be gone (RFC
+  // 6665 section 4.2.2), which otherwise hold this server's loop up and delay the NOTIFY of a new group key.
+  struct KeyAnswer {
+    HttpResponse reply;
+    std::uint64_t until = 0;
+  };
+
+  std::map<std::string, KeyAnswer> key_answers_;
+  static constexpr std::uint64_t key_answer_ms = 1000;
   std::unique_ptr<KeyClient> keys_;
   // The MC service this server provides (TS 24.379 or TS 24.281): the profile its program passes, which the
   // configuration's "service" ("mcptt", the default, or "mcvideo") must name.
@@ -455,6 +477,9 @@ protected:
     std::set<std::string> recipients, matching;
     std::optional<EmergencyLocation> location;
     std::uint64_t last_check = 0;
+    // TS 24.379 clauses 12.1A.3.1 3) e) iii) D) and 12.1A.3.3 1) d): the <user-requested-priority> of the original
+    // SIP MESSAGE request, sent as <used-priority> (not modified by local policy).
+    std::optional<unsigned> used_priority;
   };
 
   std::map<std::string, AdhocAlert> adhoc_alerts_;
@@ -718,14 +743,14 @@ protected:
 
   std::vector<BodyPart> priority_parts(const McpttInfo &info, const PriorityState *state = nullptr) const;
 
-  void priority_message(User &target, McpttInfo info);
+  void priority_message(User &target, McpttInfo info, bool receipt = false);
 
   void send_priority_notification(const std::shared_ptr<Leg> &leg);
 
   // TS 24.379 clause 10.1.1.4.7 step 6: what an emergency request did to the group's in-progress emergency state.
   enum class EmergencyChange { none, new_state, additional };
   void priority_fanout(const std::string &group, const std::string &sender, McpttInfo change, bool alert_only = false,
-                       EmergencyChange emergency = EmergencyChange::none);
+                       EmergencyChange emergency = EmergencyChange::none, bool tell_sender = false);
   static EmergencyChange emergency_change(const McpttInfo &info, bool was_emergency, bool is_emergency);
 
   SipResponse &broadcast_priority_refused(SipResponse &response);
@@ -947,6 +972,12 @@ protected:
     // Operator test aid ("pre-session-refuse"): the next REFER with this indication ("emergency", "imminent") is an
     // unauthorised request (TS 24.379 clause 10.1.2.3.2 step 8: the SS's local decision of TS 37.579-2 test 6.1.2.2).
     std::string refuse_next;
+    // TS 24.379 clause 17.3.2.2.1 steps 10 and 11: the REFER of an ad hoc group call over the session waits for the
+    // controlling function's answer to the INVITE; its transaction (SipEngine::respond), empty when none waits.
+    std::string refer_transaction;
+    // The call over the session is an ad hoc group call (clause 17.3.2.2.1): the re-INVITE of a priority call is the
+    // one of clause 6.3.2.1.8.10.
+    bool adhoc_call = false;
     // The Call-ID of the client's REGISTER the session was established under (CoreRegistration::call_id; empty when
     // no third-party REGISTER was received): a later registration of the user with another Call-ID is another
     // registration of the UE, whose sessions these are not (pre_sessions_end).
@@ -981,10 +1012,24 @@ protected:
   void pre_session_call(const std::string &dialog, const std::string &user_id, PreEstablishedReferRequest refer,
                         std::vector<SipHeader> headers, std::vector<BodyPart> refer_location = {});
   void pre_session_leave(const std::shared_ptr<PreSession> &session);
+  // TS 24.379 clauses 17.3.2.2.1 and 17.3.4.2.1: the REFER of an ad hoc group call (setup or rejoin) over the session.
+  void pre_session_adhoc_refer(const SipMessage &message, const User &user, const std::shared_ptr<PreSession> &session,
+                               const PreEstablishedReferRequest &refer, McpttInfo info, SipResponse &response);
+  void pre_session_adhoc_call(const std::string &dialog, const std::string &user_id, PreEstablishedReferRequest refer,
+                              McpttInfo info, std::vector<SipHeader> headers, std::vector<BodyPart> refer_parts);
+  // The INVITE of a call over the session handled as a client's own (invite_request), the leg bound to the session.
+  void pre_session_dispatch(const std::shared_ptr<PreSession> &session, User &user, SipMessage invite,
+                            const std::string &target);
+  // TS 24.379 clause 17.3.2.2.1: the final response to the REFER waiting for the controlling function's answer.
+  void pre_session_refer_answered(PreSession &session, const SipResponse &answer);
+  // TS 24.379 clauses 6.3.2.1.8.5 and 6.3.2.1.8.10: the re-INVITE in the session after a priority call's 2xx.
+  void pre_session_priority_reinvite(PreSession &session, const SipResponse &response);
   void pre_session_bind(const std::shared_ptr<PreSession> &session, const std::shared_ptr<Leg> &leg);
   void pre_session_unbind(const std::shared_ptr<PreSession> &session);
   void pre_session_answer(const std::shared_ptr<Leg> &leg, const SipResponse &response);
   void pre_session_end_call(const std::shared_ptr<Leg> &leg);
+  // TS 24.379 clause 11.1.6.3.2.3: the release of an ambient listening call over the session with a <release-reason>.
+  void pre_session_release_info(const std::shared_ptr<Leg> &leg, const std::vector<BodyPart> &bye_parts);
   void pre_session_send(PreSession &session, const PreEstablishedMessage &message);
   void pre_session_control(const std::shared_ptr<PreSession> &session, std::span<const std::uint8_t> bytes);
   void pre_session_events(const std::shared_ptr<PreSession> &session);
@@ -1288,7 +1333,8 @@ protected:
   SipResponse adhoc_modify(const SipMessage &message, const User &user, const McpttInfo &info,
                            const std::shared_ptr<Leg> &leg);
 
-  void send_adhoc_alert(const AdhocAlert &alert, const std::string &group, const std::string &target, bool active);
+  void send_adhoc_alert(const AdhocAlert &alert, const std::string &group, const std::string &target, bool active,
+                        const std::string &canceller = {}, const std::string &originated_by = {});
 
   void update_adhoc_alert(const std::string &group);
 
@@ -1297,14 +1343,23 @@ protected:
   void adhoc_alert_joined(const std::string &group, const std::string &id);
 
   void send_adhoc_alert_receipt(const std::string &group, const std::string &id, const std::string &client, bool active,
-                                const std::string &criteria);
+                                const std::string &criteria, bool modification = false);
 
   SipResponse adhoc_alert_message(const SipMessage &message, const User &user, const McpttInfo &info);
+
+  SipResponse adhoc_alert_modify(const SipMessage &message, const User &user, const McpttInfo &info);
 
   // ---- Services relayed by SIP MESSAGE (private_services.cpp): TS 24.379 clauses 10.1.5 and 11.1.5 to 11.1.9 ----
   void relay_service_message(const User &target, McpttInfo info, bool keep_request_uri = false);
 
   SipResponse private_service_message(const SipMessage &message, const User &user, McpttInfo info);
+
+  // TS 24.379 clause 18: the emergency remote floor request trigger (private_services.cpp).
+  bool in_emergency_state(const std::string &id) const;
+
+  bool remote_floor_call_ongoing(const std::string &group, const std::string &target, const std::string &requester);
+
+  SipResponse remote_floor_trigger(const SipMessage &message, const User &user, const McpttInfo &info);
 
   // ---- Ad hoc group calls (adhoc.cpp): TS 24.379 clause 17 ----
   void revalidate_adhoc(const std::shared_ptr<Session> &session);
@@ -1529,6 +1584,9 @@ protected:
 
   // ---- SIP dialog state (server.cpp) ----
   void state(std::string_view dialog, SipCallState state, int code);
+  // RFC 6665 section 4.2.2: a NOTIFY of this server failed (481 from a subscriber that no longer knows the
+  // subscription, a timeout, ...: notify_failure_ends_subscription); every subscription held under the dialog goes.
+  void subscription_ended(const std::string &dialog, int status);
 
   // ---- Disconnection and floor control notices (notices.cpp): TS 24.380 clause 6.3 ----
   void disconnect_user(const std::string &id, const std::shared_ptr<Session> &only = {});

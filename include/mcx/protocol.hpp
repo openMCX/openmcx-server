@@ -33,10 +33,16 @@ inline constexpr const char *mcptt_mime = mcptt_service.info_mime;
 inline constexpr const char *mcptt_location_mime = mcptt_service.location_mime;
 
 //------------------------------------------------------------------------------
-// TS 24.379 annex F.3.3: the <CurrentCoordinate> of an emergency location <Report>.
+// TS 24.379 annex F.3.3: the <CurrentCoordinate> of an emergency location <Report>, or, for a <CurrentLocation>
+// without one, its content as received.
 struct EmergencyLocation {
   // Unsigned decimal representation of each TS 23.032 clause 6.1 encoded 24-bit field.
   std::uint32_t latitude = 0, longitude = 0;
+  // TS 24.379 clause 6.2.9.1 step 2)c)i): a client configured with an <EmergencyLocationInformation> populates the
+  // <CurrentLocation> as that element asks, which need not include a <CurrentCoordinate> (e.g. <ServingEcgi> only).
+  // Such a location is kept here whole (the coordinate fields above unused) and written back as received: clause
+  // 6.3.3.1.12 step 4 copies the location-info contents of the request.
+  std::optional<location::Current> current;
 };
 
 //------------------------------------------------------------------------------
@@ -48,9 +54,22 @@ std::string emergency_location_xml(const EmergencyLocation &location, bool mcdat
 // (urn:3gpp:ns:mcvideoLocationInfo:1.0 for MCVideo, that of emergency_location_xml(location, true) for MCData).
 std::string service_location_xml(const EmergencyLocation &location, const ServiceProfile &service);
 //------------------------------------------------------------------------------
-// TS 24.379 annex F.3.2, TS 24.282 annex D.4, TS 24.281 annex F.3: reads an Emergency <Report> that carries exactly
-// a <CurrentCoordinate>.
+// TS 24.379 annex F.3.2, TS 24.282 annex D.4, TS 24.281 annex F.3: reads an Emergency <Report>: its
+// <CurrentCoordinate> (the schema's optional elements and extensions around it skipped) or, when the
+// <CurrentLocation> has none, the whole <CurrentLocation> (EmergencyLocation::current).
 EmergencyLocation parse_emergency_location(std::string_view xml);
+
+//------------------------------------------------------------------------------
+// TS 24.379 annex F.1.2 (mcpttIdListType, EntryType) and clause 11.1.1.2.1.1 14C) b), c): one <entry> of a
+// <forwarding-immediate-list> or <forwarding-other-list>: the MCPTT ID of the forwarded user (<uri-entry>), an optional
+// <display-name>, and the elements of its <anyExt> (<forwarding-sequence-number>, <forwarded-by-mcptt-id>,
+// <forwarded-by-functional-alias>, <forwarding-target-orig-id>, <forwarding-target-is-functional-alias>,
+// <forwarding-target-id>, <forwarding-reason>), in received order.
+struct ForwardingEntry {
+  std::string uri, display_name;
+  std::vector<std::pair<std::string, std::string>> ext;
+  bool operator==(const ForwardingEntry &) const = default;
+};
 
 //------------------------------------------------------------------------------
 // TS 24.379 annex F.1 and TS 24.281 annex F.1: the <mcptt-Params> (or <mcvideo-Params>) of the MC service
@@ -101,6 +120,11 @@ struct McpttInfo {
   std::string preconfigured_group_id, partner_mcvideo_id, primary_mcvideo_id;
   // <anyExt><call-participants-criterias>: comma-separated ad hoc participant criteria.
   std::string participant_criteria;
+  // TS 24.379 annex F.1.2 and F.1.3 (TS 24.281 annex F.1.2, <anyExt>, xs:nonNegativeInteger):
+  // <user-requested-priority>, the application priority the MCPTT user requested (e.g. clauses 10.1.1.2.1.1 14) f),
+  // 10.1.2.2.2.1 3) c) ii) E), 17.2.2.2.1 12) c) ii)), and <used-priority>, the one the controlling function uses
+  // (clause 17.4.2.1.1 4) f), clause 17.4.2.2 2xx step 4 d)).
+  std::optional<unsigned> user_requested_priority, used_priority;
   // Functional aliases (TS 24.379 clause 9A, <anyExt>): the caller's <functional-alias-URI>,
   // the <called-functional-alias-URI> and <call-to-functional-alias-ind>.
   std::string functional_alias, called_functional_alias;
@@ -112,9 +136,12 @@ struct McpttInfo {
   std::string location_of_functional_alias;
   // <PrivateCallKMSURI> with its <uri-entry>: the KMS URI of the MCPTT ID (TS 24.379 clause 11.1.1.3.2 step 4a b iii).
   std::string private_call_kms_uri;
-  // TS 24.379 annex F.1.3 w): the <uri-entry> of each <entry> of <forwarding-other-list> (the forwardings on
-  // "no-answer" or "manual-input" of the call so far), as received (clauses 11.1.1.2.1.2 1), 11.1.9.2.1 1A)).
-  std::vector<std::string> forwarding_other_list;
+  // TS 24.379 annex F.1.3 w) and clause 11.1.1.2.1.1 14C) b) to e): the <forwarding-immediate-list> and
+  // <forwarding-other-list> of a forwarded call (the immediate forwardings, and those on "no-answer" or
+  // "manual-input", of the call so far), absent or as received (an empty list is kept as present). The controlling
+  // function copies them into the INVITE to the called user (clause 6.3.3.1.2 step 11), whose client checks them
+  // (clauses 11.1.1.2.1.2, 11.1.9.2.1 1A)).
+  std::optional<std::vector<ForwardingEntry>> forwarding_immediate_list, forwarding_other_list;
   // Plain-text <anyExt> elements of the private call services (TS 24.379
   // clauses 11.1.5 to 11.1.9), keyed by element name: request-type, response-type,
   // urgency-ind, time-of-request, notify-remote-user, ric-app-level-priority,
@@ -657,6 +684,19 @@ struct MediaDescription {
 // floor control.
 MediaDescription session_media_keeping_control(const MediaDescription &negotiated,
                                                const std::optional<MediaDescription> &previous);
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.2.1.4 step 8 with clause 6.3.2.1.1.2: the SDP offer of the INVITE the participating function
+// sends on a "SIP REFER request for a pre-established session" of a private (or first-to-answer, ambient listening)
+// call: the session's negotiated media (`session`, 8 a)) with the offer of the REFER entry's hname "body" (`entry`,
+// 8 b)), the implicit floor request of clause 6.4 (steps 9 and 10: the entry offer's, without one the session's,
+// `session_implicit`), no ICE attributes. Clause 11.1.2.3.1: an entry offer without a media-level section for media
+// plane control, or with "mc_no_floor_ctrl" (TS 24.380 clause 14), asks for a call without floor control; the INVITE's
+// offer then has no media-floor control section (clause 11.1.2.4.2: how the controlling function knows the call), so
+// none of the floor control fmtp attributes the session negotiated (clause 6.3.2.1.1.2 4): only "if any media plane
+// control channel is offered"), and the entry's speech SSRC (clause 11.1.3.1.2).
+MediaDescription pre_session_call_offer(const MediaDescription &session, const std::optional<MediaDescription> &entry,
+                                        bool session_implicit);
 
 //------------------------------------------------------------------------------
 // TS 24.380 clause 14.2.7: this endpoint's media for an SDP offer: "mc_floor_ssrc" (floor_ssrc) of the MCPTT media

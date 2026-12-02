@@ -149,8 +149,9 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
   // and 7.2.2 4)c) / 5)c): "true" when the MCPTT client reaches the MCPTT system through an MCPTT gateway UE).
   if (names.prefix == "mcptt" && info.gateway_usage)
     out += std::string("<gw-mcptt-usage>") + (*info.gateway_usage ? "true" : "false") + "</gw-mcptt-usage>";
-  flag("emergency-ind-rcvd", info.emergency_received);
-  out += wrapped("video-pull-url", names.uri, info.video_pull_url);
+  // TS 24.281 annex F.1.2: <video-pull-url> (contentType) is an element of <mcvideo-Params> only; TS 24.379 annex
+  // F.1.2 <mcptt-Params> has none. (<emergency-ind-rcvd> is no element of <mcptt-Params> either: in <anyExt> below.)
+  if (names.prefix == "mcvideo") out += wrapped("video-pull-url", names.uri, info.video_pull_url);
   // TS 24.281 annex F.1.2: <gw-mcvideo-usage> (xs:boolean) follows <video-pull-url> in <mcvideo-Params>.
   if (names.prefix == "mcvideo" && info.gateway_usage)
     out += std::string("<gw-mcvideo-usage>") + (*info.gateway_usage ? "true" : "false") + "</gw-mcvideo-usage>";
@@ -185,6 +186,12 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
   uri(partner.c_str(), info.partner_mcvideo_id);
   uri(primary.c_str(), info.primary_mcvideo_id);
   plain("call-to-functional-alias-ind", info.call_to_functional_alias);
+  // TS 24.379 annex F.1.2 declares <emergency-ind-rcvd> (contentType) only as a global element for <anyExt>, not in
+  // <mcptt-Params>; annex F.1.3 19) p) and 2) d): in <anyExt>, its value in <mcpttBoolean>. The controlling function
+  // sends it to confirm an in-progress emergency group state cancellation (TS 24.379 clause 12.1.3.3 1) b) vi) B) and
+  // 2) h)). TS 24.281 (annex F.1.2, F.1.3) has no such element: not written for MCVideo.
+  if (names.prefix == "mcptt" && info.emergency_received)
+    ext += wrapped("emergency-ind-rcvd", names.boolean, *info.emergency_received ? "true" : "false");
   plain("emergency-alert-area-ind", info.emergency_alert_area);
   plain("group-geo-area-ind", info.group_geo_area);
   if (!info.location_of_functional_alias.empty()) {
@@ -203,9 +210,38 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
     if (name == "selected-user-profile-index")
       ext += "<selected-user-profile-index type=\"Normal\"><user-profile-index>" + xml_escape(found->second) +
              "</user-profile-index></selected-user-profile-index>";
+    // TS 24.379 annex F.1.2 and F.1.3 2) a), c) (TS 24.281 annex F.1.2): <req-type> and <resp-type> are of
+    // contentType: type "Normal" and the value in <mcpttString> (<mcvideoString>). The other elements here are of
+    // simple types in both schemas.
+    else if (name == "req-type" || name == "resp-type")
+      ext += wrapped(name, names.str, found->second);
     else
       ext += "<" + name + ">" + xml_escape(found->second) + "</" + name + ">";
   }
+  // TS 24.379 clause 11.1.1.2.1.1 14C) e) ii) C), D) and annex F.1.3 w): the forwarding lists of a forwarded call,
+  // each <entry> with its <uri-entry>, <display-name> and <anyExt> as read.
+  const auto forwarding_list = [&](const char *name, const std::optional<std::vector<ForwardingEntry>> &list) {
+    if (!list) return;
+    ext += std::string("<") + name + ">";
+    for (const auto &entry : *list) {
+      conference_uri(entry.uri);
+      ext += "<entry><uri-entry>" + xml_escape(entry.uri) + "</uri-entry>";
+      if (!entry.display_name.empty()) ext += "<display-name>" + xml_escape(entry.display_name) + "</display-name>";
+      if (!entry.ext.empty()) {
+        ext += "<anyExt>";
+        for (const auto &[element, value] : entry.ext) {
+          if (element.empty() || element.find_first_of("<>&\"' /=") != std::string::npos)
+            invalid("invalid forwarding list entry element");
+          ext += "<" + element + ">" + xml_escape(value) + "</" + element + ">";
+        }
+        ext += "</anyExt>";
+      }
+      ext += "</entry>";
+    }
+    ext += std::string("</") + name + ">";
+  };
+  forwarding_list("forwarding-immediate-list", info.forwarding_immediate_list);
+  forwarding_list("forwarding-other-list", info.forwarding_other_list);
   if (!info.private_call_kms_uri.empty()) {
     conference_uri(info.private_call_kms_uri);
     ext += "<PrivateCallKMSURI><PrivateCallKMSURI><uri-entry>" + xml_escape(info.private_call_kms_uri) +
@@ -223,6 +259,11 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
     conference_uri(info.preconfigured_group_id);
     ext += "<preconfigured-group-id>" + xml_escape(info.preconfigured_group_id) + "</preconfigured-group-id>";
   }
+  // TS 24.379 annex F.1.2 (TS 24.281 annex F.1.2): <user-requested-priority> and <used-priority>, global elements of
+  // type xs:nonNegativeInteger in <anyExt>.
+  if (info.user_requested_priority)
+    ext += "<user-requested-priority>" + std::to_string(*info.user_requested_priority) + "</user-requested-priority>";
+  if (info.used_priority) ext += "<used-priority>" + std::to_string(*info.used_priority) + "</used-priority>";
   if (!ext.empty()) out += "<anyExt>" + ext + "</anyExt>";
   out += "</" + names.params + "></" + names.root + ">";
   bounded(out);
@@ -367,6 +408,23 @@ std::optional<bool> info_flag(xmlNode *params, const char *name, const InfoNames
 
 //------------------------------------------------------------------------------
 // TS 24.379 annex F.1.2 and TS 24.281 annex F.1.2: an optional plain boolean of <anyExt>.
+//------------------------------------------------------------------------------
+// TS 24.379 annex F.1.2: an <anyExt> element of type xs:nonNegativeInteger (<user-requested-priority>,
+// <used-priority>): XML Schema part 2 section 3.3.20, an optional "+" and decimal digits (whitespace collapsed).
+std::optional<unsigned> ext_unsigned(xmlNode *ext, const char *name, const char *info_ns) {
+  auto node = unique_child(ext, name, info_ns, false);
+  if (!node) return std::nullopt;
+  auto value = scalar(node);
+  const auto first = value.find_first_not_of(" \t\r\n"), last = value.find_last_not_of(" \t\r\n");
+  value = first == std::string::npos ? std::string() : value.substr(first, last - first + 1);
+  if (!value.empty() && value.front() == '+') value.erase(0, 1);
+  const auto digits = value.find_first_not_of('0') == std::string::npos ? std::string("0")
+                                                                        : value.substr(value.find_first_not_of('0'));
+  if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos || digits.size() > 9)
+    invalid(("invalid " + std::string(name)).c_str());
+  return static_cast<unsigned>(std::stoul(digits));
+}
+
 std::optional<bool> ext_flag(xmlNode *ext, const char *name, const char *info_ns) {
   auto node = unique_child(ext, name, info_ns, false);
   if (!node) return std::nullopt;
@@ -402,13 +460,51 @@ void parse_service_elements(xmlNode *ext, const InfoNames &names, McpttInfo &out
         if (auto index = unique_child(node, "user-profile-index", info_ns, false)) node = index;
       }
       // TS 24.379 annex F.1.2 and F.1.3 2) c) (TS 24.281 annex F.1.2): <req-type> and <resp-type> are of contentType,
-      // their value in <mcpttString> (<mcvideoString>); the bare text is accepted as well.
+      // their value in <mcpttString> (<mcvideoString>), as written; the bare text that older peers (and this codec
+      // before) send is accepted as well.
       bool nested = false;
       for (auto child = node->children; child; child = child->next) nested = nested || child->type == XML_ELEMENT_NODE;
       const auto value = (name == "req-type" || name == "resp-type") && nested ? content(node, names) : scalar(node);
       check_service_value(name, value);
       out.service[name] = value;
     }
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 annex F.1.2 (mcpttIdListType, EntryType) and clause 11.1.1.2.1.1 14C) b), c): a <forwarding-immediate-list>
+// or <forwarding-other-list> of <anyExt>, absent or with its <entry> elements: the <uri-entry> (an MCPTT ID), the
+// optional <display-name>, and the scalar elements of the entry's <anyExt> (the private call service elements among
+// them checked as in <mcptt-Params>, <forwarding-target-is-functional-alias> a boolean). Elements of other namespaces
+// are skipped (lax).
+std::optional<std::vector<ForwardingEntry>> forwarding_list(xmlNode *ext, const char *name, const char *info_ns) {
+  auto list = unique_child(ext, name, info_ns, false);
+  if (!list) return std::nullopt;
+  std::vector<ForwardingEntry> out;
+  for (auto entry = list->children; entry; entry = entry->next) {
+    if (!is(entry, "entry", info_ns)) continue;
+    if (out.size() >= 64) invalid("too many forwarding list entries");
+    ForwardingEntry item;
+    item.uri = scalar(unique_child(entry, "uri-entry", info_ns));
+    conference_uri(item.uri);
+    if (auto display = unique_child(entry, "display-name", info_ns, false)) item.display_name = scalar(display);
+    if (auto entry_ext = unique_child(entry, "anyExt", info_ns, false))
+      for (auto child = entry_ext->children; child; child = child->next) {
+        if (child->type != XML_ELEMENT_NODE || !child->ns || !xmlStrEqual(child->ns->href, BAD_CAST info_ns)) continue;
+        const std::string element = reinterpret_cast<const char *>(child->name);
+        const auto value = scalar(child);
+        if (element == "forwarding-target-is-functional-alias") {
+          if (value != "true" && value != "false") invalid("invalid forwarding-target-is-functional-alias value");
+        } else if (std::any_of(service_elements().begin(), service_elements().end(),
+                               [&](const auto &known) { return known.first == element; })) {
+          check_service_value(element, value);
+        } else if (value.size() > 256) {
+          invalid("invalid forwarding list entry element");
+        }
+        item.ext.emplace_back(element, value);
+      }
+    out.push_back(std::move(item));
+  }
+  return out;
 }
 
 //------------------------------------------------------------------------------
@@ -430,10 +526,8 @@ void parse_info_extensions(xmlNode *ext, const InfoNames &names, McpttInfo &out)
   if (auto criteria = unique_child(ext, names.criteria.c_str(), info_ns, false))
     out.participant_criteria = scalar(criteria);
   parse_service_elements(ext, names, out);
-  if (auto list = unique_child(ext, "forwarding-other-list", info_ns, false))
-    for (auto entry = list->children; entry; entry = entry->next)
-      if (is(entry, "entry", info_ns))
-        out.forwarding_other_list.push_back(scalar(unique_child(entry, "uri-entry", info_ns)));
+  out.forwarding_immediate_list = forwarding_list(ext, "forwarding-immediate-list", info_ns);
+  out.forwarding_other_list = forwarding_list(ext, "forwarding-other-list", info_ns);
   out.functional_alias = ext_uri(ext, "functional-alias-URI", names);
   out.called_functional_alias = ext_uri(ext, "called-functional-alias-URI", names);
   out.call_to_functional_alias = ext_flag(ext, "call-to-functional-alias-ind", info_ns);
@@ -463,6 +557,8 @@ void parse_info_extensions(xmlNode *ext, const InfoNames &names, McpttInfo &out)
     out.preconfigured_group_id = scalar(node);
     conference_uri(out.preconfigured_group_id);
   }
+  out.user_requested_priority = ext_unsigned(ext, "user-requested-priority", info_ns);
+  out.used_priority = ext_unsigned(ext, "used-priority", info_ns);
 }
 
 } // namespace
@@ -491,6 +587,8 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
   out.broadcast = info_flag(params, "broadcast-ind", names);
   out.organization = info_value(params, "mc-org", false, names);
   out.alert_received = info_flag(params, "alert-ind-rcvd", names);
+  // <emergency-ind-rcvd> in <mcptt-Params>, as older peers (and this codec before) send it; its schema position,
+  // <anyExt> (TS 24.379 annex F.1.2, F.1.3 19) p)), is read below.
   out.emergency_received = info_flag(params, "emergency-ind-rcvd", names);
   out.originated_by = info_value(params, "originated-by", true, names);
   out.associated_group = associated_group_id(params, names);
@@ -507,6 +605,16 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
     // TS 24.281 clause 9.2.1.2.1.1 step 14 d) i) places <associated-group-id> in <anyExt>, while annex F.1 has it in
     // <mcvideo-Params> (written there): read either.
     if (out.associated_group.empty()) out.associated_group = associated_group_id(ext, names);
+    // TS 24.379 annex F.1.2 and F.1.3 19) p), 2) d): <emergency-ind-rcvd> in <anyExt>, a contentType with
+    // <mcpttBoolean>; a bare xs:boolean (the TS 24.282 annex D.1.2 form) is accepted too.
+    if (!out.emergency_received)
+      if (auto node = unique_child(ext, "emergency-ind-rcvd", info_ns, false)) {
+        bool nested = false;
+        for (auto child = node->children; child; child = child->next)
+          nested = nested || child->type == XML_ELEMENT_NODE;
+        out.emergency_received =
+            nested ? info_flag(ext, "emergency-ind-rcvd", names) : ext_flag(ext, "emergency-ind-rcvd", info_ns);
+      }
   }
 
   return out;

@@ -21,7 +21,7 @@ Back to the [test index by call type](../MCPTT_TEST.md). Related: [private calls
 | Originating INVITE | `session-type` ambient-listening, `<ambient-listening-type>` remote-init or local-init, one `resource-lists` entry, `Priv-Answer-Mode: Auto`, `mc_implicit_request`, `recvonly` (remote-init) or `sendonly` (local-init) | 24.379 §11.1.6.2.1.1 steps 7–14 |
 | Participating checks | Ruleset element for the requested type (403/154), `allow-private-call` (107), `<PrivateCall>` list (144), SDP direction matching the type (488) | §11.1.6.3.1.1 steps 4–9 |
 | Terminating checks | Callee unknown or not registered (480), not callable in private calls (403/127) | §11.1.6.3.2.1 steps 4–5 |
-| Busy users | An originator already in a call gets 486; a target already in a call, including an ambient call, gets 480 | TS 23.379 §10.14.3.1–2 preconditions; §11.1.6.4.2 |
+| Busy users | An originator already in a call gets 486; a target already in a call, including an ambient call, is invited anyway and its client's rejection (status and Warning) is forwarded to the originator | TS 23.379 §10.14.3.1–2 preconditions (originator); §11.1.6.2.1.2 1) a), 2) a), §11.1.6.4.2 (target) |
 | Invitation | Listened-to invitee: `Priv-Answer-Mode: Auto`, null `Alert-Info`, `recvonly` offer. Listening invitee: `Priv-Answer-Mode: Auto`, `Feature-Caps` D.3, `sendonly` offer | §11.1.6.4.1 steps 6–7 |
 | Answer to the originator | 183 without ringing (null `Alert-Info` for remote-init), then 200 OK with `Feature-Caps` D.3 and the complementary SDP direction | §11.1.6.4.2 |
 | Floor | Granted to the listened-to user when both legs are connected; the listening user gets Floor Taken with Permission to Request 0, and Floor Deny cause 5 on request. No T1/T2 revocation during the call | TS 23.379 §10.14.3.1–2 steps 6–7; 24.380 |
@@ -83,8 +83,8 @@ capture with `tests/integration/verify_ambient_listening.py`.
 | AL-10 | A private call to the listened-to user (from client-c) releases the ambient call with `call-request-for-listened-to-client`, and the private call is established |
 | AL-11 | Private call timer expiry releases the call with `private-call-expiry`, not before the timer |
 | AL-12 | Rejections with no ambient session created: requester without the remote-init ruleset (154); a local-only user asking for remote-init (154); target outside `<PrivateCall>` (144); uncallable target (127) |
-| AL-13 | An ambient request to a user already in a private call gets 480 and does not disturb that call |
-| AL-14 | SIP wire checks: originating INVITE content; `recvonly`/`sendonly` by type; listened-to invitee headers and offer; listening invitee Feature-Caps and offer; 200 OK Feature-Caps and direction; 183 with null Alert-Info; 403/154, 403/144 and 403/127; 480 for a busy user; each release reason on the listening user's BYE; release reasons only in ambient dialogs |
+| AL-13 | An ambient request to a user already in a private call is rejected by that user's client, the rejection reaches the originator, and the call is not disturbed |
+| AL-14 | SIP wire checks: originating INVITE content; `recvonly`/`sendonly` by type; listened-to invitee headers and offer; listening invitee Feature-Caps and offer; 200 OK Feature-Caps and direction; 183 with null Alert-Info; 403/154, 403/144 and 403/127; a busy user's client rejection forwarded to the originator; each release reason on the listening user's BYE; release reasons only in ambient dialogs |
 
 ## High-level call flow (remote-init, then server release)
 
@@ -96,7 +96,7 @@ sequenceDiagram
     participant S as MCPTT server
     participant T as Listened-to user T
     L->>S: INVITE session-type ambient-listening, remote-init, resource-lists T, recvonly, mc_implicit_request, Priv-Answer-Mode Auto
-    Note over S: Authorise L (154, 107, 144), check T callable (127) and idle (480)
+    Note over S: Authorise L (154, 107, 144), check T callable (127); T's client rejects when busy
     S-->>L: 183 Session Progress, Alert-Info null
     S->>T: INVITE ambient-listening remote-init, Priv-Answer-Mode Auto, Alert-Info null, recvonly
     Note over T: Answers silently, shows no call

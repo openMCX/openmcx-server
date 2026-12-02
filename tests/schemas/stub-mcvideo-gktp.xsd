@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Test stub, not a 3GPP schema. TS 24.281 annex F.1.2 imports urn:3gpp:ns:mcvideoGKTP:1.0 for the type of
+     <MKFC-GKTPs> (mvgktp:singleTypeGKTPsType), but no specification (TS 24.281 V19.6.0, TS 24.481 V19) defines that
+     namespace. The type is declared here as open content, only so that annex F.1.2 compiles. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:3gpp:ns:mcvideoGKTP:1.0"
+  elementFormDefault="qualified" attributeFormDefault="unqualified">
+  <xs:complexType name="singleTypeGKTPsType">
+    <xs:sequence>
+      <xs:any namespace="##any" processContents="lax" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:anyAttribute namespace="##any" processContents="lax"/>
+  </xs:complexType>
+</xs:schema>

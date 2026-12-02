@@ -29,14 +29,17 @@ std::string functional_alias_xml(const FunctionalAliasRequest &request) {
   if (request.client_id.empty() || request.aliases.size() > 64) invalid("invalid functional alias request");
   std::string out = "<?xml version=\"1.0\"?><presence xmlns=\"" + std::string(pidf_ns) + "\" xmlns:fa=\"" +
                     functional_alias_ns + "\" entity=\"" + xml_escape(request.user_id) + "\">";
-  if (!request.publish_id.empty()) out += "<fa:p-id-fa>" + xml_escape(request.publish_id) + "</fa:p-id-fa>";
   out += "<tuple id=\"" + xml_escape(request.client_id) + "\"><status>";
   for (const auto &alias : request.aliases) {
     conference_uri(alias);
     out += "<fa:functionalAlias functionalAliasID=\"" + xml_escape(alias) + "\"/>";
   }
   if (request.take_over) out += "<fa:take-over>true</fa:take-over>";
-  out += "</status></tuple></presence>";
+  out += "</status></tuple>";
+  // RFC 3863 sections 4.1.1 and 4.4: the extension elements of <presence> (<p-id-fa>, clause 9A.3.1.2 item 4) follow
+  // its <tuple> elements.
+  if (!request.publish_id.empty()) out += "<fa:p-id-fa>" + xml_escape(request.publish_id) + "</fa:p-id-fa>";
+  out += "</presence>";
   bounded(out);
   return out;
 }
@@ -148,11 +151,14 @@ std::string functional_alias_status_xml(const FunctionalAliasStatus &status) {
     invalid("invalid functional alias status");
   std::string out = "<?xml version=\"1.0\"?><presence xmlns=\"" + std::string(pidf_ns) + "\" xmlns:fa=\"" +
                     functional_alias_ns + "\" entity=\"" + xml_escape(status.entity) + "\">";
-  if (!status.publish_id.empty()) out += "<fa:p-id-fa>" + xml_escape(status.publish_id) + "</fa:p-id-fa>";
+  // RFC 3863 sections 4.1.1 and 4.4: <p-id-fa> (clause 9A.3.1.2 item 4), an extension element of <presence>, follows
+  // its <tuple> elements.
+  const auto publish_id =
+      status.publish_id.empty() ? std::string{} : "<fa:p-id-fa>" + xml_escape(status.publish_id) + "</fa:p-id-fa>";
 
   // RFC 3863 section 4.1.2: a <presence> may hold no <tuple>; between MCPTT servers it says the user is not active.
   if (status.tuple_id.empty()) {
-    out += "</presence>";
+    out += publish_id + "</presence>";
     bounded(out);
     return out;
   }
@@ -174,7 +180,7 @@ std::string functional_alias_status_xml(const FunctionalAliasStatus &status) {
     out += "/>";
   }
   if (status.take_over) out += "<fa:take-over>true</fa:take-over>";
-  out += "</status></tuple></presence>";
+  out += "</status></tuple>" + publish_id + "</presence>";
   bounded(out);
 
   return out;

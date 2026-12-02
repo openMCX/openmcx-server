@@ -13,6 +13,50 @@
 namespace mcx {
 
 //------------------------------------------------------------------------------
+// RFC 6665 section 4.2.2: "If the NOTIFY transaction fails due to the receipt of a 404, 405, 410, 416, 480-485, 489,
+// 501, or 604 response to the NOTIFY request, the notifier MUST remove the corresponding subscription", and SHOULD on a
+// transaction timeout. The SIP engine has ended the dialog; whichever subscription this server held under it goes, so
+// that no NOTIFY is sent on it again: the affiliation status (TS 24.379 clause 9.2.2.2.5, TS 24.281 clause
+// 8.2.2.2.5), service settings (clause 7.3.6.2), functional alias status (clauses 9A.2.2.2.4, 9A.2.2.3.4), group
+// dynamic data (TS 24.281 clause 8.2.2.3.10), conference event package (TS 24.379 clause 10.1.3.4.1) and group key and
+// document subscriptions (TS 24.481 clauses 6.3.13 and 7.7, TS 24.484 clause 6.3.13), and the client side of a
+// relayed conference event or presence subscription (TS 24.379 clause 10.1.3.3, TS 24.281 clause 8.2.2.2.16; the
+// client's answer to a relayed presence NOTIFY has already gone to the notifier upstream).
+void McServer::subscription_ended(const std::string &dialog, int status) {
+  std::vector<std::string> ended;
+  if (affiliation_subscriptions_.erase(dialog)) ended.emplace_back("affiliation");
+  if (settings_subscriptions_.erase(dialog)) ended.emplace_back("service_settings");
+  if (gdd_subscriptions_.erase(dialog)) ended.emplace_back("group_dynamic_data");
+  if (alias_subscriptions_.erase(dialog)) ended.emplace_back("functional_alias");
+  if (peer_alias_subscriptions_.erase(dialog)) ended.emplace_back("peer_functional_alias");
+  if (key_subscriptions_.erase(dialog)) ended.emplace_back("group_key");
+  if (doc_subscriptions_.erase(dialog)) ended.emplace_back("group_document");
+  if (config_subscriptions_.erase(dialog)) ended.emplace_back("configuration");
+  for (auto *sessions : {&sessions_, &released_sessions_})
+    for (auto &[id, session] : *sessions)
+      for (auto it = session->subscriptions.begin(); it != session->subscriptions.end();)
+        if (it->first == dialog || it->second.dialog == dialog) {
+          it = session->subscriptions.erase(it);
+          ended.emplace_back("conference");
+        } else
+          ++it;
+  if (const auto relay = conference_relays_.find(dialog);
+      relay != conference_relays_.end() && relay->second->client_dialog == dialog) {
+    const auto held = relay->second;
+    conference_relays_.erase(held->client_dialog);
+    conference_relays_.erase(held->upstream_dialog);
+    ended.emplace_back("conference_relay");
+  }
+  if (const auto relay = gdd_relays_.find(dialog); relay != gdd_relays_.end() && relay->second->client_dialog == dialog) {
+    end_gdd_relay(relay->second);
+    ended.emplace_back("presence_relay");
+  }
+  Json kinds = Json::array();
+  for (const auto &kind : ended) kinds.push_back(kind);
+  event("subscription_ended_by_notify_failure", {{"dialog", dialog}, {"status", status}, {"subscriptions", kinds}});
+}
+
+//------------------------------------------------------------------------------
 // The SIP dialog state callback: a confirmed leg becomes active and is told the floor (or transmission) state of
 // its call; a disconnected leg leaves its call, which is released per TS 24.379 clause 6.3.8.1 (or clauses
 // 11.1.6.4.3 and 11.1.6.4.4 for an ambient listening call).
@@ -152,8 +196,17 @@ void McServer::release_departed_leg(const std::shared_ptr<Leg> &leg, const std::
     return;
   }
   if (!session->chat && leg->origin &&
-      (!session->established || session->broadcast || session->policy.value("end_when_initiator_leaves", true)))
+      (!session->established || session->broadcast || session->policy.value("end_when_initiator_leaves", true))) {
     for (const auto &other : session_legs(*session)) bye(other->dialog);
+  }
+  // TS 24.379 clause 6.3.3.2.4 3A): an authorised user's BYE with the Reason "User requested release" releases an ad hoc
+  // group call for each participant (clause 6.3.3.1.5), whatever the release policy of step 3 says.
+  else if (session->adhoc && leg->release_requested &&
+           adhoc_release_authorised(cfg_.at(svc_.name).value("adhoc_call", Json::object()), leg->user,
+                                    leg->origin || leg->user == session->initiator)) {
+    event("adhoc_call_released_by_user", {{"user_id", leg->user}, {"session_uri", session->uri}});
+    for (const auto &other : session_legs(*session)) bye(other->dialog);
+  }
   notify_conference(session, session->dialogs.empty());
   if (session->dialogs.empty()) {
     sessions_.erase(session->group);
@@ -635,6 +688,9 @@ McServer::McServer(const ServiceProfile &service, Json cfg, bool disable_tls)
            [this](std::string_view dialog) {
              const auto id = std::string(dialog);
              schedule([this, id] { send_priority_correction(id); });
+           },
+           [this](std::string_view dialog, int status) {
+             schedule([this, id = std::string(dialog), status] { subscription_ended(id, status); });
            }}),
       core_address_(resolve_ipv4(cfg_.at("trusted_core"))) {
   session_service_ = cfg_.at(svc_.name).at("service_uri").get<std::string>();

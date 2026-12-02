@@ -31,6 +31,15 @@ import time
 
 import capture
 
+
+def req_type(value):
+    """A <req-type> with the value: in <mcvideoString> (contentType, TS 24.281 annex F.1.2) or, from an older peer,
+    as bare text."""
+    return re.compile(
+        r'<req-type(?: type="Normal")?>(?:<mcvideoString>)?' + re.escape(value) + r'(?:</mcvideoString>)?</req-type>'
+    )
+
+
 ROOT = Path(__file__).resolve().parents[2]
 ROLES = ['client-a', 'client-b', 'client-c', 'client-d']
 
@@ -574,9 +583,9 @@ def main():
             )
             subscribes = [message for message in capture.split(sip) if message.startswith('SUBSCRIBE sip:')]
             check(
-                'MV-FA-12 the status SUBSCRIBEs carry both <req-type> values',
-                any('<req-type>functional-alias-status-determination</req-type>' in message for message in subscribes)
-                and any('<req-type>fa-user-status-determination</req-type>' in message for message in subscribes),
+                'MV-FA-12 the status SUBSCRIBEs carry both <req-type> values (contentType, TS 24.281 annex F.1.2)',
+                any(req_type('functional-alias-status-determination').search(message) for message in subscribes)
+                and any(req_type('fa-user-status-determination').search(message) for message in subscribes),
             )
             notifies = [message for message in capture.split(sip) if message.startswith('NOTIFY sip:')]
             check(

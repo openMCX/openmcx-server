@@ -282,6 +282,9 @@ SipResponse DataServer::pre_session_refer(const SipMessage &request) {
   PreEstablishedReferRequest refer;
   try {
     refer = parse_pre_established_refer(request.headers, request.parts);
+    // The ad hoc group call forms of the REFER (TS 24.379 clauses 17.3.2.2.1 1) b) and 17.3.4.2.1) are MCPTT's (and
+    // MCVideo's): an MCData REFER names its communication in a resource list.
+    if (refer.criteria || refer.rejoin) throw std::invalid_argument("REFER names no resource list");
   } catch (const std::exception &error) {
     event("mcdata_pre_refer_refused", {{"user_id", user.id}, {"reason", error.what()}});
     return reject(403, "145 unable to determine called party", user.id, "pre-established-refer");

@@ -68,11 +68,16 @@ target_link_libraries(mcx_keying PUBLIC mcx_core)
 target_link_libraries(mcx-keytool PRIVATE mcx_core)
 target_compile_options(mcx_core PRIVATE -Wall -Wextra -Wpedantic)
 if(BUILD_TESTING)
-    foreach(component floor pre_established refer ice_sdp media video transmission protocol mcdata msrp ipconn http http_crl security protected_call private_call adhoc_call xml_security transport_keys location warning seal_location srtcp_index floor_rekey group_dynamic_data)
+    foreach(component floor pre_established refer ice_sdp media video transmission protocol mcdata msrp ipconn http http_crl security protected_call private_call adhoc_call xml_security transport_keys location warning seal_location srtcp_index floor_rekey group_dynamic_data priority_receipt remote_floor)
         add_executable(test_${component} tests/test_${component}.cpp)
         target_link_libraries(test_${component} PRIVATE mcx_core)
         add_test(NAME ${component} COMMAND test_${component})
     endforeach()
+    # The MC service information documents the protocol library writes, validated against TS 24.379 / TS 24.281
+    # annex F.1.2 (tests/schemas).
+    add_executable(test_service_info_schema tests/test_service_info_schema.cpp)
+    target_link_libraries(test_service_info_schema PRIVATE mcx_core)
+    add_test(NAME service_info_schema COMMAND test_service_info_schema ${CMAKE_CURRENT_SOURCE_DIR}/tests/schemas)
     # Skipped (exit 77) when libsrtp lacks OpenMCX's patch (dependencies/libsrtp), as on an older development image.
     set_tests_properties(srtcp_index floor_rekey PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(test_key_client tests/test_key_client.cpp src/security/key_client.cpp)

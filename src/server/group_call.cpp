@@ -491,14 +491,15 @@ void McServer::complete_setup(const std::shared_ptr<Session> &session) {
     SipResponse failure;
     failure.status_code = pending ? 408 : 480;
     failure.reason = pending ? "Request Timeout" : "Temporarily Unavailable";
-    // A private call has one callee: relay its decline/busy outcome and warning
-    // (e.g. 480 warn(Warning::declined)). Other codes map to 480.
-    static const std::set<int> relayed{480, 486, 488, 603};
-    if (session->private_call && !session->first_to_answer && session->ambient.empty() && !pending &&
-        relayed.contains(session->failure_status)) {
+    // A private or ambient listening call has one callee: relay its failure and warning (relay_callee_failure; e.g.
+    // 480 warn(Warning::declined), or an ambient listening call's busy client), and for an ambient listening call its
+    // MIME bodies (relayed_failure_parts).
+    if (session->private_call && !session->first_to_answer && !pending &&
+        relay_callee_failure(!session->ambient.empty(), session->failure_status)) {
       failure.status_code = session->failure_status;
       failure.reason.clear();
       if (!session->failure_warning.empty()) failure.headers = {{"Warning", session->failure_warning}};
+      failure.parts = session->failure_parts;
     }
     // No media ports for a callee: lack of resources (TS 24.379 clause 11.1.1.3.1.1 step 1), retried later.
     if (session->capacity_reached && !pending) {
@@ -583,17 +584,38 @@ void McServer::notify_key(const std::string &dialog) {
     const auto &common = cfg_.at("common");
     sub.next_poll = monotonic_ms() + key_poll_ms;
     try {
-      auto reply =
-          http_.request("GET",
-                        common.at("gms").get<std::string>() + "/internal/gktp?group_id=" + url_encode(sub.group) +
-                            "&user_id=" + url_encode(sub.user) + "&known_key_id=" + std::to_string(sub.key_id),
-                        {}, {}, common.at("client_id"), common.at("secret"));
+      const auto now = monotonic_ms();
+      const auto answer_key = sub.group + '\n' + sub.user + '\n' + std::to_string(sub.key_id);
+      std::erase_if(key_answers_, [now](const auto &held) { return held.second.until <= now; });
+      HttpResponse reply;
+      if (const auto held = key_answers_.find(answer_key); held != key_answers_.end())
+        reply = held->second.reply;
+      else {
+        reply = http_.request("GET",
+                              common.at("gms").get<std::string>() + "/internal/gktp?group_id=" + url_encode(sub.group) +
+                                  "&user_id=" + url_encode(sub.user) + "&known_key_id=" + std::to_string(sub.key_id),
+                              {}, {}, common.at("client_id"), common.at("secret"));
+        key_answers_[answer_key] = {reply, now + key_answer_ms};
+      }
       if (reply.status == 304) return;
       if (reply.status != 200)
         terminated = true;
       else {
         auto data = reply.json();
-        sub.key_id = data.at("key_id");
+        const std::uint32_t key_id = data.at("key_id");
+        // RFC 6665 section 4.2.2 (RFC 5875 as TS 24.481 clauses 6.3.13.3.3 and 7.7 ask): a new group key, seen first
+        // by this subscription (also an initial one), is a change of state that every other subscription to the
+        // group's GKTP that knows an older key is told of now, not at its own next poll; the answers held for the
+        // group are stale.
+        bool stale = false;
+        for (auto &[other_dialog, other] : key_subscriptions_)
+          if (other_dialog != dialog && other.group == sub.group && other.key_id != 0 && other.key_id != key_id) {
+            other.next_poll = 0;
+            stale = true;
+          }
+        if (stale)
+          std::erase_if(key_answers_, [&sub](const auto &held) { return held.first.starts_with(sub.group + '\n'); });
+        sub.key_id = key_id;
         body = keying::gktp_xcap_diff(data.at("document").get<std::string>(), sub.group,
                                       common.at("gms").get<std::string>() + "/xcap-root/");
       }

@@ -10,7 +10,8 @@ user, Priv-Answer-Mode Auto and an implicit floor request (clause 11.1.6.2.1.1);
 local-init offers sendonly (clause 6.2.1 step 2 c)); the listened-to invitee is called without alerting (clause
 11.1.6.4.1), the listening invitee and the originator get the g.3gpp.mcptt.ambient-listening-call-release
 feature-capability indicator (annex D.3) and the complementary direction; requests are rejected with warnings 154, 144
-and 127 (table 4.4.2-2) or 480 to a busy user; server BYEs carry the release reasons (clause 11.1.6.4.3) only in ambient
+and 127 (table 4.4.2-2); an ambient request to a busy user reaches its client, whose rejection (clause 11.1.6.2.1.2 2) a))
+is forwarded to the originator with its Warning (clause 11.1.6.4.2); server BYEs carry the release reasons (clause 11.1.6.4.3) only in ambient
 listening dialogs.
 
 Usage: verify_ambient_listening.py capture.pcap --service sip:mcptt@DOMAIN --output result.json
@@ -181,8 +182,17 @@ def main():
             f'rejection 403/{code} ({text})',
             any(status_code == 403 and code in warning_text for status_code, warning_text in rejected),
         )
+    # The server does not refuse a busy invited user itself: a terminating INVITE is rejected by the client and that
+    # final response (status and Warning) reaches the originator (TS 24.379 clauses 11.1.6.2.1.2 2) a), 11.1.6.4.2).
+    callee_rejected = [
+        (response['status'], header(response, 'warning'))
+        for message in terminating
+        for response in answers(message)
+        if response['status'] >= 300
+    ]
     check(
-        'an ambient request to a busy user is rejected with 480', any(status_code == 480 for status_code, _ in rejected)
+        "an ambient request to a busy user is rejected by that user's client and the rejection forwarded",
+        any(rejection in rejected for rejection in callee_rejected),
     )
     byes = [message for message in messages if message['request'] and message['method'] == 'BYE']
     reasons = collections.Counter(

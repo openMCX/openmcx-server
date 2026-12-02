@@ -1280,6 +1280,7 @@ void SipEngine::Impl::send_dialog_request(std::string_view dialog_id, std::strin
   Pending entry;
   entry.handler = std::move(handler);
   // RFC 6665 section 4.2.2: this side's NOTIFY that terminates the subscription ends the dialog once answered.
+  entry.notify = method == "NOTIFY";
   entry.ends_subscription =
       method == "NOTIFY" &&
       sip_detail::ascii_lower(std::string(get_header(headers, "Subscription-State"))).starts_with("terminated");

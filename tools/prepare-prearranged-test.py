@@ -551,6 +551,13 @@ def service_configuration(fixture, documents_only=False):
                 mcptt['floor_queue'] = True
                 # <floor-control-queue>/<depth>: room for the three clients other than the talker.
                 mcptt['floor_queue_depth'] = 3
+            if cfg.get('mcptt', {}).get('adhoc_call', {}).get('enabled'):
+                # <adhoc-group-call> of the <anyExt> of <on-network> of the MCPTT service configuration (TS 24.484
+                # clauses 8.4.2.1 13) d), 8.4.2.3): absent or "false", the MCPTT client does not set up an ad hoc group
+                # call within a pre-established session (TS 24.379 clause 17.2.2.2.1, first paragraph). The same
+                # limit as the controlling server's mcptt.adhoc_call.
+                limit = cfg['mcptt']['adhoc_call']['max_participants']
+                mcptt['adhoc_group_call'] = dict(allow=True, max_participants=limit)
         if path.name == 'mcvideo-server.json' and cfg.get('mcvideo', {}).get('adhoc_call', {}).get('enabled'):
             # <adhoc-group-call> of the MCVideo service configuration (TS 24.484 clauses 9.4.2.1 c), 9.4.2.3): absent,
             # ad hoc group calls are not supported (clause 9.4.2.6) and the client does not start one (TS 24.281

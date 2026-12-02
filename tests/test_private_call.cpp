@@ -3,7 +3,8 @@
 //
 
 // Private call: the resource-lists body naming the called user and the authorisation checks of the participating
-// MCPTT function for private, first-to-answer and emergency private calls and alerts.
+// MCPTT function for private, first-to-answer and emergency private calls and alerts; the SIP INFO request releasing
+// an ambient listening call over a pre-established session (TS 24.379 clause 11.1.6.3.2.3).
 //
 // Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19).
 
@@ -242,6 +243,106 @@ int main() {
           "transfer indication not passed on");
     check(private_call_passed_service({{"response-type", "transfer-private-call-response"}}).empty(),
           "a service response passed on");
+
+    // TS 24.379 clause 6.3.3.1.2 step 11 with clause 11.1.1.2.1.1 14C) e) ii) C), D) and annex F.1.3 w): the INVITE
+    // of a call forwarded on no answer reaches the forwarding target with the <forwarding-other-list> (and
+    // <forwarding-immediate-list>) its caller's client filled; the server dropped them (P.4.11 step 11), so the target
+    // client could not apply clauses 11.1.9.2.1 1A) and 11.1.1.3.2 6) a).
+    const std::string caller_info =
+        "<?xml version=\"1.0\"?><mcpttinfo xmlns=\"urn:3gpp:ns:mcpttInfo:1.0\"><mcptt-Params>"
+        "<session-type>private</session-type><anyExt><call-forwarding-ind>true</call-forwarding-ind>"
+        "<forwarding-sequence-number>1</forwarding-sequence-number><forwarding-immediate-list/>"
+        "<forwarding-other-list><entry><uri-entry>sip:d@example.com</uri-entry><anyExt>"
+        "<forwarding-sequence-number>1</forwarding-sequence-number>"
+        "<forwarded-by-mcptt-id>sip:d@example.com</forwarded-by-mcptt-id>"
+        "<forwarding-target-id>sip:alice@example.com</forwarding-target-id>"
+        "<forwarding-reason>no-answer</forwarding-reason></anyExt></entry></forwarding-other-list>"
+        "</anyExt></mcptt-Params></mcpttinfo>";
+    const auto caller = parse_mcptt_info(caller_info);
+    McpttInfo invite;
+    invite.session_type = "private";
+    invite.request_uri = "sip:alice@example.com";
+    invite.calling_user = "sip:b@example.com";
+    add_private_call_passed_info(invite, private_call_passed_info(caller));
+    const auto received = parse_mcptt_info(mcptt_info_xml(invite));
+    const std::vector<ForwardingEntry> other{{"sip:d@example.com",
+                                              "",
+                                              {{"forwarding-sequence-number", "1"},
+                                               {"forwarded-by-mcptt-id", "sip:d@example.com"},
+                                               {"forwarding-target-id", "sip:alice@example.com"},
+                                               {"forwarding-reason", "no-answer"}}}};
+    check(received.forwarding_other_list == other, "forwarding-other-list not passed on to the called user");
+    check(received.forwarding_immediate_list && received.forwarding_immediate_list->empty(),
+          "forwarding-immediate-list not passed on to the called user");
+    check(received.service.at("call-forwarding-ind") == "true" &&
+              received.service.at("forwarding-sequence-number") == "1",
+          "forwarding indication lost with the lists");
+    McpttInfo plain_invite;
+    add_private_call_passed_info(plain_invite, private_call_passed_info(McpttInfo{}));
+    check(!plain_invite.forwarding_other_list && !plain_invite.forwarding_immediate_list,
+          "forwarding lists invented for a call not forwarded");
   }
+  {
+    // TS 24.379 clause 11.1.6.3.2.3 step 1): only a BYE with an application/vnd.3gpp.mcptt-info+xml body gives a SIP
+    // INFO request.
+    check(!ambient_release_info({}), "an INFO for a BYE without body");
+    check(!ambient_release_info({{"application/sdp", "v=0"}}), "an INFO for a BYE without MCPTT-Info");
+    McpttInfo release;
+    release.release_reason = "call-request-for-listened-to-client";
+    const std::vector<BodyPart> bye{{mcptt_service.info_mime, service_info_xml(release, mcptt_service)},
+                                    {"application/vnd.3gpp.mcptt-signed+xml", "<signature/>", "sig"}};
+    const auto info = ambient_release_info(bye);
+    check(info.has_value(), "no INFO for a BYE with MCPTT-Info");
+    // Step 1) b) with annex J.2.2.4 and J.2.2.7: the g.3gpp.mcptt-info package, Content-Disposition "Info-Package".
+    const auto header = [&](const char *name) {
+      for (const auto &field : info->headers)
+        if (field.name == name) return field.value;
+      return std::string();
+    };
+    check(header("Info-Package") == "g.3gpp.mcptt-info",
+          "Info-Package not g.3gpp.mcptt-info (clause 11.1.6.3.2.3 1) b))");
+    check(header("Content-Disposition") == "Info-Package", "Content-Disposition not Info-Package (annex J.2.2.7)");
+    // Step 1) c): the BYE's MCPTT-Info copied, its <release-reason> unchanged, the signature part with it.
+    check(info->parts.size() == 2 && info->parts[0].body == bye[0].body && info->parts[1].content_id == "sig",
+          "the BYE's MIME body not copied (clause 11.1.6.3.2.3 1) c))");
+    check(parse_service_info(info->parts[0].body, mcptt_service).release_reason ==
+              "call-request-for-listened-to-client",
+          "the <release-reason> lost");
+  }
+  // The callee's failure response relayed to the caller (relay_callee_failure).
+  {
+    // TS 24.379 clause 11.1.6.2.1.2 2) a) i) with clause 11.1.6.4.2: an occupied listened-to (or listening) client's
+    // rejection, whatever its code, reaches the caller of an ambient listening call.
+    for (const int status : {403, 480, 486, 488, 500, 603})
+      check(relay_callee_failure(true, status), "an ambient listening callee's failure not relayed");
+    check(!relay_callee_failure(true, 0), "an ambient listening call without callee failure relayed one");
+    // A private call keeps relaying only the decline and busy outcomes.
+    for (const int status : {480, 486, 488, 603})
+      check(relay_callee_failure(false, status), "a private callee's decline or busy outcome not relayed");
+    check(!relay_callee_failure(false, 403) && !relay_callee_failure(false, 500),
+          "a private callee's other failure not mapped to 480");
+  }
+  // The callee's failure response MIME bodies relayed to the caller (relayed_failure_parts).
+  {
+    const std::vector<BodyPart> parts{{"application/vnd.3gpp.mcptt-info+xml", "<mcpttinfo/>"},
+                                      {"application/sdp", "v=0"},
+                                      {"application/vnd.3gpp.mcptt-signed+xml", "<signature/>"},
+                                      {"application/vnd.3gpp.mcptt-location-info+xml", "<location-info/>"}};
+    // TS 24.379 clause 11.1.6.4.2: "including any MIME bodies contained therein", the response "that does not contain
+    // SDP"; the callee's signature is not carried over (signed again for the caller).
+    const auto relayed = relayed_failure_parts(true, parts);
+    check(relayed.size() == 2 && relayed[0].content_type == "application/vnd.3gpp.mcptt-info+xml" &&
+              relayed[1].content_type == "application/vnd.3gpp.mcptt-location-info+xml",
+          "an ambient listening callee's failure response bodies not relayed");
+    check(relayed_failure_parts(false, parts).empty(), "a private callee's failure response bodies relayed");
+    check(relayed_failure_parts(true, {}).empty(), "bodies invented for a failure response without any");
+  }
+  // The <release-reason> on the listened-to user's BYE (ambient_listened_to_release): TS 24.379 annex F.1.3 19) b) ii)
+  // and TS 37.579-2 table 6.2.16.3.3-8 for the administrator's release; clause 11.1.6.4.3 3) b) to d) reasons stay on
+  // the listening user's BYE.
+  check(ambient_listened_to_release("administrator-action"), "administrator release without reason to listened-to");
+  for (const auto *reason : {"private-call-expiry", "call-request-for-listened-to-client",
+                             "call-request-initiated-by-listened-to-client"})
+    check(!ambient_listened_to_release(reason), (std::string("listened-to BYE given ") + reason).c_str());
   std::cout << "private call authorization and resource-list tests passed\n";
 }

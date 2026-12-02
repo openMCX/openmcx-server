@@ -92,6 +92,7 @@ struct ReferTo {
   std::string content_id; // set for a "cid:" URL, without the "cid:" and decoded
   std::string uri;        // otherwise
   std::string method;     // the "method" URI parameter, upper case as received; empty when absent
+  std::string headers;    // the headers portion of the URI (RFC 3261 section 19.1.1), after "?", still escaped
 };
 
 //------------------------------------------------------------------------------
@@ -101,7 +102,9 @@ std::string cid_refer_to(std::string_view content_id);
 // TS 24.379 clauses 6.2.4.2 steps 6 and 7, 6.2.5.2 steps 6 and 7: the Refer-To value "<session;method=BYE>".
 std::string bye_refer_to(std::string_view session_identity);
 //------------------------------------------------------------------------------
-// RFC 3515 section 2.1 with RFC 2392 section 2: reads a Refer-To value (name-addr or addr-spec, with refer-params).
+// RFC 3515 section 2.1 with RFC 2392 section 2: reads a Refer-To value (name-addr or addr-spec, with refer-params);
+// the headers portion of a URI (TS 24.379 clause 17.2.5.2.1 2): the Content-Type and hname "body" of an ad hoc group
+// call rejoin) is kept apart in ReferTo::headers.
 ReferTo parse_refer_to(std::string_view value);
 
 //------------------------------------------------------------------------------
@@ -170,17 +173,28 @@ BodyPart refer_resource_list_part(const std::vector<ReferEntry> &entries, std::s
 // TS 24.379 clause 10.1.1.3.1.2 conditions 1 to 3, clause 11.1.1.3.1.2, clause 11.1.3.2.1.2: what a received REFER for
 // a pre-established session asks for: a call (the entries of the resource list the Refer-To's Content-ID names, its
 // first one read by parse_refer_entry_uri) or the end of a call (Refer-To with method "BYE": the session identity).
+// TS 24.379 clause 17.3.2.2.1 condition 1 b): an ad hoc group call by criteria, whose Refer-To's Content-ID names the
+// MCPTT-Info body (or a multipart/mixed body holding it) rather than a resource list (criteria; referred_parts holds
+// the named body, a multipart one split). TS 24.379 clause 17.3.4.2.1: the rejoin of an ad hoc group call, whose
+// Refer-To is the MCPTT session identity (session_identity) with a Content-Type and an hname "body" in the headers
+// portion of its SIP URI (rejoin; entry holds the other header fields and the parts of that body).
 struct PreEstablishedReferRequest {
   bool leave = false;           // method "BYE": leave or release the call
-  std::string session_identity; // for leave
+  bool criteria = false;        // clause 17.3.2.2.1 1) b): the cid names the MCPTT-Info (or a multipart body)
+  bool rejoin = false;          // clause 17.3.4.2.1 (and client clause 10.1.1.2.4.2): the Refer-To is the session
+                                // identity with an hname "body"
+  std::string session_identity; // for leave and rejoin
   std::vector<std::string> entry_uris;
-  ReferEntry entry; // the first entry, parsed
+  ReferEntry entry;                     // the first entry, parsed (rejoin: the Refer-To's headers portion)
+  std::vector<BodyPart> referred_parts; // criteria: the body the cid names (a multipart/mixed one split)
 };
 
 //------------------------------------------------------------------------------
 // Reads a received REFER's Refer-To and parts (as the incoming protection filter gave them). Throws when the
-// Refer-To is missing or unreadable, its Content-ID names no application/resource-lists+xml part, the list names
-// no entry, or a method other than "BYE" is asked (the caller answers 400 or 403 as its clause says).
+// Refer-To is missing or unreadable, its Content-ID names no application/resource-lists+xml, MC service information
+// (application/vnd.3gpp.<service>-info+xml) or multipart/mixed part, the list names no entry, a URI without a
+// Content-ID has neither the method "BYE" nor an hname "body", or a method other than "BYE" is asked (the caller
+// answers 400 or 403 as its clause says).
 PreEstablishedReferRequest parse_pre_established_refer(const std::vector<SipHeader> &headers,
                                                        const std::vector<BodyPart> &parts);
 

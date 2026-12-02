@@ -417,13 +417,14 @@ def main():
             )
             check(label + ': no ambient session', not ambient_sessions())
 
-        # AL-13 a listened-to target already in another call is busy: 480.
+        # AL-13 a listened-to target already in another call: the server forwards the INVITE, the busy client rejects it
+        # (TS 24.379 clause 11.1.6.2.1.2 1) a), 2) a)) and that rejection reaches the originator (clause 11.1.6.4.2).
         command('client-c', f'private {ids["client-b"]} auto')
         wait('AL-13 target in a private call', lambda: status('client-b').get('call_state') == 'active')
         command('client-a', f'ambient remote {ids["client-b"]}')
         wait(
-            'AL-13 ambient request to a busy user rejected with 480',
-            lambda: failure('client-a').get('status') == 480 and status('client-a').get('call_state') == 'idle',
+            "AL-13 ambient request to a busy user rejected by that user's client",
+            lambda: (failure('client-a').get('status') or 0) >= 300 and status('client-a').get('call_state') == 'idle',
         )
         check(
             'AL-13 the busy user call is undisturbed',

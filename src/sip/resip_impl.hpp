@@ -92,6 +92,9 @@ struct SipEngine::Impl {
     std::string dialog_id;
     // RFC 6665 section 4.2.2: a NOTIFY with Subscription-State "terminated": its final response ends the dialog.
     bool ends_subscription = false;
+    // A NOTIFY of this side: a final response of notify_failure_ends_subscription removes the subscription (RFC 6665
+    // section 4.2.2).
+    bool notify = false;
   };
 
   // RFC 3261 section 12: a dialog of this engine, an INVITE session (dialogs.cpp), keyed by its Call-ID.
@@ -368,6 +371,11 @@ struct SipEngine::Impl {
   ResipUser user;
   std::map<std::string, Pending> pending;
   std::map<std::string, std::unique_ptr<resip::SipMessage>> deferred;
+  // RFC 3261 section 8.2.6: a request outside a dialog being handled by the application (its transaction) and the
+  // final response the application gave it through SipEngine::respond before returning "deferred" (it answered while
+  // handling, e.g. a REFER whose INVITE was refused at once): that response is sent when the handler returns.
+  std::string answering_transaction;
+  std::optional<SipResponse> early_answer;
   unsigned long next_transaction = 0;
   // The received message being handled, for error reports ("INVITE of <Call-ID>", "486 to INVITE of <Call-ID>").
   std::string handling;

@@ -168,6 +168,72 @@ static void Rfc3264_8_2_RemovedControlStream() {
   rejects([&] { (void)mcx::parse_sdp(audio_removed); }, "removed speech stream");
 }
 
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.2.1.4 step 8 (clause 6.3.2.1.1.2) and clause 11.1.2.3.1: the INVITE's offer for a private call
+// over a pre-established session negotiated with floor control parameters ("mc_queueing", "mc_priority",
+// "mc_implicit_request"). An entry offer without a media-level section for media plane control, or with
+// "mc_no_floor_ctrl", gives an offer without the media-floor control section and without the session's floor control
+// parameters (TS 24.380 clause 14), which make_sdp writes; with floor control the session's parameters stay.
+static void Clause_6_3_2_1_4_PrivateCallWithoutFloorControl() {
+  auto session = offer();
+  session.queueing = true;
+  session.floor_priority = 5;
+  session.implicit_request = true;
+  session.protected_media = true;
+
+  auto entry = session;
+  entry.ice.reset();
+  entry.control = mcx::MediaControl::none;
+  entry.queueing = entry.implicit_request = false;
+  entry.floor_priority.reset();
+  entry.audio_ssrc = 4241390529u;
+  const auto entry_sdp = mcx::make_sdp(entry, 1);
+  expect(entry_sdp.find("m=application") == std::string::npos, "entry offer without m=application");
+  const auto parsed_entry = mcx::parse_sdp(entry_sdp);
+  expect(parsed_entry.control == mcx::MediaControl::none, "entry offer parsed without control");
+
+  const auto call = mcx::pre_session_call_offer(session, parsed_entry, true);
+  expect(call.control == mcx::MediaControl::none && !call.queueing && !call.implicit_request && !call.floor_priority &&
+             !call.ice && call.audio_ssrc == 4241390529u,
+         "no floor control: no control section, no floor parameters, the entry's speech SSRC");
+  std::string sdp;
+  try {
+    sdp = mcx::make_sdp(call, 1);
+  } catch (const std::exception &error) {
+    throw std::runtime_error(std::string("the INVITE's offer is not written: ") + error.what());
+  }
+  expect(sdp.find("m=application") == std::string::npos && sdp.find("mc_") == std::string::npos,
+         "written without media-floor control section");
+  expect(mcx::parse_sdp(sdp).control == mcx::MediaControl::none, "the controlling function sees no floor control");
+
+  // "mc_no_floor_ctrl" (TS 24.380 clause 14.2.6) in the entry offer: the same call without floor control.
+  auto no_ctrl = session;
+  no_ctrl.ice.reset();
+  no_ctrl.queueing = no_ctrl.implicit_request = false;
+  no_ctrl.floor_priority.reset();
+  no_ctrl.no_floor_control = true;
+  const auto parsed_no_ctrl = mcx::parse_sdp(mcx::make_sdp(no_ctrl, 1));
+  expect(parsed_no_ctrl.no_floor_control, "mc_no_floor_ctrl parsed");
+  const auto call_no_ctrl = mcx::pre_session_call_offer(session, parsed_no_ctrl, true);
+  expect(call_no_ctrl.control == mcx::MediaControl::none && !call_no_ctrl.queueing && !call_no_ctrl.floor_priority,
+         "mc_no_floor_ctrl: no control section, no floor parameters");
+  (void)mcx::make_sdp(call_no_ctrl, 1);
+
+  // With floor control: the session's parameters, the entry's implicit floor request and floor priority.
+  auto with_ctrl = session;
+  with_ctrl.ice.reset();
+  with_ctrl.implicit_request = false;
+  with_ctrl.floor_priority = 7;
+  const auto call_ctrl = mcx::pre_session_call_offer(session, with_ctrl, true);
+  expect(call_ctrl.control == mcx::MediaControl::floor && call_ctrl.queueing && !call_ctrl.implicit_request &&
+             call_ctrl.floor_priority == 7 && !call_ctrl.ice,
+         "with floor control: the session's parameters with the entry's");
+  // No entry offer: the session's media with its implicit floor request (clause 6.4).
+  const auto bare = mcx::pre_session_call_offer(session, std::nullopt, false);
+  expect(bare.control == mcx::MediaControl::floor && !bare.implicit_request && bare.floor_priority == 5,
+         "no entry offer: the session's media");
+}
+
 int main() {
   const std::vector<std::pair<const char *, void (*)()>> tests = {
       {"Rfc8839_5_1_Candidate", Rfc8839_5_1_Candidate},
@@ -175,6 +241,7 @@ int main() {
       {"Rfc8839_5_4_CredentialsAndLite", Rfc8839_5_4_CredentialsAndLite},
       {"Rfc8839_5_4_Refusals", Rfc8839_5_4_Refusals},
       {"Rfc3264_8_2_RemovedControlStream", Rfc3264_8_2_RemovedControlStream},
+      {"Clause_6_3_2_1_4_PrivateCallWithoutFloorControl", Clause_6_3_2_1_4_PrivateCallWithoutFloorControl},
   };
   int failures = 0;
   for (const auto &[name, test] : tests) {

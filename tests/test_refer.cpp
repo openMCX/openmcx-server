@@ -108,8 +108,10 @@ static void Clause_10_1_1_3_1_2_ReadRefer() {
   expect(!request.leave && request.entry_uris.size() == 1, "a call with one entry");
   expect(request.entry.target == "sip:chat-1@mcptt.example" && request.entry.body.size() == 2, "entry read");
 
-  rejects([&] { (void)mcx::parse_pre_established_refer(headers, {{mcx::mcptt_mime, kInfo, "list@ue"}}); },
-          "cid naming a body that is not a resource list");
+  rejects([&] { (void)mcx::parse_pre_established_refer(headers, {{"application/sdp", "v=0\r\n", "list@ue"}}); },
+          "cid naming a body that is neither a resource list nor MC service information");
+  rejects([&] { (void)mcx::parse_pre_established_refer(headers, {{mcx::mcptt_mime, kInfo, "other@ue"}}); },
+          "cid naming no body");
   rejects([&] { (void)mcx::parse_pre_established_refer({}, {part}); }, "REFER without Refer-To");
   rejects([&] { (void)mcx::parse_pre_established_refer({{"Refer-To", "<sip:s@x;method=INVITE>"}}, {}); },
           "method other than BYE");
@@ -207,6 +209,58 @@ static void Clause_6_6_2_1_NestedProtection() {
          "the entry and its MCPTT-Info open again");
 }
 
+//------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.2.1 condition 1 b): the Refer-To's cid URL names the MCPTT-Info (an ad hoc group call by
+// criteria, client clause 17.2.2.2.1 step 8 a)) or a multipart/mixed body holding it; the REFER is read as such
+// (criteria, the named body in referred_parts) and has no resource list.
+static void Clause_17_3_2_2_1_CriteriaRefer() {
+  const auto headers =
+      mcx::pre_established_refer_headers(mcx::cid_refer_to("crit@ue"), {"pre-call@ue", "ue-tag", "server-tag"});
+  const auto request =
+      mcx::parse_pre_established_refer(headers, {{"application/sdp", "v=0\r\n"}, {mcx::mcptt_mime, kInfo, "crit@ue"}});
+  expect(request.criteria && !request.leave && !request.rejoin, "criteria REFER");
+  expect(request.entry_uris.empty() && request.referred_parts.size() == 1 &&
+             request.referred_parts.front().content_type == mcx::mcptt_mime,
+         "the MCPTT-Info the cid names");
+  const auto nested = mcx::multipart_body({{mcx::mcptt_mime, kInfo}}, "in-b");
+  const auto multipart =
+      mcx::parse_pre_established_refer(headers, {{"multipart/mixed;boundary=in-b", nested, "crit@ue"}});
+  expect(multipart.criteria && multipart.referred_parts.size() == 1 && multipart.referred_parts.front().body == kInfo,
+         "a multipart/mixed body section split (condition 1 b))");
+  // TS 24.281 clause 22.3.2.2.1: MCVideo's own service information.
+  expect(
+      mcx::parse_pre_established_refer(headers, {{"application/vnd.3gpp.mcvideo-info+xml", kInfo, "crit@ue"}}).criteria,
+      "MCVideo-Info");
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.4.2.1 (client clause 17.2.5.2.1 1) and 2)): the rejoin Refer-To is the MCPTT session identity
+// with a Content-Type and the hname "body" holding the MCPTT-Info in the headers portion of its SIP URI; RFC 3515
+// section 2.1: parse_refer_to keeps that headers portion apart. A URI with neither "BYE" nor a body is refused.
+static void Clause_17_3_4_2_1_RejoinRefer() {
+  const std::string identity = "sip:mcptt@mcx.test;mcptt-session=abc";
+  const auto value = "<" + identity + "?Accept-Contact=" + mcx::escape_uri_header("*;+g.3gpp.mcptt;require;explicit") +
+                     "&Content-Type=" + mcx::escape_uri_header(mcx::mcptt_mime) +
+                     "&body=" + mcx::escape_uri_header(kInfo) + ">";
+  const auto refer_to = mcx::parse_refer_to(value);
+  expect(refer_to.uri == identity && refer_to.method.empty() && !refer_to.headers.empty(),
+         "headers portion kept apart");
+  const auto request = mcx::parse_pre_established_refer({{"Refer-To", value}}, {});
+  expect(request.rejoin && !request.leave && request.session_identity == identity, "rejoin of the session identity");
+  expect(request.entry.body.size() == 1 && request.entry.body.front().content_type == mcx::mcptt_mime &&
+             request.entry.body.front().body == kInfo,
+         "the MCPTT-Info of the hname body");
+  expect(request.entry.headers.size() == 1 && request.entry.headers.front().name == "Accept-Contact",
+         "the other header fields");
+  rejects([&] { (void)mcx::parse_pre_established_refer({{"Refer-To", "<" + identity + ">"}}, {}); },
+          "a session identity without method or body");
+  rejects([&] { (void)mcx::parse_pre_established_refer({{"Refer-To", "<" + identity + "?Subject=x>"}}, {}); },
+          "a headers portion without a body");
+  // A REFER "BYE" with a headers portion is still a leave.
+  expect(mcx::parse_pre_established_refer({{"Refer-To", "<" + identity + ";method=BYE?Reason=x>"}}, {}).leave,
+         "BYE with headers");
+}
+
 int main() {
   const std::vector<std::pair<const char *, void (*)()>> tests = {
       {"Rfc3261_25_1_HeaderEscaping", Rfc3261_25_1_HeaderEscaping},
@@ -217,6 +271,8 @@ int main() {
       {"Rfc4538_7_TargetDialogAndReplaces", Rfc4538_7_TargetDialogAndReplaces},
       {"Clause_10_1_1_3_1_2_NoSubscription", Clause_10_1_1_3_1_2_NoSubscription},
       {"Clause_6_6_2_1_NestedProtection", Clause_6_6_2_1_NestedProtection},
+      {"Clause_17_3_2_2_1_CriteriaRefer", Clause_17_3_2_2_1_CriteriaRefer},
+      {"Clause_17_3_4_2_1_RejoinRefer", Clause_17_3_4_2_1_RejoinRefer},
   };
   int failures = 0;
   for (const auto &[name, test] : tests) {

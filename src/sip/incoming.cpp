@@ -138,13 +138,25 @@ void SipEngine::Impl::receive_request(const resip::SipMessage &message) {
     }
 
     request.transaction_id = std::to_string(++next_transaction);
-    SipResponse response = safe_application_response(request);
+    answering_transaction = request.transaction_id;
+    early_answer.reset();
+    SipResponse response;
+    try {
+      response = safe_application_response(request);
+    } catch (...) {
+      answering_transaction.clear();
+      throw;
+    }
+    answering_transaction.clear();
 
     if (response.deferred && !invite) {
-      // RFC 3261 section 17.2.2: the server transaction waits for the response (SipEngine::respond).
+      // RFC 3261 section 17.2.2: the server transaction waits for the response (SipEngine::respond); one the
+      // application gave while handling the request is sent now.
       deferred[request.transaction_id] = std::make_unique<resip::SipMessage>(message);
+      if (auto answer = std::exchange(early_answer, std::nullopt)) respond_deferred(request.transaction_id, *answer);
       return;
     }
+    early_answer.reset();
     if (invite && response.status_code >= 100 && response.status_code < 300 &&
         (response.local_media || response.local_sdp || (response.deferred && response.status_code < 200))) {
       (void)receive_initial_invite(message, request, response);
@@ -171,10 +183,16 @@ void SipEngine::Impl::receive_request(const resip::SipMessage &message) {
 
 //------------------------------------------------------------------------------
 // RFC 3261 section 8.2.6: the application's final response to a deferred request (an unknown or answered identifier
-// is ignored).
+// is ignored; the request being handled keeps it until its handler returns).
 void SipEngine::Impl::respond_deferred(const std::string &transaction_id, const SipResponse &response) {
   const auto found = deferred.find(transaction_id);
-  if (found == deferred.end()) return;
+  if (found == deferred.end()) {
+    // The request is still being handled (receive): its final response waits for the handler to return.
+    if (!transaction_id.empty() && transaction_id == answering_transaction && response.status_code >= 200 &&
+        response.status_code <= 699)
+      early_answer = response;
+    return;
+  }
   // A deferred re-INVITE (dialogs.cpp): a provisional answer keeps it waiting; its dialog may have ended meanwhile.
   if (found->second->method() == resip::INVITE) {
     const auto dialog = dialogs.find(found->second->header(resip::h_CallId).value().c_str());

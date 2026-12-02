@@ -344,10 +344,23 @@ void SipEngine::Impl::receive_response(const resip::SipMessage &message) {
     response.reason = "Invalid SIP response";
   }
   dispatch_response(response, entry.handler);
-  // RFC 6665 section 4.2.2: this side's terminating NOTIFY, answered: the subscription dialog goes.
-  if (entry.ends_subscription)
-    if (const auto dialog = dialogs.find(entry.dialog_id); dialog != dialogs.end() && !dialog->second->invite)
-      dialogs.erase(dialog);
+  // RFC 6665 section 4.2.2: this side's terminating NOTIFY, answered: the subscription dialog goes. So does the
+  // subscription of a NOTIFY that failed with a timeout or a response that removes it (481 from a subscriber that no
+  // longer knows it, ...): no further NOTIFY is sent on it, and the application is told.
+  if (!entry.notify) return;
+  const bool failed = notify_failure_ends_subscription(status);
+  if (!entry.ends_subscription && !failed) return;
+  const auto dialog = dialogs.find(entry.dialog_id);
+  if (dialog == dialogs.end() || dialog->second->invite) return;
+  dialogs.erase(dialog);
+  if (!failed || entry.ends_subscription || !callbacks.on_subscription_ended) return;
+  try {
+    callbacks.on_subscription_ended(entry.dialog_id, status);
+  } catch (const std::exception &error) {
+    report_error(std::string("subscription end handler: ") + error.what());
+  } catch (...) {
+    report_error("unknown subscription end handler error");
+  }
 }
 
 //------------------------------------------------------------------------------

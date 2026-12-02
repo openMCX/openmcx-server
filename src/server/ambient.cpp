@@ -168,12 +168,13 @@ SipResponse McServer::ambient_invite(const SipMessage &message, const User &user
   policy["protect_floor"] = message.remote_media->protected_media;
   if (private_calls(user.id) >= policy.value("max_calls", 1u)) return reject(486, warn(Warning::max_private_calls));
 
-  // TS 23.379 clause 10.14.3.1 step 2 and clause 10.14.3.2 pre-conditions: neither party may
-  // be engaged in another call. A failed invitation is answered 480 (TS 24.379 clause 11.1.6.4.2).
-  // A user already being listened to is busy: a second ambient request does not
-  // release the first ambient listening call.
+  // TS 23.379 clause 10.14.3.1 step 2 and clause 10.14.3.2 pre-conditions (neither party engaged in another call):
+  // the caller's own client sent the request, so a caller in another call is refused here. The invited user is not
+  // judged by the server: TS 24.379 clauses 11.1.6.3.2.1 and 11.1.6.4.1 have no such step, the INVITE goes to its
+  // client whatever its call state, which rejects it when occupied (clause 11.1.6.2.1.2 1) a), 2) a) i)), and that
+  // response, with its Warning, is forwarded to the caller (clause 11.1.6.4.2; complete_setup, relay_callee_failure).
+  // A user already being listened to is not released by a second ambient request.
   if (in_call(user.id)) return reject(486);
-  if (in_call(request.target)) return reject(480);
   auto session = make_ambient_session(message, user, type, request, policy);
   auto leg = make_leg(user.id, session, message.remote_media->floor_ssrc);
   if (peer_floor_ssrc_refused(*leg, message.remote_media->floor_ssrc)) return reject(488);
@@ -252,7 +253,7 @@ void McServer::ambient_floor(const std::shared_ptr<Session> &session, Leg &joine
 //------------------------------------------------------------------------------
 // TS 24.379 clause 11.1.6.4.3: server initiated ambient call release: BYE the
 // listened-to user first; once that dialog has ended, the listening user's BYE
-// carries the <release-reason> (see state()).
+// carries the <release-reason> (see state()). The listened-to user's BYE carries it too (ambient_release_parts).
 void McServer::release_ambient(const std::shared_ptr<Session> &session, const std::string &reason) {
   if (session->ambient.empty() || session->ambient_released) return;
   session->ambient_released = true;
@@ -262,11 +263,13 @@ void McServer::release_ambient(const std::shared_ptr<Session> &session, const st
                                    {"listening", session->listening},
                                    {"listened_to", session->listened_to}});
   bool listened_to_leg = false;
+  McpttInfo release;
+  release.release_reason = reason;
   for (const auto &leg : session_legs(*session))
     if (leg->user == session->listened_to && !leg->awaiting_answer) {
       listened_to_leg = true;
       leg->active = false;
-      bye(leg->dialog);
+      bye(leg->dialog, {}, {}, ambient_listened_to_release(reason) ? service_parts(release) : std::vector<BodyPart>{});
     }
   if (!listened_to_leg) release_ambient_listening(*session);
 }
@@ -285,12 +288,18 @@ std::shared_ptr<McServer::Session> McServer::releasing_ambient(const std::vector
 
 //------------------------------------------------------------------------------
 // TS 24.379 clause 11.1.6.4.3, on the SIP 200 (OK) to the BYE of the listened-to user, steps 2 to 4: the BYE
-// to the listening user with the <release-reason>.
+// to the listening user with the <release-reason>. A listening user whose call goes over its pre-established session
+// gets it from the terminating participating function as clause 11.1.6.3.2.3 says (pre_session_release_info).
 void McServer::release_ambient_listening(const Session &session) {
   McpttInfo release;
   release.release_reason = session.ambient_release_reason;
   for (const auto &leg : session_legs(session))
-    if (leg->user == session.listening && !leg->awaiting_answer) bye(leg->dialog, {}, {}, service_parts(release));
+    if (leg->user == session.listening && !leg->awaiting_answer) {
+      if (!leg->pre_session.empty())
+        pre_session_release_info(leg, service_parts(release));
+      else
+        bye(leg->dialog, {}, {}, service_parts(release));
+    }
 }
 
 //------------------------------------------------------------------------------

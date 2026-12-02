@@ -3,19 +3,27 @@
 //
 
 // Ad hoc group call admission: the authorisation of the request, the participant criteria and the participant list
-// modification.
+// modification; the ad hoc group emergency alert's request kinds, recipient determination and receipt; the "SIP REFER
+// request for a pre-established session" of an ad hoc group call at the participating function (TS 24.379 clauses
+// 17.3.2.2.1 and 17.3.4.2.1).
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19).
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19).
 #pragma once
+#include "mcx/protocol.hpp"
+#include "mcx/refer.hpp"
+#include "mcx/sip.hpp"
 #include "mcx/warning.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mcx {
@@ -211,6 +219,365 @@ inline bool adhoc_security_member(const nlohmann::json &document, const std::str
   if (!document.is_object() || !document.contains("members") || !document.at("members").is_array()) return false;
   const auto members = document.at("members").get<std::vector<std::string>>();
   return std::find(members.begin(), members.end(), id) != members.end();
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 12.1A.3 (TS 24.281 clause 12.1A.3): the SIP MESSAGE requests with <adhoc-alert-ind> the
+// controlling function receives for an ad hoc group emergency alert:
+//   initiation    <adhoc-alert-ind> "true" (clause 12.1A.3.1 step 3);
+//   modification  <adhoc-alert-ind> "true" with <req-type> "ad-hoc-emergency-alert-participant-criteria-modification"
+//                 (the client's request of clause 12.1A.1.5 step 4 c) i) and ii), handled per clause 12.1A.3.7;
+//                 TS 24.281 clauses 12.1A.1.4 and 12.1A.3.5);
+//   cancellation  <adhoc-alert-ind> "false" (clause 12.1A.3.1 step 2a, clause 12.1A.3.2).
+inline constexpr const char *adhoc_alert_modification_type = "ad-hoc-emergency-alert-participant-criteria-modification";
+
+enum class AdhocAlertRequest { initiation, modification, cancellation };
+
+inline AdhocAlertRequest adhoc_alert_request(bool alert_ind, const std::map<std::string, std::string> &service) {
+  if (!alert_ind) return AdhocAlertRequest::cancellation;
+  const auto type = service.find("req-type");
+  return type != service.end() && type->second == adhoc_alert_modification_type ? AdhocAlertRequest::modification
+                                                                                : AdhocAlertRequest::initiation;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 12.1A.3.3 steps 1 and 2 (and clause 12.1A.3.7 steps 3a and 5 for a criteria modification): the
+// users newly meeting the criteria are sent the alert, those no longer meeting them its withdrawal; the cache (step
+// 3) is recipients (the users the alert stands at) and matching (the users the last determination found). A user
+// alerted or withdrawn only by a join or leave of the alert's ad hoc group call (clauses 17.4.7.1.1 step 4A, 17.4.3.2
+// step 2A) is no change of the determination and is left as it is.
+struct AdhocAlertChanges {
+  std::vector<std::string> alerted, withdrawn;
+};
+
+inline AdhocAlertChanges rematch_adhoc_alert(std::set<std::string> &recipients, std::set<std::string> &matching,
+                                             std::set<std::string> now) {
+  AdhocAlertChanges changes;
+  for (const auto &id : now)
+    if (!matching.contains(id) && recipients.insert(id).second) changes.alerted.push_back(id);
+  for (const auto &id : matching)
+    if (!now.contains(id) && recipients.erase(id)) changes.withdrawn.push_back(id);
+  matching = std::move(now);
+  return changes;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 12.1A.3.2 step 4 (TS 24.281 clause 12.1A.3.2 step 4): an authorised cancellation (clause
+// 6.3.3.1.13.9: the canceller's <allow-cancel-adhoc-group-emergency-alert>, whoever started the alert) clears the
+// outstanding alert of the user its <originated-by> names (step 4 b)), or without one the sender's (step 4 c)). The
+// alert the request names (its ad hoc group identity) must be that user's; otherwise there is nothing to cancel
+// (std::nullopt). Step 4 d) tells "each members of the adhoc group" of the cancellation: the users the alert stands at
+// and its initiator, with no exception for the sender, so a canceller who is a member gets the notification as well as
+// the receipt of step 4 g); a canceller who is not a member gets the receipt only.
+inline std::optional<std::vector<std::string>> adhoc_alert_cancel_notified(const std::string &initiator,
+                                                                           const std::set<std::string> &recipients,
+                                                                           const std::string &sender,
+                                                                           const std::string &originated_by) {
+  if (initiator != (originated_by.empty() ? sender : originated_by)) return std::nullopt;
+  auto members = recipients;
+  members.insert(initiator);
+  return std::vector<std::string>(members.begin(), members.end());
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 12.1A.3.2 step 4 d) i) to v) with clause 6.3.3.1.11: the MCPTT information of the SIP MESSAGE
+// telling a member of the cancellation: <mcptt-calling-user-id> the one of the request (the canceller, as its
+// participating function set it, clause 12.1A.2.1 step 9), <originated-by> copied from the request when it has one,
+// <adhoc-alert-ind> "false"; <mcptt-calling-group-id> the ad hoc group identity and <mcptt-request-uri> the member.
+inline McpttInfo adhoc_alert_cancel_info(const std::string &group, const std::string &target,
+                                         const std::string &calling_user, const std::string &originated_by,
+                                         const std::string &criteria) {
+  McpttInfo info;
+  info.request_uri = target;
+  info.calling_user = calling_user;
+  info.calling_group = group;
+  info.adhoc_alert = false;
+  info.originated_by = originated_by;
+  info.participant_criteria = criteria;
+  return info;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 12.1A.3.1 step 3e, 12.1A.3.2 step 4 g) and 12.1A.3.7 step 3e, each with clause 6.3.3.1.20 step 6
+// (TS 24.281 clauses 12.1A.3.1, 12.1A.3.2 and 12.1A.3.5 with clause 6.3.3.1.19): the MCPTT information of the SIP
+// MESSAGE confirming to the originator the receipt of
+//   an alert (active true): <mcptt-client-id>, <mcptt-calling-group-id>, <adhoc-alert-ind> "true",
+//       <adhoc-alert-ind-rcvd> "true", <call-participants-criterias> (clause 12.1A.3.1 step 3e i) to iii));
+//   a cancellation (active false): <adhoc-alert-ind> "false", <adhoc-alert-ind-rcvd> "true", <mcptt-client-id>,
+//       <mcptt-calling-group-id> (clause 12.1A.3.2 step 4 g) i) A) to D));
+//   a participant criteria modification (modification true): <mcptt-client-id>, <mcptt-calling-group-id>,
+//       <resp-type> "ad-hoc-emergency-alert-participant-criteria-modification", <adhoc-alert-ind-rcvd> "true" and
+//       <call-participants-criterias> (clause 12.1A.3.7 step 3e i) to iii)); without <adhoc-alert-ind>, which that
+//       step does not list;
+// each with <mcptt-request-uri> the originator's MCPTT ID (clause 6.3.3.1.20 step 6).
+inline McpttInfo adhoc_alert_receipt_info(const std::string &group, const std::string &id, const std::string &client,
+                                          bool active, const std::string &criteria, bool modification = false) {
+  McpttInfo receipt;
+  receipt.request_uri = id;
+  receipt.client_id = client;
+  receipt.calling_group = group;
+  if (modification)
+    receipt.service["resp-type"] = adhoc_alert_modification_type;
+  else
+    receipt.adhoc_alert = active;
+  receipt.adhoc_alert_received = true;
+  receipt.participant_criteria = criteria;
+  return receipt;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.2.1 (TS 24.281 clause 22.3.2.2.1) and clause 17.3.4.2.1: the participating function and a
+// "SIP REFER request for a pre-established session" of an ad hoc group call.
+//
+// What the REFER asks for: the call with the list of users of the resource list the Refer-To's "cid" names (condition
+// 1 a), client clause 17.2.2.2.1 step 7), with the criteria of the MCPTT-Info body the "cid" names (condition 1 b),
+// client step 8), on the ad hoc group of an emergency alert (the single entry of the list is that group, with
+// <adhoc-grp-emg-alert-grp-ind> "true": client step 9, steps 6 b) and 12 a)), or the rejoin of an ongoing call by its
+// MCPTT session identity (clause 17.3.4.2.1).
+enum class AdhocReferKind { list, criteria, alert_group, rejoin };
+
+inline AdhocReferKind adhoc_refer_kind(const PreEstablishedReferRequest &refer, const McpttInfo &info) {
+  if (refer.rejoin) return AdhocReferKind::rejoin;
+  if (refer.criteria) return AdhocReferKind::criteria;
+  return info.adhoc_emergency_alert_group == true ? AdhocReferKind::alert_group : AdhocReferKind::list;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.2.1 condition 2) ("an application/vnd.3gpp.mcptt-info MIME body with the <session-type>
+// element set to "adhoc"") and clause 17.3.4.2.1 (the MCPTT-Info "in an hname "body" parameter in the headers portion
+// of the SIP URI" of the Refer-To): the MC service information body (`info_mime`) a REFER for a pre-established
+// session carries for an ad hoc group call: for a rejoin, the one of the Refer-To's hname "body", else one of the
+// REFER's own bodies; for a call by criteria, the one the "cid" names first. The entry's hname "body" of a list (that
+// of the prearranged, chat and private call REFERs, clause 10.1.1.3.1.2) is not looked at: an ad hoc group call's
+// entries carry only header fields (client clause 17.2.2.2.1 step 7 b)). None when there is none.
+inline std::optional<BodyPart> adhoc_refer_info(const PreEstablishedReferRequest &refer,
+                                                const std::vector<BodyPart> &refer_parts, std::string_view info_mime) {
+  const auto find = [&](const std::vector<BodyPart> &parts) -> std::optional<BodyPart> {
+    for (const auto &part : parts)
+      if (part.content_type == info_mime) return part;
+    return std::nullopt;
+  };
+  if (refer.rejoin)
+    if (auto info = find(refer.entry.body)) return info;
+  if (refer.criteria)
+    if (auto info = find(refer.referred_parts)) return info;
+  return find(refer_parts);
+}
+
+//------------------------------------------------------------------------------
+// What a "SIP REFER request for a pre-established session" that is no leave asks the participating function for, from
+// its form (parse_pre_established_refer) and the MC service information adhoc_refer_info finds (`info`, none when
+// there is none):
+//   adhoc               <session-type> "adhoc": an ad hoc group call, its setup (clause 17.3.2.2.1) or rejoin (clause
+//                       17.3.4.2.1);
+//   prearranged_rejoin  a Refer-To naming the MCPTT session identity with the MCPTT-Info <session-type> "prearranged"
+//                       in its headers portion: the rejoin of a prearranged group call (client clause 10.1.1.2.4.2 1)
+//                       and 2), which follows clause 10.1.1.2.2.1 with that Refer-To);
+//   call                a resource list entry (clauses 10.1.1.3.1.2, 10.1.2.3.2, 11.1.1.3.1.2);
+//   refused             the criteria form of clause 17.3.2.2.1 1) b) without <session-type> "adhoc", or a rejoin
+//                       Refer-To of any other session type: 400 (Bad Request).
+enum class PreEstablishedReferUse { adhoc, prearranged_rejoin, call, refused };
+
+inline PreEstablishedReferUse pre_established_refer_use(const PreEstablishedReferRequest &refer,
+                                                        const std::optional<McpttInfo> &info) {
+  if (info && info->session_type == "adhoc") return PreEstablishedReferUse::adhoc;
+  if (refer.rejoin)
+    return info && info->session_type == "prearranged" ? PreEstablishedReferUse::prearranged_rejoin
+                                                       : PreEstablishedReferUse::refused;
+  return refer.criteria ? PreEstablishedReferUse::refused : PreEstablishedReferUse::call;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.2.1 steps 4 to 9B: the checks of the participating function before it accepts the REFER
+// (step 10), in their order:
+//   step 4   local policy: the user is not authorised to initiate ad hoc group calls: 403, warning 184;
+//   step 7   no controlling function is known for the call (step 6): 404, warning 142;
+//   step 8   the user profile has no <allow-adhoc-group-call> "true": 403, warning 185;
+//   step 9A  clause 6.3.2.1.8.9 with clause 6.3.3.1.25: <adhoc-emergency-ind> and <imminentperil-ind> both included:
+//            403, warning 150;
+//   step 9B  an <adhoc-emergency-ind> (a) or <imminentperil-ind> (b) "true" that clause 6.3.2.1.8.8 finds unauthorised
+//            (<allow-emergency-adhoc-group-call>, <allow-imminent-peril-adhoc-group-call>): 403 without a warning.
+// Step 5 (<MaxSimultaneousCallsN6>) is the caller's: a pre-established session carries one call at a time.
+//   locally_authorised  the local policy of step 4;
+//   controller_known    steps 6 and 7;
+//   profile             the user profile's ad hoc group call rules {"allow", "emergency", "imminent"} (TS 24.484
+//                       <allow-adhoc-group-call>, <allow-emergency-adhoc-group-call>,
+//                       <allow-imminent-peril-adhoc-group-call>); absent elements deny.
+inline AdhocCallDecision check_adhoc_refer(bool locally_authorised, bool controller_known,
+                                           const nlohmann::json &profile, const McpttInfo &info,
+                                           const ServiceProfile &mc_service = mcptt_service) {
+  const auto deny = [&](int status, Warning warning) {
+    return AdhocCallDecision{status, warning_text(mc_service, warning)};
+  };
+  const auto flag = [&](const char *key) {
+    return profile.is_object() && profile.contains(key) && profile.at(key).is_boolean() && profile.at(key).get<bool>();
+  };
+  if (!locally_authorised) return deny(403, Warning::adhoc_calls_not_authorised);
+  if (!controller_known) return deny(404, Warning::controller_unknown);
+  if (!flag("allow")) return deny(403, Warning::adhoc_initiation_not_authorised);
+  if (info.adhoc_emergency.has_value() && info.imminent_peril.has_value())
+    return deny(403, Warning::invalid_mime_combination);
+  if ((info.adhoc_emergency == true && !flag("emergency")) || (info.imminent_peril == true && !flag("imminent")))
+    return AdhocCallDecision{403, {}};
+  return {};
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.2.1 step 4, local policy of the participating function: the service's ad hoc group call
+// configuration may name the MCPTT IDs allowed to initiate ad hoc group calls ("initiators", an array); without it
+// every user is (the user profile's <allow-adhoc-group-call> of step 8 decides).
+inline bool adhoc_locally_authorised(const nlohmann::json &service, const std::string &user) {
+  if (!service.is_object() || !service.contains("initiators") || !service.at("initiators").is_array()) return true;
+  const auto &list = service.at("initiators");
+  return std::any_of(list.begin(), list.end(), [&](const nlohmann::json &entry) {
+    return entry.is_string() && entry.get<std::string>() == user;
+  });
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.3.2.4 3A) (client clauses 17.2.3.1.1 and 17.2.3.2.1 1)): a Reason header field value (RFC 3326
+// section 2: reason-value *("," reason-value), reason-value = protocol *(SEMI reason-params)) with the protocol "SIP",
+// the cause 200 and the reason-text "User requested release" asks the controlling function to release an ad hoc group
+// call for every participant. The protocol and parameter names are matched without case, the reason-text exactly.
+inline bool adhoc_release_requested(std::string_view reason) {
+  const auto lower = [](std::string_view text) {
+    std::string out(text);
+    for (auto &c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+  };
+  const auto trim = [](std::string_view text) {
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.remove_suffix(1);
+    return text;
+  };
+  // Tokens split at ';' and ',' outside quoted strings; a ',' ends a reason-value.
+  std::vector<std::vector<std::string>> values(1);
+  std::string token;
+  bool quoted = false;
+  for (std::size_t i = 0; i < reason.size(); ++i) {
+    const char c = reason[i];
+    if (quoted && c == '\\' && i + 1 < reason.size()) {
+      token += c;
+      token += reason[++i];
+      continue;
+    }
+    if (c == '"') quoted = !quoted;
+    if (!quoted && (c == ';' || c == ',')) {
+      values.back().push_back(token);
+      token.clear();
+      if (c == ',') values.emplace_back();
+      continue;
+    }
+    token += c;
+  }
+  values.back().push_back(token);
+  for (const auto &value : values) {
+    if (value.empty() || lower(trim(value.front())) != "sip") continue;
+    std::string cause;
+    std::optional<std::string> text;
+    for (std::size_t i = 1; i < value.size(); ++i) {
+      const std::string_view param = value[i];
+      const auto equals = param.find('=');
+      if (equals == std::string_view::npos) continue;
+      const auto name = lower(trim(param.substr(0, equals)));
+      const auto content = trim(param.substr(equals + 1));
+      if (name == "cause") cause = std::string(content);
+      if (name == "text" && content.size() >= 2 && content.front() == '"' && content.back() == '"') {
+        std::string unquoted;
+        for (std::size_t j = 1; j + 1 < content.size(); ++j) {
+          if (content[j] == '\\' && j + 2 < content.size()) ++j;
+          unquoted += content[j];
+        }
+        text = unquoted;
+      }
+    }
+    if (cause == "200" && text == "User requested release") return true;
+  }
+  return false;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.3.2.4 3A): the user releasing an ad hoc group call for all is "an authorized user, determined
+// by local policy". The local policy here: the call's initiator, and the MCPTT IDs the service's ad hoc group call
+// configuration lists in "release_authorised" (an array).
+inline bool adhoc_release_authorised(const nlohmann::json &service, const std::string &user, bool initiator) {
+  if (initiator) return true;
+  if (!service.is_object() || !service.contains("release_authorised") || !service.at("release_authorised").is_array())
+    return false;
+  const auto &list = service.at("release_authorised");
+  return std::any_of(list.begin(), list.end(), [&](const nlohmann::json &entry) {
+    return entry.is_string() && entry.get<std::string>() == user;
+  });
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.2.1 steps 12 and 13 with clause 6.3.2.1.4, and clause 17.3.4.2.1: what the INVITE to the
+// controlling function names:
+//   request_uri   step 13: the public service identity of the controlling function (`controlling_psi`); for a rejoin
+//                 (clause 17.3.4.2.1) the MCPTT session identity of the Refer-To;
+//   headers       clause 6.3.2.1.4 step 1: the header fields of the headers portion of the entry's SIP URI (the first
+//                 entry's: client clause 17.2.2.2.1 step 7 b) gives every entry the same), or for a rejoin of the
+//                 Refer-To's, without the Answer-Mode and Priv-Answer-Mode of step 14;
+//   request_group step 12 a): for a call on the ad hoc group of an emergency alert, the group of the entry, copied to
+//                 the <mcptt-request-uri> (no resource list goes to the controlling function);
+//   list          clause 6.3.2.1.4 step 13 a): for a call with a list of users, the resource list's entries without
+//                 the hname "body" (and, as the controlling function reads MCPTT IDs and functional aliases, clause
+//                 17.4.2.2 step 12 a) and b), without their other header fields, which step 1 put in the INVITE).
+struct AdhocReferInvite {
+  std::string request_uri;
+  std::vector<SipHeader> headers;
+  std::string request_group;
+  std::vector<std::string> list;
+};
+
+inline AdhocReferInvite adhoc_refer_invite(const PreEstablishedReferRequest &refer, AdhocReferKind kind,
+                                           std::string_view controlling_psi) {
+  AdhocReferInvite invite;
+  invite.request_uri = kind == AdhocReferKind::rejoin ? refer.session_identity : std::string(controlling_psi);
+  for (const auto &header : refer.entry.headers) {
+    const auto lower = [](std::string text) {
+      std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
+      return text;
+    };
+    const auto name = lower(header.name);
+    if (name == "answer-mode" || name == "priv-answer-mode") continue; // step 14
+    invite.headers.push_back(header);
+  }
+  if (kind == AdhocReferKind::alert_group) {
+    invite.request_group = refer.entry.target;
+  } else if (kind == AdhocReferKind::list) {
+    for (const auto &uri : refer.entry_uris) {
+      auto target = parse_refer_entry_uri(uri).target;
+      if (std::find(invite.list.begin(), invite.list.end(), target) == invite.list.end())
+        invite.list.push_back(std::move(target));
+    }
+  }
+  return invite;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.2.1, on the controlling function's answer to the INVITE: the final response to the REFER that
+// was waiting for it (steps 10 and 11):
+//   a 2xx: the generated 200 (OK) (step 10, with Refer-Sub "false", NOTE 10, and Supported "norefersub" of RFC 4488)
+//          with the MC service information body (`info_mime`) of the 2xx (2xx step 2);
+//   a 4xx, 5xx or 6xx: a response with its status, its Warning header fields and its MC service information body
+//          (the <adhoc-emergency-ind> or <imminentperil-ind> "false" of clause 17.4.2.2 steps 3B and 3C, which the
+//          client reads, clause 6.2.8.1.23), generated per TS 24.229 (4xx step 1).
+inline SipResponse adhoc_refer_final_response(const SipResponse &answer, std::string_view info_mime) {
+  SipResponse response;
+  response.status_code = answer.status_code / 100 == 2 ? 200 : answer.status_code;
+  if (answer.status_code / 100 == 2)
+    response.headers = {{"Refer-Sub", "false"}, {"Supported", "norefersub"}};
+  else {
+    response.reason = answer.reason;
+    for (const auto &header : answer.headers)
+      if (header.name == "Warning") response.headers.push_back(header);
+  }
+  for (const auto &part : answer.parts)
+    if (part.content_type == info_mime) response.parts.push_back({part.content_type, part.body});
+  if (response.parts.empty() && answer.content_type == info_mime && !answer.body.empty())
+    response.parts.push_back({answer.content_type, answer.body});
+  return response;
 }
 
 } // namespace mcx
