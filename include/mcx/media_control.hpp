@@ -51,6 +51,21 @@ struct FloorNotice {
 enum class FloorState { Idle, Taken, PendingRevoke };
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.4.13: the outcome of a Queued Floor Requests Cancel Request at the floor control server
+// arbitration logic: the Queued Floor Requests Result value (clause 8.2.3.25), the participants whose queued floor
+// requests were removed (each gets a Cancel Notification, step 2b), the listed participants whose requests could not
+// be removed and remain queued (step 2c iv), and a Floor Queue Position Info for each remaining queued participant
+// whose position changed (step 2d).
+struct QueuedRequestsCancellation {
+  std::uint16_t result{255};
+  std::vector<std::string> removed;
+  std::vector<std::string> remaining;
+  std::vector<FloorNotice> positions;
+
+  bool operator==(const QueuedRequestsCancellation &) const = default;
+};
+
+//------------------------------------------------------------------------------
 // TS 24.380 clause 6.3.4 and TS 24.581 clause 6.3.4: the floor (or transmission) control server arbitration of a call,
 // as the call-handling core drives it.
 class MediaPlaneController {
@@ -76,6 +91,23 @@ public:
   [[nodiscard]] virtual std::uint64_t talk_time_remaining(std::uint64_t now_ms) const = 0;
   // TS 24.380 clauses 6.3.4.4.6 and 6.3.4.5.4: a Floor Release from a participant.
   virtual std::vector<FloorNotice> release(std::string_view participant, std::uint64_t now_ms) = 0;
+
+  // TS 24.380 clause 6.3.4.4.13: a Queued Floor Requests Cancel Request forwarded by the interface towards an
+  // authorised participant: removes the queued floor requests of the users listed, or of all users without a list.
+  // An arbitration without a queue has none to remove ('2', The floor request queue is already empty).
+  virtual QueuedRequestsCancellation cancel_queued(const std::optional<std::vector<std::string>> &users) {
+    (void)users;
+    return {2, {}, {}, {}};
+  }
+
+  // TS 24.380 clause 6.3.4.4.16: a Floor Revoke Request forwarded by the interface towards an authorised participant
+  // revokes the floor of the permitted participant named, with the Floor Revoke <Reject Cause> given; nothing when
+  // that participant does not hold the floor or a revoke is already pending.
+  virtual std::vector<FloorNotice> revoke(std::string_view participant, std::uint64_t now_ms, std::uint16_t cause) {
+    (void)participant, (void)now_ms, (void)cause;
+    return {};
+  }
+
   virtual std::vector<FloorNotice> add(std::string_view participant) = 0;
   virtual std::vector<FloorNotice> remove(std::string_view participant, std::uint64_t now_ms) = 0;
   // TS 24.380 clause 6.3.4: runs the server timers.

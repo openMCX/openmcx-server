@@ -16,7 +16,8 @@ namespace mcx {
 //------------------------------------------------------------------------------
 // TS 24.380 clause 6.3.5 (floor control interface towards the floor participant): a floor control packet from a
 // client: Floor Ack (clause 8.2.13), Floor Request (clauses 6.3.5.3.4 and 6.3.5.4.4), Floor Release (clauses
-// 6.3.5.4.5 and 6.3.5.5.3) and Floor Queue Position Request (clause 6.3.5.4.7).
+// 6.3.5.4.5 and 6.3.5.5.3), Floor Queue Position Request (clause 6.3.5.4.7), Queued Floor Requests (clauses 6.3.5.4.12
+// and 6.3.5.5.11) and Floor Revoke Request (clause 6.3.5.4.15).
 void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
   // A leg over a pre-established session takes the Acknowledge of its Connect before it is active (TS 24.380 clause
   // 9.3.2.4.7); any other leg only once active.
@@ -91,6 +92,10 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
       notices(*session, released);
   } else if (packet.type == FloorType::QueuePositionRequest) {
     send_notice(leg, arbitrator.queue_position(leg.user));
+  } else if (packet.type == FloorType::QueuedFloorRequests) {
+    queued_floor_requests(leg, session, arbitrator, packet);
+  } else if (packet.type == FloorType::RevokeRequest) {
+    floor_revoke_request(leg, session, arbitrator, packet);
   } else
     throw std::runtime_error("unsupported floor request");
 }
@@ -192,12 +197,7 @@ void McpttServer::floor_request(Leg &leg, const std::shared_ptr<Session> &sessio
 void McpttServer::send_floor_notice(Leg &leg, const FloorNotice &notice) {
   if (!leg.remote) return; // no SDP answer yet: no floor control channel (send_notice checks it too)
   FloorPacket packet;
-  // TS 24.380 clause 4.3.3.1 (floor_send_ssrc): the user's "mc_floor_ssrc", or without multiplexing the "SSRC of
-  // floor control server", this server's own; the user's Floor Ack carries the SSRC the user sends with.
-  packet.ssrc = floor_send_ssrc(leg.local.floor_ssrc, leg.remote->floor_ssrc, leg.send_floor_ssrc);
-  if (!leg.floor_retries)
-    leg.floor_retries = std::make_unique<FloorAckRetry>(
-        packet.ssrc, floor_ack_ssrc(leg.local.floor_ssrc, leg.remote->floor_ssrc, leg.learned_floor_ssrc), 0);
+  packet.ssrc = floor_channel(leg);
   const auto &state = call_priority(*leg.session);
   const auto indicator = floor_call_type_bits(leg.session->broadcast, state.emergency, state.imminent);
   packet.fields.push_back(floor_indicator_field(indicator | (leg.local.queueing && leg.remote->queueing ? 0x0400 : 0)));
@@ -284,6 +284,126 @@ void McpttServer::send_floor_notice(Leg &leg, const FloorNotice &notice) {
   }
   leg.floor_retries->send(packet, monotonic_ms());
   transmit_floor(leg, packet);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 4.3.3.1 (floor_send_ssrc): the SSRC of the server's floor control messages on the leg: the user's
+// "mc_floor_ssrc", or without multiplexing the "SSRC of floor control server", this server's own; the user's Floor
+// Ack carries the SSRC the user sends with (clause 8.2.13), which the leg's Floor Ack retransmission is set up with.
+std::uint32_t McpttServer::floor_channel(Leg &leg) {
+  const auto ssrc = floor_send_ssrc(leg.local.floor_ssrc, leg.remote->floor_ssrc, leg.send_floor_ssrc);
+  if (!leg.floor_retries)
+    leg.floor_retries = std::make_unique<FloorAckRetry>(
+        ssrc, floor_ack_ssrc(leg.local.floor_ssrc, leg.remote->floor_ssrc, leg.learned_floor_ssrc), 0);
+  return ssrc;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clauses 6.3.5.4.12 step 1 and 6.3.5.5.11 step 1: a user whose participant type in the group document
+// (TS 24.481 clause 7.2.8, <participant-type>: dispatcher, dispatch supervisor or MC service administrator) authorises
+// it, or whom the group's priority policy lists under [policy_list] (local policy: "queued_requests_cancel_users",
+// "floor_revoke_users"); clause 6.3.5.4.15 NOTE leaves the authorisation of a Floor Revoke Request to the
+// implementation, which takes the same rule. A private or ad hoc group call has no group document: nobody.
+bool McpttServer::floor_authorised(const Session &session, const std::string &user, const char *policy_list) {
+  if (session.private_call || session.adhoc) return false;
+  const auto group = group_profile(session.group);
+  const auto types = group.value("participant_types", Json::object());
+  if (const auto type = types.find(user);
+      type != types.end() && type->is_string() && queue_cancel_participant_type(type->get<std::string>()))
+    return true;
+  return priority_allowed(group.value("priority_policy", Json::object()), policy_list, user);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clauses 6.3.5.4.13 and 6.3.5.5.12: a Queued Floor Requests message (Cancel Result or Cancel Notification)
+// to the participant; the server asks for its acknowledgement ("may", clause 8.2.2) as for its other messages
+// ("floor_ack"), repeated until acknowledged (FloorAckRetry).
+void McpttServer::send_queued_floor_requests(Leg &leg, FloorPacket packet) {
+  if (!leg.remote || !leg.active || leg.session->no_media_control) return;
+  packet.ssrc = floor_channel(leg);
+  packet.ack_required = cfg_.at(svc_.name).value("floor_ack", true);
+  validate_on_network_floor(packet);
+  leg.floor_retries->send(packet, monotonic_ms());
+  transmit_floor(leg, packet);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.5.4.12 ('U: not permitted and Floor Taken') and clause 6.3.5.5.11 ('U: permitted'), the
+// same in the other states, where the floor control server has no queue to cancel (clause 6.3.4.4.13 step 1): a Cancel
+// Request from a user not authorised gets a Cancel Result '1' (Not authorized; step 2a); from an authorised one it goes
+// to the arbitration logic (step 1a, clause 6.3.4.4.13): each participant whose queued floor request it removes gets a
+// Cancel Notification (step 2b), the requester the Cancel Result (steps 1a and 2c), and each remaining queued
+// participant whose position moved and that negotiated queueing its Floor Queue Position Info (step 2d). A Cancel
+// Result or Cancel Notification from a participant is not one of its messages (clause 6.2.4.7.4): not handled.
+void McpttServer::queued_floor_requests(Leg &leg, const std::shared_ptr<Session> &session,
+                                        MediaPlaneController &arbitrator, const FloorPacket &packet) {
+  const auto purpose =
+      read_queued_requests_purpose(*find_floor_field(packet, FloorFieldId::QueuedFloorRequestsPurpose));
+  if (purpose != static_cast<std::uint16_t>(QueuedRequestsPurpose::CancelRequest)) {
+    event("queued_floor_requests_ignored", {{"user_id", leg.user}, {"purpose", purpose}});
+    return;
+  }
+  std::optional<std::vector<std::string>> users;
+  if (const auto *list = find_floor_field(packet, FloorFieldId::ListOfQueuedUsers)) users = read_uri_list(*list);
+  const auto *alias = find_floor_field(packet, FloorFieldId::FunctionalAlias);
+  const auto *track = find_floor_field(packet, FloorFieldId::TrackInfo);
+  if (alias) (void)read_functional_alias(*alias);
+  constexpr auto result = QueuedRequestsPurpose::CancelResult;
+  if (!floor_authorised(*session, leg.user, "queued_requests_cancel_users")) {
+    send_queued_floor_requests(leg,
+                               queued_requests_message(0, result, leg.user,
+                                                       static_cast<std::uint16_t>(QueuedRequestsResult::NotAuthorized),
+                                                       {}, alias, track));
+    event("queued_floor_requests_refused", {{"user_id", leg.user}, {"session_uri", session->uri}});
+    return;
+  }
+  const auto outcome = arbitrator.cancel_queued(users);
+  for (const auto &removed : outcome.removed)
+    for (auto &[dialog, other] : legs_)
+      if (other->session == session && other->user == removed)
+        send_queued_floor_requests(*other,
+                                   queued_requests_message(0, QueuedRequestsPurpose::CancelNotification, leg.user));
+  send_queued_floor_requests(
+      leg, queued_requests_message(0, result, leg.user, outcome.result, outcome.remaining, alias, track));
+  for (const auto &notice : outcome.positions)
+    for (auto &[dialog, other] : legs_)
+      if (other->session == session && other->user == notice.recipient && other->remote && other->local.queueing &&
+          other->remote->queueing)
+        send_notice(*other, notice);
+  event(
+      "queued_floor_requests_cancelled",
+      {{"user_id", leg.user}, {"session_uri", session->uri}, {"result", outcome.result}, {"removed", outcome.removed}});
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.5.4.15: a Floor Revoke Request from an authorised participant in 'U: not permitted and Floor
+// Taken' goes to the arbitration logic; clause 6.3.4.4.16: in 'G: Floor Taken' the floor of the permitted participant
+// it names (Floor Revoke Request User Identity, clause 8.2.3.27, and, when present, its Audio SSRC, clause 8.2.17) is
+// revoked with cause #7 (revoke_cause_revoked_by_another_client), entering 'G: pending Floor Revoke' (clause
+// 6.3.4.5.2), after which its Floor Release or T3 expiry makes the floor idle (clauses 6.3.4.5.4 and 6.3.4.5.5). The
+// specification gives no answer to a request it does not cover (another state, a user not authorised, a user without
+// the floor): it is dropped, with an event.
+void McpttServer::floor_revoke_request(Leg &leg, const std::shared_ptr<Session> &session,
+                                       MediaPlaneController &arbitrator, const FloorPacket &packet) {
+  const auto target = read_revoke_request_user(*find_floor_field(packet, FloorFieldId::FloorRevokeRequestUserId));
+  const auto owner = arbitrator.owner();
+  const auto ignore = [&](const char *reason) {
+    event("floor_revoke_request_ignored",
+          {{"user_id", leg.user}, {"session_uri", session->uri}, {"target", target}, {"reason", reason}});
+  };
+  if (!owner || *owner == leg.user) return ignore("not in 'U: not permitted and Floor Taken'");
+  if (!floor_authorised(*session, leg.user, "floor_revoke_users")) return ignore("not authorised");
+  if (arbitrator.state() != FloorState::Taken) return ignore("not in 'G: Floor Taken'");
+  if (target != *owner) return ignore("the user named does not hold the floor");
+  if (const auto *audio = find_floor_field(packet, FloorFieldId::AudioSsrc)) {
+    const auto ssrc = read_audio_ssrc(*audio);
+    const bool talker = std::ranges::any_of(legs_, [&](const auto &entry) {
+      return entry.second->session == session && entry.second->user == target && entry.second->audio_ssrc == ssrc;
+    });
+    if (!talker) return ignore("the Audio SSRC is not the talker's");
+  }
+  notices(*session, arbitrator.revoke(target, monotonic_ms(), revoke_cause_revoked_by_another_client));
+  event("floor_revoke_requested", {{"user_id", leg.user}, {"session_uri", session->uri}, {"target", target}});
 }
 
 } // namespace mcx

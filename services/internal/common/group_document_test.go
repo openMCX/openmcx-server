@@ -20,6 +20,7 @@ import (
 func TestGroupDocumentRoundTrip(test *testing.T) {
 	group := Group{ID: "sip:ops@mcx.test", Type: "chat", Members: []string{"sip:alice@mcx.test", "sip:erin@other.test"},
 		UserPriorities: map[string]int{"sip:erin@other.test": 3}, ProtectMedia: false, ProtectFloor: true,
+		ParticipantTypes:     map[string]string{"sip:alice@mcx.test": "dispatcher"},
 		PreconfiguredUseOnly: true, AllowGettingMemberList: true, SubordinateGroups: []string{"sip:sub@mcx.test"},
 		AudioCutIn:                      true,
 		MultiTalker:                     &GroupMultiTalker{MaxTalkers: 3, MixingEntity: "UE", Allowed: []string{"sip:erin@other.test"}},
@@ -53,7 +54,9 @@ func TestGroupDocumentRoundTrip(test *testing.T) {
 		`<max-number-simultaneous-talkers xmlns="urn:3gpp:ns:mcpttGroupInfo:1.0">3<`,
 		`<audio-mixing-entity xmlns="urn:3gpp:ns:mcpttGroupInfo:1.0">UE<`,
 		`<mcptt-on-network-audio-cut-in xmlns="urn:3gpp:ns:mcpttGroupInfo:1.0">true<`,
-		`<multi-talker-allowed xmlns="urn:3gpp:ns:mcpttGroupInfo:1.0"></multi-talker-allowed>`} {
+		`<multi-talker-allowed xmlns="urn:3gpp:ns:mcpttGroupInfo:1.0"></multi-talker-allowed>`,
+		// TS 24.481 clause 7.2.8: the member's <participant-type>.
+		`<participant-type xmlns="urn:3gpp:ns:mcpttGroupInfo:1.0">dispatcher<`} {
 		if !strings.Contains(string(raw), want) {
 			test.Fatalf("document lacks %s: %s", want, raw)
 		}
@@ -79,12 +82,14 @@ func TestGroupDocumentRoundTrip(test *testing.T) {
 // for an authorized MCS server, and all for a member when <on-network-allow-getting-member-list> allows it.
 func TestReadableGroup(test *testing.T) {
 	group := Group{ID: "sip:ops@mcx.test", Members: []string{"sip:a@mcx.test", "sip:b@mcx.test"},
-		UserPriorities: map[string]int{"sip:a@mcx.test": 1, "sip:b@mcx.test": 2}}
+		UserPriorities:   map[string]int{"sip:a@mcx.test": 1, "sip:b@mcx.test": 2},
+		ParticipantTypes: map[string]string{"sip:a@mcx.test": "dispatcher", "sip:b@mcx.test": "first responder"}}
 	if _, ok := readableGroup(group, "sip:c@mcx.test", false); ok {
 		test.Fatal("non-member reads the group")
 	}
 	own, ok := readableGroup(group, "sip:a@mcx.test", false)
-	if !ok || !reflect.DeepEqual(own.Members, []string{"sip:a@mcx.test"}) || len(own.UserPriorities) != 1 {
+	if !ok || !reflect.DeepEqual(own.Members, []string{"sip:a@mcx.test"}) || len(own.UserPriorities) != 1 ||
+		!reflect.DeepEqual(own.ParticipantTypes, map[string]string{"sip:a@mcx.test": "dispatcher"}) {
 		test.Fatalf("member view: %#v", own)
 	}
 	// the member's MCData rights, under its MCData ID, are its own (TS 24.282 clause 11.1 2))

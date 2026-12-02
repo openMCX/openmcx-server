@@ -13,10 +13,12 @@
 #endif
 #include "mcx/floor.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -1029,6 +1031,194 @@ void test_departure_releases_owner() {
   assert(floor.remove("unknown", 30).empty());
 }
 
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.4.13: a Cancel Request on an empty queue gets '2' (step 1a ii); with a List of Queued Users
+// the listed requests are removed with '0', '5' (some listed not queued) or '3' (none queued) (step 2c ii); without a
+// list every queued request is removed (step 2a); the remaining queued participants whose position moved get their
+// Queue Info (step 2d); the floor stays taken (step 2e). An arbitration without a queue (the interface default) has
+// nothing to remove.
+void test_queued_requests_cancel() {
+  mcx::FloorArbitratorOptions options;
+  options.queue_enabled = true;
+  mcx::FloorArbitrator floor({"a", "b", "c", "d", "e"}, options);
+  const auto empty = floor.cancel_queued(std::nullopt);
+  assert(empty.result == 2 && empty.removed.empty() && empty.positions.empty());
+  (void)floor.request("a", 0);
+  assert(floor.cancel_queued(std::vector<std::string>{"b"}).result == 2); // floor taken, queue still empty
+  (void)floor.request("b", 1, 5, true);
+  (void)floor.request("c", 2, 5, true);
+  (void)floor.request("d", 3, 5, true);
+  assert(floor.queue_position("d").queue_position == 3);
+
+  // One listed and queued, one listed and not: '5'; c and d move up.
+  auto some = floor.cancel_queued(std::vector<std::string>{"b", "e"});
+  assert(some.result == static_cast<std::uint16_t>(mcx::QueuedRequestsResult::SomeNotQueued));
+  assert(some.removed == std::vector<std::string>{"b"} && some.remaining.empty());
+  assert(some.positions.size() == 2);
+  assert(some.positions[0].kind == mcx::FloorNoticeKind::QueuePosition && some.positions[0].recipient == "c" &&
+         some.positions[0].queue_position == 1 && some.positions[0].priority == 5);
+  assert(some.positions[1].recipient == "d" && some.positions[1].queue_position == 2);
+  assert(floor.queue_position("b").queue_position == 254);
+  assert(floor.owner() == "a" && floor.state() == mcx::FloorState::Taken);
+
+  // None of the listed queued: '3', nothing changes.
+  auto none = floor.cancel_queued(std::vector<std::string>{"b", "e"});
+  assert(none.result == 3 && none.removed.empty() && none.positions.empty());
+
+  // The last one listed (twice): '0', the one before it keeps its position.
+  auto last = floor.cancel_queued(std::vector<std::string>{"d", "d"});
+  assert(last.result == 0 && last.removed == std::vector<std::string>{"d"} && last.positions.empty());
+
+  // Without a list: all removed, '0'; the floor is idle on release, nobody granted.
+  (void)floor.request("e", 10, 1, true);
+  auto all = floor.cancel_queued(std::nullopt);
+  assert(all.result == 0 && (all.removed == std::vector<std::string>{"c", "e"}) && all.positions.empty());
+  const auto released = floor.release("a", 11);
+  assert(!released.empty() && released[0].kind == mcx::FloorNoticeKind::Idle && !floor.owner());
+
+  // The interface's default: no queue.
+  struct NoQueue : mcx::MediaPlaneController {
+    std::vector<mcx::FloorNotice> request(std::string_view, std::uint64_t, std::uint8_t, bool, std::uint8_t) override {
+      return {};
+    }
+
+    void media_received(std::string_view, std::uint64_t) override {}
+
+    void set_priority_class(std::string_view, std::uint8_t) override {}
+
+    std::optional<std::uint8_t> admitted_priority(std::string_view) const override { return std::nullopt; }
+
+    void start_idle(std::uint64_t) override {}
+
+    mcx::FloorNotice queue_position(std::string_view) const override { return {}; }
+
+    mcx::FloorState state() const override { return mcx::FloorState::Idle; }
+
+    std::uint16_t revoke_cause() const override { return 0; }
+
+    bool awaiting_grant_media() const override { return false; }
+
+    std::uint64_t talk_time_remaining(std::uint64_t) const override { return 0; }
+
+    std::vector<mcx::FloorNotice> release(std::string_view, std::uint64_t) override { return {}; }
+
+    std::vector<mcx::FloorNotice> add(std::string_view) override { return {}; }
+
+    std::vector<mcx::FloorNotice> remove(std::string_view, std::uint64_t) override { return {}; }
+
+    std::vector<mcx::FloorNotice> tick(std::uint64_t) override { return {}; }
+
+    std::optional<std::string> owner() const override { return std::nullopt; }
+
+    bool is_authorized(std::string_view) const override { return true; }
+  } no_queue;
+
+  assert(no_queue.cancel_queued(std::nullopt).result == 2);
+  assert(no_queue.revoke("a", 0, 7).empty());
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 8.2.15: the server's Queued Floor Requests: a Cancel Result with its result, the Requested Party's
+// Identity (the requester's User ID), the List of Queued Users still queued and the request's Functional Alias and
+// Track Info; a Cancel Notification with the Requested Party's Identity and no result; both decode and pass the
+// on-network checks. Clauses 6.3.5.4.12 and 6.3.5.5.11: the participant types that may cancel others' requests.
+void test_queued_requests_messages() {
+  const auto alias = mcx::functional_alias_field("sip:dispatch.fa@mcx.test");
+  const auto result = mcx::queued_requests_message(9, mcx::QueuedRequestsPurpose::CancelResult,
+                                                   "sip:alice.mcptt@mcx.test", 1, {"sip:c@x"}, &alias);
+  mcx::validate_on_network_floor(result);
+  const auto decoded = mcx::decode_floor(mcx::encode_floor(result));
+  assert(decoded.type == mcx::FloorType::QueuedFloorRequests && decoded.ssrc == 9);
+  assert(mcx::read_queued_requests_purpose(
+             *mcx::find_floor_field(decoded, mcx::FloorFieldId::QueuedFloorRequestsPurpose)) == 1);
+  assert(mcx::read_queued_requests_result(
+             *mcx::find_floor_field(decoded, mcx::FloorFieldId::QueuedFloorRequestsResult)) == 1);
+  assert(mcx::read_user_id(*mcx::find_floor_field(decoded, mcx::FloorFieldId::UserId)) == "sip:alice.mcptt@mcx.test");
+  assert(mcx::read_uri_list(*mcx::find_floor_field(decoded, mcx::FloorFieldId::ListOfQueuedUsers)) ==
+         std::vector<std::string>{"sip:c@x"});
+  assert(mcx::read_functional_alias(*mcx::find_floor_field(decoded, mcx::FloorFieldId::FunctionalAlias)) ==
+         "sip:dispatch.fa@mcx.test");
+
+  const auto notification =
+      mcx::queued_requests_message(9, mcx::QueuedRequestsPurpose::CancelNotification, "sip:alice.mcptt@mcx.test");
+  mcx::validate_on_network_floor(notification);
+  assert(notification.fields.size() == 2);
+  assert(mcx::read_queued_requests_purpose(notification.fields[0]) == 2);
+  assert(!mcx::find_floor_field(notification, mcx::FloorFieldId::QueuedFloorRequestsResult));
+  assert(!mcx::find_floor_field(notification, mcx::FloorFieldId::ListOfQueuedUsers));
+
+  expect_runtime_error([] { (void)mcx::queued_requests_message(9, mcx::QueuedRequestsPurpose::CancelResult, "u"); });
+  expect_runtime_error(
+      [] { (void)mcx::queued_requests_message(9, mcx::QueuedRequestsPurpose::CancelNotification, "u", 0); });
+  expect_runtime_error(
+      [] { (void)mcx::queued_requests_message(9, mcx::QueuedRequestsPurpose::CancelRequest, "u", std::nullopt); });
+  expect_runtime_error([] {
+    const auto wrong = mcx::user_id_field("sip:x");
+    (void)mcx::queued_requests_message(9, mcx::QueuedRequestsPurpose::CancelResult, "u", 0, {}, &wrong);
+  });
+
+  assert(mcx::queue_cancel_participant_type("dispatcher"));
+  assert(mcx::queue_cancel_participant_type("Dispatch Supervisor"));
+  assert(mcx::queue_cancel_participant_type("MC service administrator"));
+  assert(mcx::queue_cancel_participant_type("mc-service_administrator"));
+  assert(!mcx::queue_cancel_participant_type("first responder"));
+  assert(!mcx::queue_cancel_participant_type(""));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.4.16: a Floor Revoke Request against the permitted participant revokes its floor with cause
+// #7 (Revoked by another MCPTT client, clause 8.2.10.2) and enters 'G: pending Floor Revoke' with T1 and T20 stopped;
+// Floor Revoke is repeated, and the floor goes idle on the participant's Floor Release (clause 6.3.4.5.4) or on T3
+// expiry (clause 6.3.4.5.5), or to the head of the queue. Another participant, or a second request, changes nothing.
+void test_floor_revoke_request() {
+  static_assert(mcx::revoke_cause_revoked_by_another_client == 7);
+  mcx::FloorArbitratorOptions options;
+  options.queue_enabled = true;
+  options.revoke_grace_ms = 300;
+  options.revoke_retry_ms = 100;
+  options.media_idle_ms = 50; // T1 would end the floor at 50 ms without the revoke stopping it
+  options.grant_retry_ms = 20;
+  mcx::FloorArbitrator floor({"a", "b", "c"}, options);
+  assert(floor.revoke("a", 0, 7).empty()); // 'G: Floor Idle'
+  (void)floor.request("a", 0, 3);
+  assert(floor.revoke("b", 1, 7).empty()); // b does not hold the floor
+  const auto revoked = floor.revoke("a", 1, mcx::revoke_cause_revoked_by_another_client);
+  assert(revoked.size() == 1);
+  assert_notice(revoked[0], mcx::FloorNoticeKind::Revoke, "a", "a", 7);
+  assert(revoked[0].reject_cause == 7 && revoked[0].priority == 3);
+  assert(floor.state() == mcx::FloorState::PendingRevoke && floor.revoke_cause() == 7);
+  assert(floor.revoke("a", 2, 7).empty()); // already pending
+  // T1 stopped: no end of the floor at 60 ms; Floor Revoke repeated at 101 ms.
+  assert(floor.tick(60).empty() && floor.owner() == "a");
+  const auto again = floor.tick(101);
+  assert(again.size() == 1 && again[0].kind == mcx::FloorNoticeKind::Revoke && again[0].reject_cause == 7);
+  // A Floor Request of the revoked participant gets the Floor Revoke again (the server reads revoke_cause()).
+  assert(floor.request("a", 102).empty());
+  // The participant's Floor Release: Floor Idle to all.
+  const auto idle = floor.release("a", 150);
+  assert(idle.size() == 3 && std::all_of(idle.begin(), idle.end(),
+                                         [](const auto &notice) { return notice.kind == mcx::FloorNoticeKind::Idle; }));
+  assert(!floor.owner() && floor.state() == mcx::FloorState::Idle);
+
+  // T3 expiry without a Floor Release: the floor goes to the queued participant.
+  (void)floor.request("b", 200);
+  floor.media_received("b", 201);
+  (void)floor.request("c", 202, 0, true);
+  (void)floor.revoke("b", 210, 7);
+  floor.media_received("b", 220); // RTP media in 'G: pending Floor Revoke' restarts T1 (clause 6.3.4.5.3)
+  assert(floor.tick(260).empty() && floor.owner() == "b");         // T1 restarted at 220
+  assert(floor.tick(275).size() == 1 + 2 && floor.owner() == "c"); // T1 (50 ms) expired: Granted c, Taken a and b
+  (void)floor.release("c", 280);
+
+  // Without T3 (grace 0) the revoke ends the floor at once: Floor Revoke then Floor Idle.
+  mcx::FloorArbitrator immediate({"a", "b"}, 1000);
+  (void)immediate.request("a", 0);
+  const auto at_once = immediate.revoke("a", 5, 7);
+  assert(at_once.size() == 3 && at_once[0].kind == mcx::FloorNoticeKind::Revoke &&
+         at_once[1].kind == mcx::FloorNoticeKind::Idle && at_once[2].kind == mcx::FloorNoticeKind::Idle);
+  assert(!immediate.owner());
+}
+
 } // namespace
 
 //------------------------------------------------------------------------------
@@ -1187,6 +1377,9 @@ int main() {
   test_idle_retransmissions();
   test_dynamic_authorization();
   test_departure_releases_owner();
+  test_queued_requests_cancel();
+  test_queued_requests_messages();
+  test_floor_revoke_request();
   test_broadcast_fields();
   test_floor_ssrc_without_multiplexing();
   std::cout << "floor tests passed\n";

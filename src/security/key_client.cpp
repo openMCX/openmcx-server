@@ -151,6 +151,10 @@ struct KeyClient::Impl {
   keying::IdentityKeys identity;
   // TS 33.180 clause 5.2.8.3 and annex D.2.5: the External KMS certificates the Home KMS distributes (KmsCertCache).
   std::vector<keying::PublicParameters> externals;
+  // TS 33.180 clauses 5.3.1.3 and 5.2.8.2.2 2): the key management clients of the provisioned Migration KMSs
+  // (security.migration_kms), each with the key material that KMS issues for this identity: an I_MESSAGE whose
+  // IDRkmsr names one of them is opened with it.
+  std::vector<std::unique_ptr<KeyClient>> migrations;
   bool provisioned = false;
   // set_uid_form_detection: the UID forms a key set may be validated for (key_documents.hpp UidDetection).
   keying::UidDetection uid_detection = keying::UidDetection::text_only;
@@ -319,6 +323,22 @@ struct KeyClient::Impl {
     }
   }
 
+  // TS 33.180 clause 5.3.1.3: a Migration KMS that could not provision this identity is reported, not fatal: the
+  // Home KMS's key material serves alone.
+  void warn_migration(const KeyClient &migration, const std::exception &error) const {
+    if (warn) warn("Migration KMS " + migration.impl_->kms_uri + " not provisioned: " + error.what());
+  }
+
+  // TS 33.180 clause 5.2.8.2.2 2): the key management client of the provisioned Migration KMS whose KMS URI is the
+  // IDRkmsr of an I_MESSAGE; null for the Home KMS or any other KMS.
+  KeyClient *migration_for(std::string_view receiver_kms) const {
+    for (const auto &migration : migrations) {
+      const auto known = migration->known_kms();
+      if (!known.empty() && known.front() == receiver_kms) return migration.get();
+    }
+    return nullptr;
+  }
+
   // TS 33.180 clause 5.2.7.3: the public parameters of a KMS URI: the Home KMS; null otherwise.
   keying::KmsLookup lookup() const {
     return [this](std::string_view uri) -> const keying::PublicParameters * {
@@ -370,7 +390,26 @@ struct KeyClient::Impl {
 // Helper: a key management client for the configured KMS and the user (and account) URI.
 KeyClient::KeyClient(const HttpClient &http, const nlohmann::json &security, std::string user_uri,
                      std::string account_uri)
-    : impl_(std::make_unique<Impl>(http, security, std::move(user_uri), std::move(account_uri))) {}
+    : impl_(std::make_unique<Impl>(http, security, user_uri, account_uri)) {
+  // TS 33.180 clause 5.3.1.3: security.migration_kms, the Migration KMSs that also provision this identity: each a
+  // KMS URI (its HTTPS address), or an object with kms_uri and the KMS URI its documents carry (kms_id).
+  const auto found = security.find("migration_kms");
+  if (found == security.end()) return;
+  require(found->is_array(), "migration_kms must be a list of KMS URIs");
+  for (const auto &entry : *found) {
+    auto migration = security;
+    migration.erase("migration_kms");
+    migration.erase("kms_id");
+    if (entry.is_string())
+      migration["kms_uri"] = entry;
+    else {
+      require(entry.is_object() && entry.contains("kms_uri"), "a Migration KMS needs its kms_uri");
+      migration["kms_uri"] = entry.at("kms_uri");
+      if (entry.contains("kms_id")) migration["kms_id"] = entry.at("kms_id");
+    }
+    impl_->migrations.push_back(std::make_unique<KeyClient>(http, migration, user_uri, account_uri));
+  }
+}
 
 //------------------------------------------------------------------------------
 // Helper: wipes the secrets.
@@ -380,6 +419,7 @@ KeyClient::~KeyClient() = default;
 // Helper: sets where the warnings about accepted keys go.
 void KeyClient::set_warning_handler(std::function<void(std::string_view)> handler) {
   std::lock_guard lock(impl_->mutex);
+  for (auto &migration : impl_->migrations) migration->set_warning_handler(handler);
   impl_->warn = std::move(handler);
 }
 
@@ -388,6 +428,7 @@ void KeyClient::set_warning_handler(std::function<void(std::string_view)> handle
 void KeyClient::set_uid_form_detection(bool enabled) {
   std::lock_guard lock(impl_->mutex);
   impl_->uid_detection = enabled ? keying::UidDetection::raw_then_text : keying::UidDetection::text_only;
+  for (auto &migration : impl_->migrations) migration->set_uid_form_detection(enabled);
 }
 
 //------------------------------------------------------------------------------
@@ -406,6 +447,13 @@ void KeyClient::provision(const std::string &token) {
   clear(impl_->bearer);
   impl_->bearer = token;
   impl_->refresh();
+  for (auto &migration : impl_->migrations) {
+    try {
+      migration->provision(token);
+    } catch (const std::exception &error) {
+      impl_->warn_migration(*migration, error);
+    }
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -426,6 +474,13 @@ void KeyClient::provision_client(const std::string &issuer, const std::string &c
   impl_->client_scope = scope;
   impl_->bearer_expiry = 0;
   impl_->refresh();
+  for (auto &migration : impl_->migrations) {
+    try {
+      migration->provision_client(issuer, client_id, secret, scope);
+    } catch (const std::exception &error) {
+      impl_->warn_migration(*migration, error);
+    }
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -445,14 +500,17 @@ bool KeyClient::knows_kms(std::string_view kms_uri) const {
 }
 
 //------------------------------------------------------------------------------
-// TS 33.180 clause 5.2.8.2.5: the KMS URIs whose certificates this client holds: its Home KMS first, then the
-// External KMSs of the Home KMS's KmsCertCache.
+// TS 33.180 clause 5.2.8.2.5: the KMS URIs whose certificates this client holds: its Home KMS first, then its
+// provisioned Migration KMSs (clause 5.3.1.3), then the External KMSs of the Home KMS's KmsCertCache.
 std::vector<std::string> KeyClient::known_kms() const {
   std::lock_guard lock(impl_->mutex);
   std::vector<std::string> out;
   if (!impl_->provisioned) return out;
   out.push_back(impl_->parameters.period.kms_uri);
-  for (const auto &external : impl_->externals) out.push_back(external.period.kms_uri);
+  for (const auto &migration : impl_->migrations)
+    if (const auto known = migration->known_kms(); !known.empty()) out.push_back(known.front());
+  for (const auto &external : impl_->externals)
+    if (std::find(out.begin(), out.end(), external.period.kms_uri) == out.end()) out.push_back(external.period.kms_uri);
   return out;
 }
 
@@ -550,6 +608,11 @@ keying::KeyMessage KeyClient::accept_signalling_key(std::string_view expected, s
 // Annex E.6.10 bounds a CSK's use by its own Expiry Time only; no clause ties it to the identity key period.
 keying::KeyMessage KeyClient::accept_csk(std::string_view sender, std::string_view encoded) {
   const auto message = decode_base64(encoded);
+  // TS 33.180 clause 5.2.8.2.2 2): a CSK keyed to a provisioned Migration KMS (its IDRkmsr) is opened with that KMS's
+  // key material of this identity.
+  if (!impl_->migrations.empty())
+    if (auto *migration = impl_->migration_for(keying::mikey_receiver(message).second))
+      return migration->accept_csk(sender, encoded);
   std::lock_guard lock(impl_->mutex);
   auto now = now_ntp();
   impl_->ensure_provisioned(now);
@@ -647,6 +710,10 @@ std::pair<keying::KeyMessage, std::string> KeyClient::accept_pck(std::string_vie
   const auto message = decode_base64(encoded);
   const auto sender = keying::mikey_initiator(message);
   require(expected.empty() || sender == expected, "unexpected MIKEY sender");
+  // TS 33.180 clause 5.2.8.2.2 2): a PCK keyed to a provisioned Migration KMS is opened with its key material.
+  if (!impl_->migrations.empty())
+    if (auto *migration = impl_->migration_for(keying::mikey_receiver(message).second))
+      return migration->accept_pck(expected, encoded);
   std::lock_guard lock(impl_->mutex);
   auto now = now_ntp();
   impl_->ensure_provisioned(now);

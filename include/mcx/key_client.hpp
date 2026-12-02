@@ -23,7 +23,10 @@ namespace mcx {
 class KeyClient {
 public:
   // account_uri is the identity the access token was issued to (the MCPTT ID) when user_uri is another of the user's
-  // MC service IDs, such as the MCData ID.
+  // MC service IDs, such as the MCData ID. security.migration_kms (optional) lists the Migration KMSs (TS 33.180
+  // clause 5.3.1.3) that also provision this identity, each a KMS URI or {kms_uri, kms_id}: they are provisioned with
+  // the Home KMS (a failure is reported to the warning handler, not thrown), and a CSK or PCK whose IDRkmsr names one
+  // is opened with its key material (clause 5.2.8.2.2 2)).
   KeyClient(const HttpClient &http, const nlohmann::json &security, std::string user_uri, std::string account_uri = {});
   ~KeyClient();
   KeyClient(const KeyClient &) = delete;
@@ -49,7 +52,7 @@ public:
   // TS 33.180 clause 5.2.7.3: whether this client holds the certificate of a KMS (its own or an External KMS's).
   bool knows_kms(std::string_view kms_uri) const;
   // TS 33.180 clause 5.2.8.2.5: the KMS URIs whose certificates this client holds: the Home KMS first, then the
-  // External KMSs of the Home KMS's KmsCertCache (annex D.2.5).
+  // provisioned Migration KMSs, then the External KMSs of the Home KMS's KmsCertCache (annex D.2.5).
   std::vector<std::string> known_kms() const;
   // TS 33.180 clause 5.4 and annex E.4: creates a CSK and the MIKEY-SAKKE I_MESSAGE to the recipient, base64 encoded.
   std::pair<keying::KeyMessage, std::string> make_csk(std::string_view recipient);

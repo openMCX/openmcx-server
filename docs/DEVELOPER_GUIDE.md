@@ -708,6 +708,16 @@ then reads:
   KeyProvision Request-URI of TS 33.180 annex D.2.4: `true` names the identity in a `keyprov` subdirectory, `false`
   sends the plain `…/keyprov` for the identity of the access token (another MC service ID, such as the MCData ID,
   is still named in the subdirectory).
+  `migration_kms` (optional, also read by the Linux client) lists the Migration KMSs (TS 33.180 clause 5.3.1.3) that
+  provision the same identity besides the Home KMS (`kms_uri`): each a KMS URI, or `{"kms_uri", "kms_id"}`. They are
+  provisioned with the Home KMS (one that fails is reported as a `key_warning` event, the Home KMS serving alone),
+  and a CSK or PCK whose IDRkmsr names one is opened with its key material (clause 5.2.8.2.2 2)): a user provisioned
+  by that KMS can upload its CSK to the server. `user_kms_file` (MCPTT and MCVideo servers; optional) names a site
+  configuration document (the `users[]` of the common services' `site.json`) whose entry for a user (matched by its
+  MC service ID: `mcptt_id`, `mcvideo_id`) gives the KMS that provisions that user in `kms_uri`; it is read at each
+  private call request, so it can change at any time. The terminating side answers an I_MESSAGE whose IDRkmsr is
+  not the callee's KMS with a 488 KMS Redirect Response naming it (`McServer::kms_redirect`, TS 33.180 clause
+  5.2.8.2.3 Case D); without the file, the entry or its `kms_uri`, the callee's KMS is the server's Home KMS.
 - `pcf`, `rx`: policy control ([QoS for call media](POLICY.md)).
 
 `DataServer` reads its own `mcdata` block (aggregation, redelivery, release, media, IP connectivity, protection

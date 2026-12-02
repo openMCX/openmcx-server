@@ -9,10 +9,11 @@
 // (src/server/talking_location.hpp); whether a group call is still ongoing for a new request
 // (src/server/group_session.hpp); which procedure a re-INVITE in a pre-established session's dialog belongs to, the
 // SDP answer to a call's re-INVITE in it, and the dialog a priority state change reaches a participant over such a
-// session in (src/server/pre_session_rules.hpp).
+// session in (src/server/pre_session_rules.hpp); the KMS of a user from the site configuration and the KRR decision
+// of an MCX server in the path (src/server/user_kms.hpp).
 //
 // Specifications: RFC 3261, RFC 3986, RFC 5875, TS 24.379 V19.7.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19),
-// TS 24.484 V19.6.0 (Rel-19).
+// TS 24.484 V19.6.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19).
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -21,6 +22,7 @@
 #include "pre_session_rules.hpp"
 #include "request_values.hpp"
 #include "talking_location.hpp"
+#include "user_kms.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -253,6 +255,34 @@ static void Clause_6_3_2_1_5_2_PreSessionCallAnswer() {
 }
 
 //------------------------------------------------------------------------------
+// TS 33.180 clause 5.2.8.2.3 Case D: the KMS a site configuration gives a user (users[].kms_uri, matched by the MC
+// service ID of the server's service), none for an unlisted user or an empty or malformed entry; a KRR only for an
+// IDRkmsr other than that KMS.
+static void Clause_5_2_8_2_3_UserKms() {
+  const auto site = nlohmann::json::parse(R"({"users": [
+      7,
+      {"mcptt_id": "sip:alice.mcptt@mcx.test"},
+      {"mcptt_id": "sip:bob.mcptt@mcx.test", "mcdata_id": "sip:bob.mcdata@mcx.test", "kms_uri": "https://kms2:8443"},
+      {"mcptt_id": "sip:carol.mcptt@mcx.test", "kms_uri": ""},
+      {"mcptt_id": "sip:dave.mcptt@mcx.test", "kms_uri": 5}]})");
+  assert(site_user_kms(site, "mcptt_id", "sip:bob.mcptt@mcx.test") == "https://kms2:8443");
+  assert(site_user_kms(site, "mcdata_id", "sip:bob.mcdata@mcx.test") == "https://kms2:8443");
+  assert(!site_user_kms(site, "mcvideo_id", "sip:bob.mcptt@mcx.test"));
+  assert(!site_user_kms(site, "mcptt_id", "sip:alice.mcptt@mcx.test"));
+  assert(!site_user_kms(site, "mcptt_id", "sip:carol.mcptt@mcx.test"));
+  assert(!site_user_kms(site, "mcptt_id", "sip:dave.mcptt@mcx.test"));
+  assert(!site_user_kms(site, "mcptt_id", "sip:erin.mcptt@mcx.test"));
+  assert(!site_user_kms(site, "mcptt_id", ""));
+  assert(!site_user_kms(nlohmann::json::parse(R"({"users": {}})"), "mcptt_id", "sip:bob.mcptt@mcx.test"));
+  assert(!site_user_kms(nlohmann::json::array(), "mcptt_id", "sip:bob.mcptt@mcx.test"));
+
+  assert(kms_redirect_needed("https://kms2:8443", "https://kms:8443"));
+  assert(!kms_redirect_needed("https://kms2:8443", "https://kms2:8443"));
+  assert(!kms_redirect_needed("", "https://kms:8443"));
+  assert(!kms_redirect_needed("https://kms2:8443", ""));
+}
+
+//------------------------------------------------------------------------------
 int main() {
   Section_20_19_Expires();
   Section_2_1_PercentDecoding();
@@ -268,6 +298,7 @@ int main() {
   Clause_6_4_UpgradeImplicitFloorAccepted();
   Clause_6_3_4_3_6_UpgradeFloorOutcome();
   Clause_6_3_2_1_5_2_PreSessionCallAnswer();
+  Clause_5_2_8_2_3_UserKms();
   std::cout << "server request values: all checks passed\n";
   return 0;
 }

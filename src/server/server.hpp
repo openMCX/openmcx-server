@@ -1258,6 +1258,8 @@ protected:
   std::optional<std::string> protected_private_refusal(const User &user, const MediaDescription &media,
                                                        bool first_to_answer) const;
 
+  std::string user_kms_uri(const std::string &id) const;
+
   std::optional<std::string> kms_redirect(const std::string &mikey, const std::string &callee) const;
 
   std::optional<std::string> protected_callee_refusal(const User &callee) const;

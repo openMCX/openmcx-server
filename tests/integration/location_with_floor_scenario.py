@@ -30,6 +30,8 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 ROLES = ['client-a', 'client-b', 'client-c', 'client-d']
 SPEECH = '/artifacts/speech/alpha.wav'
+# Seconds every status must stay idle before a release counts: five of the 200 ms status.json save periods.
+SETTLE = 1.0
 SERVES = {'client-a': 'mcptt-part-1', 'client-c': 'mcptt-part-1', 'client-b': 'mcptt-part-2', 'client-d': 'mcptt-part-2'}
 
 
@@ -121,8 +123,13 @@ def main():
     def hangup_all(label):
         """Hang up every client in a call and wait until the controlling function holds no session. call() returns
         once the participating function has handled the INVITE, which can be before the caller's status shows the
-        call: a client is hung up (once) whenever it shows a call during the wait, not only at its start."""
+        call: a client is hung up (once) whenever it shows a call during the wait, not only at its start. The
+        clients and the controlling function write their status.json at most every 200 ms, so a first idle reading
+        can be the one from before the call: the release counts only once every status has stayed idle for
+        SETTLE seconds (LWF-05 once found the LWF-04 ad hoc call still up and was refused "call requires
+        affiliation and idle state")."""
         hung_up = set()
+        idle_since = [None]
 
         def released():
             for role in ROLES:
@@ -130,7 +137,12 @@ def main():
                 if role not in hung_up and state is not None and state != 'idle':
                     command(role, 'hangup')
                     hung_up.add(role)
-            return idle()
+            if not idle():
+                idle_since[0] = None
+                return False
+            if idle_since[0] is None:
+                idle_since[0] = time.monotonic()
+            return time.monotonic() - idle_since[0] >= SETTLE
 
         wait(label, released, 30)
 

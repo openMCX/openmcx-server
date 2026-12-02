@@ -447,7 +447,11 @@ type Group struct {
 	// warning 115).
 	Disabled       bool           `json:"disabled,omitempty"`
 	UserPriorities map[string]int `json:"user_priorities,omitempty"`
-	Members        []string       `json:"members"`
+	// <participant-type> per member (TS 24.481 clauses 7.2.4.2 and 7.2.8): the functional category of the member, e.g.
+	// "dispatcher"; a dispatcher, dispatch supervisor or MC service administrator may cancel other users' queued floor
+	// requests (TS 24.380 clauses 6.3.5.4.12 and 6.3.5.5.11).
+	ParticipantTypes map[string]string `json:"participant_types,omitempty"`
+	Members          []string          `json:"members"`
 	// <forbidden-deaffiliation-FAs> and <forbidden-deaffiliation-if-last-FAs> (TS 24.481 clause 7.2.4.2): functional
 	// aliases whose users may not de-affiliate, always or as the last user to have bound the alias to the group
 	// (TS 24.379 clause 9.2.2.3.3 step 10 a0).
@@ -753,6 +757,12 @@ func (cfg Config) Validate() error {
 		for member, priority := range group.UserPriorities {
 			if priority < 0 || priority > 255 || !slices.Contains(group.Members, member) {
 				return fmt.Errorf("group %q has invalid user priority for %q", group.ID, member)
+			}
+		}
+		// TS 24.481 clause 7.2.2: <participant-type> is a child of a member's <entry>.
+		for member, participantType := range group.ParticipantTypes {
+			if participantType == "" || !slices.Contains(group.Members, member) {
+				return fmt.Errorf("group %q has invalid participant type for %q", group.ID, member)
 			}
 		}
 		// TS 24.481 clause 7.2.4.2 and table 7.2.2-1: a positive <max-number-simultaneous-talkers>, an

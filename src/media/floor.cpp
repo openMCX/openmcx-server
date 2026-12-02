@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -664,6 +665,48 @@ std::uint16_t read_queued_requests_result(const FloorField &field) {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 8.2.15: a Queued Floor Requests message of the floor control server: Cancel Result (with its
+// result) or Cancel Notification (without), with the Requested Party's Identity of the requester and, when given,
+// the List of Queued Users still queued, the requester's Functional Alias and the request's Track Info.
+FloorPacket queued_requests_message(std::uint32_t ssrc, QueuedRequestsPurpose purpose, std::string_view requester,
+                                    std::optional<std::uint16_t> result, const std::vector<std::string> &remaining,
+                                    const FloorField *functional_alias, const FloorField *track_info) {
+  if (purpose == QueuedRequestsPurpose::CancelRequest) throw std::runtime_error("a server sends no Cancel Request");
+  // Clause 8.2.15: the Queued Floor Request Result field only in the response to a Cancel Request.
+  if ((purpose == QueuedRequestsPurpose::CancelResult) != result.has_value())
+    throw std::runtime_error("a Cancel Result, and only it, carries the Queued Floor Requests Result");
+  if (purpose == QueuedRequestsPurpose::CancelNotification && !remaining.empty())
+    throw std::runtime_error("a Cancel Notification carries no List of Queued Users");
+  FloorPacket packet{FloorType::QueuedFloorRequests, false, ssrc, {queued_requests_purpose_field(purpose)}};
+  if (result) packet.fields.push_back(queued_requests_result_field(*result));
+  if (!requester.empty()) packet.fields.push_back(user_id_field(requester));
+  if (!remaining.empty()) packet.fields.push_back(uri_list_field(FloorFieldId::ListOfQueuedUsers, remaining));
+  if (functional_alias) {
+    if (functional_alias->id != static_cast<std::uint8_t>(FloorFieldId::FunctionalAlias))
+      throw std::runtime_error("not a Functional Alias field");
+    packet.fields.push_back(*functional_alias);
+  }
+  if (track_info) {
+    if (track_info->id != static_cast<std::uint8_t>(FloorFieldId::TrackInfo))
+      throw std::runtime_error("not a Track Info field");
+    packet.fields.push_back(*track_info);
+  }
+  return packet;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clauses 6.3.5.4.12 and 6.3.5.5.11: the participant types authorised to cancel the queued floor requests
+// of other users: dispatcher, dispatch supervisor and MC service administrator.
+bool queue_cancel_participant_type(std::string_view participant_type) {
+  std::string folded;
+  for (const char character : participant_type) {
+    if (character == ' ' || character == '-' || character == '_') continue;
+    folded.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
+  }
+  return folded == "dispatcher" || folded == "dispatchsupervisor" || folded == "mcserviceadministrator";
+}
+
+//------------------------------------------------------------------------------
 // TS 24.380 clause 8.2.3.26: the Media Flow Control Indicator field: the bit map (A = resume) and a spare octet.
 FloorField media_flow_control_field(bool resume) {
   return {static_cast<std::uint8_t>(FloorFieldId::MediaFlowControlIndicator),
@@ -1312,6 +1355,68 @@ std::vector<FloorNotice> FloorArbitrator::release(std::string_view participant, 
   std::erase_if(queue_, [&](const auto &entry) { return entry.participant == participant; });
   if (!owner_ || *owner_ != participant) return {};
   return finish_owner(now_ms);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.4.13: a Cancel Request on an empty queue gets '2' (step 1a ii); otherwise the queued floor
+// requests of the users listed, or all of them without a list, are removed (step 2a) with result '0', '3' (none of
+// the users listed queued) or '5' (some not queued) (step 2c ii); a removal cannot fail here, so neither '4' nor a
+// List of Queued Users of requests still queued (step 2c iv) arises. Each remaining participant whose position moved
+// gets its Queue Info (step 2d). The floor and its timers are left as they are (steps 1c and 2e).
+QueuedRequestsCancellation FloorArbitrator::cancel_queued(const std::optional<std::vector<std::string>> &users) {
+  QueuedRequestsCancellation outcome;
+  if (queue_.empty()) {
+    outcome.result = static_cast<std::uint16_t>(QueuedRequestsResult::QueueEmpty);
+    return outcome;
+  }
+  std::vector<std::string> before;
+  for (const auto &entry : queue_) before.push_back(entry.participant);
+  std::size_t missing = 0;
+  if (!users) {
+    outcome.removed = before;
+    queue_.clear();
+  } else {
+    for (const auto &user : *users) {
+      if (std::find(outcome.removed.begin(), outcome.removed.end(), user) != outcome.removed.end()) continue;
+      const auto found =
+          std::find_if(queue_.begin(), queue_.end(), [&](const auto &entry) { return entry.participant == user; });
+      if (found == queue_.end()) {
+        ++missing;
+        continue;
+      }
+      outcome.removed.push_back(user);
+      queue_.erase(found);
+    }
+  }
+  outcome.result = static_cast<std::uint16_t>(outcome.removed.empty() ? QueuedRequestsResult::NoneQueued
+                                              : missing               ? QueuedRequestsResult::SomeNotQueued
+                                                                      : QueuedRequestsResult::Removed);
+  for (std::size_t index = 0; index < queue_.size(); ++index) {
+    const auto was = std::find(before.begin(), before.end(), queue_[index].participant) - before.begin();
+    if (static_cast<std::size_t>(was) != index) outcome.positions.push_back(queue_position(queue_[index].participant));
+  }
+  return outcome;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.4.16: a Floor Revoke Request against the permitted participant stops T1 (step 1) and T20
+// (step 2) and enters 'G: pending Floor Revoke' (clause 6.3.4.5.2: Floor Revoke with the cause given, step 3; T3
+// started). The floor goes idle, or to the top of the queue, on the participant's Floor Release (clause 6.3.4.5.4)
+// or on T3 expiry (clause 6.3.4.5.5). A participant without the floor, or a revoke already pending, changes nothing.
+std::vector<FloorNotice> FloorArbitrator::revoke(std::string_view participant, std::uint64_t now_ms,
+                                                 std::uint16_t cause) {
+  if (!owner_ || *owner_ != participant || revoked_at_ms_) return {};
+  media_supervised_ = false; // T1 stopped; RTP media in 'G: pending Floor Revoke' restarts it (clause 6.3.4.5.3)
+  queued_grant_ = false;     // T20 stopped
+  revoked_at_ms_ = now_ms;
+  last_revoke_ms_ = now_ms;
+  revoke_cause_ = cause;
+  std::vector<FloorNotice> notices{{FloorNoticeKind::Revoke, *owner_, *owner_, cause, owner_priority_}};
+  if (options_.revoke_grace_ms == 0) {
+    auto next = finish_owner(now_ms);
+    notices.insert(notices.end(), next.begin(), next.end());
+  }
+  return notices;
 }
 
 //------------------------------------------------------------------------------

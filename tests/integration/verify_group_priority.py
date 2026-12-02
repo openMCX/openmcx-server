@@ -202,7 +202,9 @@ def main():
         ),
     )
     # TS 24.379 clause 6.3.3.1.12 steps 2 and 3: every emergency alert the controlling function sends carries the
-    # <mc-org> of the originator's user profile.
+    # <mc-org> of the originator's user profile. The receipt to the originator (<alert-ind-rcvd>, clauses 12.1.3.1
+    # 4) b) v) and 6.3.3.1.20) is not an alert notification: it lists <alert-ind>, <alert-ind-rcvd> and
+    # <mcptt-client-id> only, so it is left out.
     server_alerts = [
         message
         for message in messages
@@ -210,6 +212,7 @@ def main():
         and message['method'] in ('MESSAGE', 'INVITE')
         and 'mcptt-server' in header(message, 'via')
         and message['info'].get('alert-ind') == 'true'
+        and 'alert-ind-rcvd' not in message['info']
     ]
     check(
         'every emergency alert from the server carries <mc-org> (6.3.3.1.12)',

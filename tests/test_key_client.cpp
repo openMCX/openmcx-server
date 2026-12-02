@@ -42,6 +42,8 @@ static std::string token_type = "Bearer";
 // The Request-URI of the last KMS KeyProvision request (TS 33.180 annex D.2.4), and the identity the stub KMS
 // provisions in a KeyProvision response when one is set (another of the user's MC service IDs).
 static std::string last_keyprov_url, keyprov_identity;
+// Whether the stub partner KMS refuses every request.
+static bool partner_down = false;
 
 namespace mcx {
 //------------------------------------------------------------------------------
@@ -74,16 +76,21 @@ HttpResponse HttpClient::request(std::string_view method, const std::string &url
   }
   if (method != "POST" || !body.empty() || !basic.empty()) throw std::runtime_error("invalid provisioning request");
   const auto identity = substituted_identity.empty() ? headers.at("Authorization").substr(7) : substituted_identity;
+  // The partner KMS answers as well (a Migration KMS of a key management client, TS 33.180 clause 5.3.1.3), with the
+  // home KMS in its KmsCertCache; it is down while partner_down is set.
+  const bool partner = url.starts_with("https://kms.partner.example.org/");
+  if (partner && partner_down) return {503, "", {}};
+  const auto &kms = partner ? external : authority;
   if (url.ends_with("/certcache"))
     return {200,
-            keying::kms_certcache_xml(authority.public_parameters, identity, url, now(),
-                                      std::vector{external.public_parameters}),
+            keying::kms_certcache_xml(kms.public_parameters, identity, url, now(),
+                                      std::vector{(partner ? authority : external).public_parameters}),
             {{"content-type", "application/xml"}}};
   if (!url.ends_with("/init")) last_keyprov_url = url;
   const auto provisioned = keyprov_identity.empty() ? identity : keyprov_identity;
-  auto xml = url.ends_with("/init") ? keying::kms_init_xml(authority.public_parameters, identity, url, now())
-                                    : keying::kms_keyprov_xml(authority.public_parameters,
-                                                              keying::issue(authority, provisioned, now()), url, now());
+  auto xml = url.ends_with("/init") ? keying::kms_init_xml(kms.public_parameters, identity, url, now())
+                                    : keying::kms_keyprov_xml(kms.public_parameters,
+                                                              keying::issue(kms, provisioned, now()), url, now());
   return {200, xml, {{"content-type", "application/xml"}}};
 }
 } // namespace mcx
@@ -367,6 +374,68 @@ int main() {
               "PCK with key parameters");
       } else
         reject([&] { bob.accept_pck("sip:alice@example.org", base64(body)); });
+    }
+    // TS 33.180 clauses 5.3.1.3 and 5.2.8.2.2 2): an MC server's key management client also provisioned by a Migration
+    // KMS (security.migration_kms) opens a CSK keyed to it (IDRkmsr) and signed under it (IDRkmsi), from a user whose
+    // Home KMS it is, as well as one keyed to its Home KMS; a CSK keyed to a KMS it is not provisioned by is refused.
+    {
+      auto migrating = config;
+      migrating["migration_kms"] = {"https://kms.partner.example.org"};
+      mcx::KeyClient host(http, migrating, "sip:mcptt@example.org");
+      host.provision_client("https://idms.example.org", "mcptt-key", "mcptt-secret",
+                            "3gpp:mc:ptt_key_management_service");
+      check(host.known_kms() == std::vector<std::string>{"https://kms.example.org", "https://kms.partner.example.org"},
+            "Home KMS, then the Migration KMS (also External: listed once)");
+      check(host.kms_uri_of("sip:dave@example.org") == "https://kms.example.org", "the Home KMS stays its own");
+      auto partner_config = config;
+      partner_config["kms_uri"] = "https://kms.partner.example.org";
+      mcx::KeyClient dave(http, partner_config, "sip:dave@example.org");
+      dave.provision("sip:dave@example.org");
+      auto [partner_csk, partner_wire] = dave.make_csk("sip:mcptt@example.org");
+      check(mcx::KeyClient::receiver(partner_wire).second == "https://kms.partner.example.org" &&
+                mcx::KeyClient::initiator_kms(partner_wire) == "https://kms.partner.example.org",
+            "the user's CSK is keyed and signed under its own KMS");
+      check(host.accept_csk("sip:dave@example.org", partner_wire).key == partner_csk.key,
+            "CSK keyed to the Migration KMS opened");
+      reject([&] { host.accept_csk("sip:dave@example.org", partner_wire); });
+      auto [home_csk, home_wire] = alice.make_csk("sip:mcptt@example.org");
+      check(host.accept_csk("sip:alice@example.org", home_wire).key == home_csk.key, "CSK keyed to the Home KMS opened");
+      // without the Migration KMS the same kind of CSK is refused
+      mcx::KeyClient plain_host(http, config, "sip:mcptt@example.org");
+      plain_host.provision_client("https://idms.example.org", "mcptt-key", "mcptt-secret",
+                                  "3gpp:mc:ptt_key_management_service");
+      auto [other_csk, other_wire] = dave.make_csk("sip:mcptt@example.org");
+      (void)other_csk;
+      reject([&] { plain_host.accept_csk("sip:dave@example.org", other_wire); });
+      // a Migration KMS that does not answer is reported, not fatal: the Home KMS serves alone
+      std::vector<std::string> reported;
+      mcx::KeyClient lonely(http, migrating, "sip:mcptt@example.org");
+      lonely.set_warning_handler([&](std::string_view text) { reported.emplace_back(text); });
+      partner_down = true;
+      lonely.provision_client("https://idms.example.org", "mcptt-key", "mcptt-secret",
+                              "3gpp:mc:ptt_key_management_service");
+      partner_down = false;
+      check(reported.size() == 1 && reported[0].find("Migration KMS https://kms.partner.example.org") == 0,
+            "unprovisioned Migration KMS reported");
+      check(lonely.known_kms() == std::vector<std::string>{"https://kms.example.org", "https://kms.partner.example.org"},
+            "Home KMS with its External KMS");
+      reject([&] { lonely.accept_csk("sip:dave@example.org", other_wire); });
+      // the option's form
+      reject([&] {
+        auto invalid = config;
+        invalid["migration_kms"] = "https://kms.partner.example.org";
+        mcx::KeyClient denied(http, invalid, "sip:mcptt@example.org");
+      });
+      reject([&] {
+        auto invalid = config;
+        invalid["migration_kms"] = {{{"kms_id", "https://kms.partner.example.org"}}};
+        mcx::KeyClient denied(http, invalid, "sip:mcptt@example.org");
+      });
+      reject([&] {
+        auto invalid = config;
+        invalid["migration_kms"] = {"http://kms.partner.example.org"};
+        mcx::KeyClient denied(http, invalid, "sip:mcptt@example.org");
+      });
     }
     std::cout << "KeyClient provisioning, CSK, replay, base64 and group tests passed\n";
   } catch (const std::exception &error) {

@@ -11,6 +11,7 @@
 // RFC 5373.
 
 #include "server.hpp"
+#include "user_kms.hpp"
 
 namespace mcx {
 
@@ -46,18 +47,41 @@ std::optional<std::string> McServer::protected_private_refusal(const User &user,
 }
 
 //------------------------------------------------------------------------------
-// TS 33.180 clause 5.2.8.2.3 and annex D.4: the KRR for an I_MESSAGE whose receiver KMS (IDRkmsr) is not the KMS
-// keying the callee, or nothing. The initiator's KMS is left open (ANY).
+// TS 33.180 clause 5.2.8.2.3 Case D: the KMS acceptable for a user of this domain, "based on the user's (IDRr)
+// current state": the KMS that provisions the user's key material (the <kms> of its MCS UE initial configuration,
+// TS 24.484 clause 7.2.2.1 3) f), and the <PrivateCallKMSURI> other users' profiles name for it, clause 8.3.2.7).
+// The specifications leave how an MC server knows it to the domain: here the site configuration document that
+// security.user_kms_file names (the users[] of site.json: the entry whose MC service ID is the user's, its
+// kms_uri), read at each request so that it may change at any time; this server's Home KMS when the document, the
+// user or its kms_uri is absent.
+std::string McServer::user_kms_uri(const std::string &id) const {
+  const auto home = [&] { return keys_->kms_uri_of(id); };
+  const auto &security = cfg_.at("security");
+  const auto file = security.value("user_kms_file", std::string{});
+  if (file.empty()) return home();
+  try {
+    std::ifstream input(file);
+    if (!input) throw std::runtime_error("unreadable");
+    if (auto kms = site_user_kms(Json::parse(input), svc_.id_claim, id)) return *kms;
+  } catch (const std::exception &error) {
+    event("user_kms_unavailable", {{"file", file}, {"reason", error.what()}});
+  }
+  return home();
+}
+
+//------------------------------------------------------------------------------
+// TS 33.180 clause 5.2.8.2.3 Case D and annex D.4: the KRR for an I_MESSAGE whose receiver KMS (IDRkmsr) is not the
+// KMS keying the callee (user_kms_uri), or nothing. The initiator's KMS is left open (ANY).
 std::optional<std::string> McServer::kms_redirect(const std::string &mikey, const std::string &callee) const {
   std::pair<std::string, std::string> receiver;
   std::string expected;
   try {
     receiver = KeyClient::receiver(mikey);
-    expected = keys_->kms_uri_of(callee);
+    expected = user_kms_uri(callee);
   } catch (const std::exception &) {
     return std::nullopt;
   }
-  if (receiver.second == expected) return std::nullopt;
+  if (!kms_redirect_needed(receiver.second, expected)) return std::nullopt;
   keying::KmsRedirect redirect{own_service_uri(),
                                KeyClient::initiator(mikey),
                                KeyClient::initiator_kms(mikey),

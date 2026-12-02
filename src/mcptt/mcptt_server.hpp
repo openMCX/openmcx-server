@@ -27,6 +27,21 @@ class McpttServer final : public McServer {
 
   void send_floor_notice(Leg &leg, const FloorNotice &notice);
 
+  // floor_packet() (floor_control.cpp): TS 24.380 clauses 6.3.5.4.12, 6.3.5.5.11 and 6.3.4.4.13, a Queued Floor
+  // Requests Cancel Request; clauses 6.3.5.4.15 and 6.3.4.4.16, a Floor Revoke Request.
+  void queued_floor_requests(Leg &leg, const std::shared_ptr<Session> &session, MediaPlaneController &arbitrator,
+                             const FloorPacket &packet);
+  void floor_revoke_request(Leg &leg, const std::shared_ptr<Session> &session, MediaPlaneController &arbitrator,
+                            const FloorPacket &packet);
+  // TS 24.380 clauses 6.3.5.4.12 and 6.3.5.5.11: whether the user may cancel other users' queued floor requests;
+  // clause 6.3.5.4.15: whether the user may request the revocation of another user's floor.
+  bool floor_authorised(const Session &session, const std::string &user, const char *policy_list);
+  // TS 24.380 clauses 6.3.5.4.13 and 6.3.5.5.12: a Queued Floor Requests message forwarded to the participant, with
+  // acknowledgement asked as for the other messages of the server (clause 8.2.2).
+  void send_queued_floor_requests(Leg &leg, FloorPacket packet);
+  // Helper: the SSRC the server sends with on the leg's floor control channel, its Floor Ack retransmission set up.
+  std::uint32_t floor_channel(Leg &leg);
+
   // ---- Service hooks of McServer (here and mcptt_server.cpp) ----
   //------------------------------------------------------------------------------
   // TS 24.380 clause 6.3.5: a media plane control packet is a floor control message.

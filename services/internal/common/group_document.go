@@ -174,6 +174,8 @@ type groupListXML struct {
 type groupEntryXML struct {
 	URI          string `xml:"uri,attr"`
 	UserPriority int    `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 user-priority,omitempty"`
+	// <participant-type> (TS 24.481 clauses 7.2.4.2 and 7.2.8): the member's functional category.
+	ParticipantType string `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 participant-type,omitempty"`
 	// <on-network-recvonly> (TS 24.481 clause 7.2.4.2): the member only receives in the group's calls.
 	RecvOnly *struct{} `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 on-network-recvonly,omitempty"`
 	// <multi-talker-allowed> (TS 24.481 clause 7.2.4.2): the member is authorized for multi-talker floor control.
@@ -383,7 +385,7 @@ func groupDocument(group Group, withList bool) ([]byte, error) {
 		list := &groupListXML{Entries: []groupEntryXML{}}
 		receiveOnly := policyIDs(group.PriorityPolicy, "receive_only_users")
 		for _, id := range group.Members {
-			entry := groupEntryXML{URI: id, UserPriority: group.UserPriorities[id]}
+			entry := groupEntryXML{URI: id, UserPriority: group.UserPriorities[id], ParticipantType: group.ParticipantTypes[id]}
 			if slices.Contains(receiveOnly, id) {
 				entry.RecvOnly = &struct{}{}
 			}
@@ -480,6 +482,12 @@ func parseGroupDocument(raw []byte) (Group, error) {
 			group.Members = append(group.Members, entry.URI)
 			if entry.MultiTalkerAllowed != nil && group.MultiTalker != nil {
 				group.MultiTalker.Allowed = append(group.MultiTalker.Allowed, entry.URI)
+			}
+			if entry.ParticipantType != "" {
+				if group.ParticipantTypes == nil {
+					group.ParticipantTypes = map[string]string{}
+				}
+				group.ParticipantTypes[entry.URI] = entry.ParticipantType
 			}
 			if entry.UserPriority != 0 {
 				if group.UserPriorities == nil {
@@ -599,11 +607,18 @@ func onlyMembers(group Group, keep func(string) bool) Group {
 	out := group
 	out.Members = []string{}
 	out.UserPriorities = nil
+	out.ParticipantTypes = nil
 	for _, id := range group.Members {
 		if !keep(id) {
 			continue
 		}
 		out.Members = append(out.Members, id)
+		if participantType, ok := group.ParticipantTypes[id]; ok {
+			if out.ParticipantTypes == nil {
+				out.ParticipantTypes = map[string]string{}
+			}
+			out.ParticipantTypes[id] = participantType
+		}
 		if priority, ok := group.UserPriorities[id]; ok {
 			if out.UserPriorities == nil {
 				out.UserPriorities = map[string]int{}
