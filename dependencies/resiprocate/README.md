@@ -6,9 +6,9 @@ upstream release with OpenMCX's patches as commits on a release branch, each bui
 | | |
 |---|---|
 | Branch | `openmcx-1.14`, from upstream's tag `resiprocate-1.14.0` (632e215) |
-| Pinned tag | `openmcx-1.14.0-1` (commit 2843a5771) |
-| Archive | `https://github.com/openMCX/resiprocate/archive/refs/tags/openmcx-1.14.0-1.tar.gz` |
-| SHA-256 | `a04a018a1e6be6321f979b0aa9f3abb9c30daddf7936b5caa853db650a7dc1e8` (also in `dependencies/lock.json` and `docker/Dockerfile.dev`) |
+| Pinned | commit `6e114d3cb` on branch `test/hostfile-fallback` (tag `openmcx-1.14.0-1` + the hosts-file fallback); the release tag `openmcx-1.14.0-2` replaces it when the change is published |
+| Archive | `https://github.com/openMCX/resiprocate/archive/6e114d3cb1cfad67c9136033ac2ed52e111c204e.tar.gz` |
+| SHA-256 | `6541a3950c0b5b9727580b927ff31fb90d2f0c4ea789c4dea0083998e717f2ef` (also in `dependencies/lock.json`, `build.sh` and `docker/Dockerfile.dev`/`.centos`) |
 
 Licence: the Vovida Software License 1.0 (BSD-style, with a clause on the name "VOCAL") for rutil, the stack and DUM;
 the bundled `rutil/dns/ares` is under the MIT-style c-ares licence. OpenMCX's commits are under the same licence.
@@ -31,6 +31,12 @@ dependencies/resiprocate/build.sh /tmp/resiprocate /tmp/resiprocate-build
   ended the subscription. With the commit, a NOTIFY for a dialog set that sent the SUBSCRIBE (or REFER) creates the
   dialog, from which `Dialog` makes the client subscription. Other NOTIFYs with a To tag and no dialog are still
   refused with 481. Not proposed upstream (decided 2026-11-22).
+- `6e114d3cb` rutil: an A query takes the hosts file when no DNS server answers. The bundled ares ends a query with
+  `ARES_ECONNREFUSED` when every server answered SERVFAIL, NOTIMP or REFUSED or could not be reached, and with
+  `ARES_ETIMEOUT` when none answered; `DnsStub` took the hosts file for an A query only on the other failures. Docker's
+  embedded DNS answers SERVFAIL for a single-label name it does not know, so a SIP core named only in a container's
+  hosts file (`extra_hosts: sip-core`, tutorials 2 to 6, 9 and the agent tutorial) did not resolve, and the client
+  answered its own REGISTER with 503. Both failures now take the hosts file as well.
 
 ## Changing the fork
 

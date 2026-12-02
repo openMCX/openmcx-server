@@ -236,7 +236,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
   - The reSIProcate engine moved from `src/sip_resip/` to `src/sip/` (the pjsip engine removed), `MCX_SIP_STACK`
     removed, reSIProcate required by CMake. Removed with it: `dependencies/pjproject`, its `dependencies/lock.json`
     entry, `test_ice_interop` and the pjnath test peer, the pjproject build of `docker/Dockerfile.dev` and
-    `docker/Dockerfile.centos` (which now builds reSIProcate). Images: `openmcx-dev:0.5`, `openmcx-lint:0.2`.
+    `docker/Dockerfile.centos` (which now builds reSIProcate). Images: `openmcx-dev:0.6`, `openmcx-lint:0.2`.
   - NOTICE in both repositories: pjproject replaced by reSIProcate 1.14.0 (Vovida Software License, the fork's tag,
     c-ares); the client's wolfSSL line, never used, removed. Every image carries `resiprocate-LICENSE.md`.
   - Found: the reSIProcate engine wrote none of the `SIP <-` / `SIP ->` debug lines of docs/USAGE.md. They are back
@@ -252,7 +252,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
   - Licence scan (`ldd` of each program, the owning package's licence, Ubuntu and CentOS): every shared library is
     LGPL, dual-licensed or permissive; the GCC runtime is GPL with the runtime library exception. Linked statically:
     reSIProcate (VSL, c-ares MIT), libsrtp (BSD), hostap (BSD). Go modules of the user database: BSD-3 and MPL-2.0.
-  - Unit tests: 59 of 59 on `openmcx-dev:0.5`; CentOS 56 of 57.
+  - Unit tests: 59 of 59 on `openmcx-dev:0.6`; CentOS 56 of 57.
   - Regression (`p7`, 95 labs): TCP 257 of 257, TLS 174 of 175, the miss `mbs` (client-c and client-d decoded
     different speech).
   - Found in that miss: `mbs` over TLS failed now and then with reSIProcate builds from phase 5 on, and has not
@@ -289,7 +289,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
     TLS 28 of 28.
   - Ubuntu 26.04: libsrtp's configure failed, as libcrypto.pc lists static-only private libraries there
     (libjitterentropy.a, zlib, zstd); `docker/Dockerfile.dev` passes `crypto_LIBS=-lcrypto` (the programs link
-    libcrypto dynamically). `openmcx-dev:0.5-ubuntu26.04` and the images build; 58 of 58 test suites (diameter_sctp
+    libcrypto dynamically). `openmcx-dev:0.6-ubuntu26.04` and the images build; 58 of 58 test suites (diameter_sctp
     left out, as in the image builds); no pjproject symbol, the same licence files, libraries LGPL or permissive (new
     against 24.04: freeDiameter 7, libxml2-16, libssh2, all BSD or MIT); the nine labs pass: TCP 42 of 42, TLS 28 of
     28.
