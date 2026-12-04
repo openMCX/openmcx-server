@@ -190,6 +190,9 @@ void McServer::priority_message(User &target, McpttInfo info, bool receipt) {
 // a participant in a SIP re-INVITE; a failed one is retried. A participant whose call is over its pre-established
 // session gets it in the session's dialog, the only one with its client (priority_reinvite_dialog), with "the media
 // parameters as currently established" there: the session's (clause 6.3.2.1.1.2), with the leg's floor priority.
+// The re-INVITE is the participating function's towards the terminating client (TS 24.379 clauses 10.1.1.3.6 step
+// 2, 10.1.2.3.1.4 step 3, 10.1.2.3.2.2 step 1 and 11.1.1.3.3 step 4; TS 24.281 the same clauses), so clause
+// 6.3.2.2.10 step 1 (TS 24.281 clause 6.3.2.2.10 step 1): the option tag "tdialog" in a Supported header field.
 void McServer::send_priority_notification(const std::shared_ptr<Leg> &leg) {
   if (!leg->active || leg->priority_notification_pending || leg->priority_notifications.empty() ||
       monotonic_ms() < leg->priority_notification_retry)
@@ -206,6 +209,8 @@ void McServer::send_priority_notification(const std::shared_ptr<Leg> &leg) {
     offer.floor_priority = leg->local.floor_priority;
   }
   leg->priority_notification_pending = true;
+  auto headers = notification.headers;
+  headers.push_back({"Supported", "tdialog"});
   try {
     sip_.reinvite(
         priority_reinvite_dialog(leg->dialog, pre_session_dialog), offer, priority_parts(notification.info, &state),
@@ -223,7 +228,7 @@ void McServer::send_priority_notification(const std::shared_ptr<Leg> &leg) {
             event("priority_notification_retry", {{"user_id", leg->user}, {"status", response.status_code}});
           }
         },
-        notification.headers);
+        headers);
   } catch (const std::exception &error) {
     leg->priority_notification_pending = false;
     leg->priority_notification_retry = monotonic_ms() + 500;

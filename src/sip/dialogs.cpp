@@ -631,9 +631,13 @@ void SipEngine::Impl::send_offer(std::string_view dialog_id, std::string_view me
   // request names the target the peer then uses): the MCData session identity of a communication within a
   // pre-established session (TS 24.282 clauses 9.2.5.1.3 step 6 and 9.2.5.2.2.2 step 3 iii), or the session's own
   // identity again when it ends. It must reach this endpoint (a URI the SIP core routes here).
+  // Option tags of a Supported or Require among the headers join this side's header field of that name (merge_headers,
+  // RFC 3261 section 7.3.1).
   for (const auto &header : headers)
     if (ascii_equal(header.name, "Contact"))
       request.contact = header.value;
+    else if (ascii_equal(header.name, "Supported") || ascii_equal(header.name, "Require"))
+      merge_headers(request.headers, {header});
     else
       request.headers.push_back(header);
   dialog.local_sdp = std::move(sdp);

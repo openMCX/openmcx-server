@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -693,6 +694,15 @@ void run_call_server(const std::string &directory) {
       }
       if (mcx::get_header(message.headers, "X-Test-Change") == "emergency") {
         check(message.parts.size() == 2, "re-INVITE retains SDP and application MIME parts");
+        // RFC 3261 section 7.3.1 (TS 24.379 clause 6.3.2.2.10 step 1): the application's "tdialog" joins the
+        // engine's Supported header field of the re-INVITE rather than adding a second one.
+        const auto supported = std::count_if(message.headers.begin(), message.headers.end(), [](const auto &header) {
+          return header.name == "Supported";
+        });
+        const auto tags = mcx::get_header(message.headers, "Supported");
+        check(supported == 1 && tags.find("tdialog") != std::string_view::npos &&
+                  tags.find("timer") != std::string_view::npos,
+              "re-INVITE option tags merged into one Supported header field: " + std::string(tags));
         response.local_media = call_media(42000);
         response.headers.push_back({"X-Test-Change", "accepted"});
         return response;
@@ -933,7 +943,7 @@ void run_call_client(const std::string &directory) {
         check(response.content_type == "application/sdp" && response.body.find("m=audio") != std::string::npos,
               "an answer with SDP only has a plain application/sdp body");
       },
-      {{"X-Test-Change", "emergency"}});
+      {{"X-Test-Change", "emergency"}, {"Supported", "tdialog"}});
   for (int iteration = 0; iteration < 500 && changed == 0; ++iteration) engine.poll(std::chrono::milliseconds(10));
   check(changed == 200 && disconnected == 0 && confirmed == 1,
         "re-INVITE changes existing session without duplicate confirmation or teardown");
@@ -949,7 +959,7 @@ void run_call_client(const std::string &directory) {
   int retried = 0;
   engine.reinvite(dialog, call_media(43000), {{"application/test+xml", "<change/>"}},
                   [&](const mcx::SipResponse &response) { retried = response.status_code; },
-                  {{"X-Test-Change", "emergency"}});
+                  {{"X-Test-Change", "emergency"}, {"Supported", "tdialog"}});
   for (int iteration = 0; iteration < 500 && !retried; ++iteration) engine.poll(std::chrono::milliseconds(10));
   check(retried == 200,
         "accepted re-INVITE after rejection clears pending transaction state, status=" + std::to_string(retried));
