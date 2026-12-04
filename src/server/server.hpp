@@ -1352,7 +1352,8 @@ protected:
   SipResponse adhoc_alert_modify(const SipMessage &message, const User &user, const McpttInfo &info);
 
   // ---- Services relayed by SIP MESSAGE (private_services.cpp): TS 24.379 clauses 10.1.5 and 11.1.5 to 11.1.9 ----
-  void relay_service_message(const User &target, McpttInfo info, bool keep_request_uri = false);
+  void relay_service_message(const User &target, McpttInfo info, bool keep_request_uri = false,
+                             const std::string &answer_transaction = {});
 
   SipResponse private_service_message(const SipMessage &message, const User &user, McpttInfo info);
 
@@ -1947,10 +1948,12 @@ protected:
   SipResponse private_service_rejected(SipResponse &response, const User &user, int status, const std::string &warning);
   // private_services.cpp: TS 24.379 clause 10.1.5.4, relay a remotely initiated group call request or response.
   SipResponse relay_remote_group_call(const User &user, McpttInfo &info, const std::string &target,
-                                      const User &recipient, const std::string &service_type);
+                                      const User &recipient, const std::string &service_type,
+                                      const std::string &transaction);
   // private_services.cpp: TS 24.379 clause 10.1.4.4, TS 24.281 clause 9.2.4.4, relay a group selection change.
   SipResponse relay_group_selection_change(const User &user, McpttInfo &info, const std::string &target,
-                                           const User &recipient, const std::string &service_type);
+                                           const User &recipient, const std::string &service_type,
+                                           const std::string &transaction);
   // private_services.cpp: TS 24.379 clauses 11.1.5.4 to 11.1.9.4, authorise a private call service request.
   std::optional<SipResponse> authorize_private_service(const User &user, McpttInfo &info, const std::string &target,
                                                        const Json &policy, const std::string &type,
