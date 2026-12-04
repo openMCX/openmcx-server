@@ -243,7 +243,7 @@ void McServer::send_priority_notification(const std::shared_ptr<Leg> &leg) {
 // member); it is never re-INVITEd (clause 12.1.3.2 1) b) iii) and 2) d) iii): "the other affiliated and joined
 // members").
 void McServer::priority_fanout(const std::string &group, const std::string &sender, McpttInfo change, bool alert_only,
-                               EmergencyChange emergency, bool tell_sender) {
+                               EmergencyChange emergency, bool tell_sender, bool was_imminent) {
   change.calling_group = group;
   change.calling_user = sender;
   change.broadcast.reset(); // state notifications describe priority, not the call type
@@ -280,15 +280,26 @@ void McServer::priority_fanout(const std::string &group, const std::string &send
         info.request_uri = target.id;
         // Each notification describes the authoritative call state, so an unsent
         // transition can be superseded without building an unbounded queue.
+        // TS 24.379 clause 6.3.3.1.15 step 5) b) (TS 24.281 clause 6.3.3.1.14): an ended imminent peril state is told
+        // with <emergency-ind> and <imminentperil-ind> both "false"; clause 6.3.3.1.6 step 4) (TS 24.281 clause
+        // 6.3.3.1.5): an ended emergency state with <emergency-ind> "false". Clause 6.3.3.1.6 step 3) d) (TS 24.281
+        // clause 6.3.3.1.5): an emergency state that follows an imminent peril state (the upgrade of its NOTE) adds
+        // <imminentperil-ind> "false".
         if (!state.emergency && !state.imminent) {
           info.emergency = false;
-          info.imminent_peril.reset();
+          if (change.imminent_peril == false)
+            info.imminent_peril = false;
+          else
+            info.imminent_peril.reset();
         } else if (state.imminent) {
           info.emergency.reset();
           info.imminent_peril = true;
         } else {
           info.emergency = true;
-          info.imminent_peril.reset();
+          if (was_imminent)
+            info.imminent_peril = false;
+          else
+            info.imminent_peril.reset();
         }
         const auto keep = leg->priority_notification_pending ? 1u : 0u;
         while (leg->priority_notifications.size() > keep) leg->priority_notifications.pop_back();

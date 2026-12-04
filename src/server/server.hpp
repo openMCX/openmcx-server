@@ -750,7 +750,8 @@ protected:
   // TS 24.379 clause 10.1.1.4.7 step 6: what an emergency request did to the group's in-progress emergency state.
   enum class EmergencyChange { none, new_state, additional };
   void priority_fanout(const std::string &group, const std::string &sender, McpttInfo change, bool alert_only = false,
-                       EmergencyChange emergency = EmergencyChange::none, bool tell_sender = false);
+                       EmergencyChange emergency = EmergencyChange::none, bool tell_sender = false,
+                       bool was_imminent = false);
   static EmergencyChange emergency_change(const McpttInfo &info, bool was_emergency, bool is_emergency);
 
   SipResponse &broadcast_priority_refused(SipResponse &response);

@@ -1341,16 +1341,17 @@ void McServer::group_alert_message(const SipMessage &message, User &user, McpttI
   // 12.1.3.2 and 12.1.3.3, and so the receipt (priority_receipt_info).
   const auto session = sessions_.find(info.request_uri);
   const bool call_ongoing = session != sessions_.end() && session->second && !session_legs(*session->second).empty();
+  const bool was_imminent = priorities_.contains(info.request_uri) && priorities_.at(info.request_uri).imminent;
   apply_priority(info.request_uri, user.id, info, profile, message_location(message));
   // Whether the sender, an affiliated member, is told too (priority_fanout_tells_sender): joined is having a leg in
   // the call on the group.
   const bool tell_sender =
       priority_fanout_tells_sender(info, call_ongoing && has_leg(*session->second, user.id));
-  schedule([this, info, id = user.id, call_ongoing, tell_sender] {
+  schedule([this, info, id = user.id, call_ongoing, tell_sender, was_imminent] {
     // An imminent peril state cancel (TS 24.379 clause 10.1.6.4.1.1 steps 4 to 6) is a state change, like an
     // emergency one: each affiliated member is told, a participant of a call on the group in its dialog.
     priority_fanout(info.request_uri, id, info, !info.emergency && !info.imminent_peril, EmergencyChange::none,
-                    tell_sender);
+                    tell_sender, was_imminent);
     // TS 24.379 clauses 12.1.3.1 4) b) v), 12.1.3.2 2) g) to j), 12.1.3.3 2) g) to j) (clause 6.3.3.1.20), and the
     // originator's own notification of clause 10.1.6.4.1.1 6).
     if (auto *target = by_id(id)) {
@@ -1823,6 +1824,7 @@ void McServer::priority_reinvite(const SipMessage &message, const User &user, Mc
   leg->pending_priority_info = correction;
   const bool was_priority = in_priority(session->group);
   const bool was_emergency = priorities_.contains(session->group) && priorities_.at(session->group).emergency;
+  const bool was_imminent = priorities_.contains(session->group) && priorities_.at(session->group).imminent;
   apply_priority(session->group, user.id, info, profile, message_location(message));
   if (session->chat && !was_priority && in_priority(session->group))
     schedule([this, session] { invite_chat_members(session); });
@@ -1842,8 +1844,8 @@ void McServer::priority_reinvite(const SipMessage &message, const User &user, Mc
     response.headers.push_back(header);
   if (info.emergency || info.imminent_peril) {
     const auto change = emergency_change(info, was_emergency, priorities_.at(session->group).emergency);
-    schedule([this, group = session->group, id = user.id, info, change] {
-      priority_fanout(group, id, info, false, change);
+    schedule([this, group = session->group, id = user.id, info, change, was_imminent] {
+      priority_fanout(group, id, info, false, change, false, was_imminent);
     });
   }
 }
@@ -1966,6 +1968,7 @@ void McServer::answer_group_invite(const SipMessage &message, const User &user, 
   const auto requested_priority = info;
   const bool was_priority = in_priority(session->group);
   const bool was_emergency = priorities_.contains(session->group) && priorities_.at(session->group).emergency;
+  const bool was_imminent = priorities_.contains(session->group) && priorities_.at(session->group).imminent;
   apply_priority(session->group, user.id, info, profile, message_location(message));
   const auto change = emergency_change(requested_priority, was_emergency, priorities_.at(session->group).emergency);
 
@@ -2013,8 +2016,8 @@ void McServer::answer_group_invite(const SipMessage &message, const User &user, 
       schedule(std::move(start));
   }
   if (!creating && (requested_priority.emergency || requested_priority.imminent_peril))
-    schedule([this, session, id = user.id, requested_priority, change] {
-      priority_fanout(session->group, id, requested_priority, false, change);
+    schedule([this, session, id = user.id, requested_priority, change, was_imminent] {
+      priority_fanout(session->group, id, requested_priority, false, change, false, was_imminent);
     });
   event(creating ? "call_created" : "call_joined",
         {{"group_id", session->group}, {"user_id", user.id}, {"session_uri", session->uri}});
