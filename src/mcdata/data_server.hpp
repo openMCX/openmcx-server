@@ -707,6 +707,7 @@ class DataServer {
   std::string media_address() const;
 
   MsrpMedia media_offer(const std::shared_ptr<MediaSession> &session);
+  void media_connect_if_passive(const std::shared_ptr<MediaSession> &leg, const SipResponse &answer);
 
   SipResponse media_reinvite(const SipMessage &request, const std::shared_ptr<MediaSession> &leg);
 

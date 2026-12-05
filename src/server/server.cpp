@@ -78,7 +78,9 @@ void McServer::state(std::string_view dialog, SipCallState state, int code) {
   if (it == legs_.end()) return;
   auto leg = it->second;
   auto session = leg->session;
-  if (state == SipCallState::confirmed)
+  if (state == SipCallState::early && code / 100 == 2)
+    leg->answer_sent = true; // the 2xx sent, its ACK pending
+  else if (state == SipCallState::confirmed)
     leg_confirmed(leg, session);
   else if (state == SipCallState::disconnected)
     leg_disconnected(leg, session, code, ended_here);
@@ -101,6 +103,7 @@ void McServer::leg_confirmed(const std::shared_ptr<Leg> &leg, const std::shared_
     }
   }
   leg->active = true;
+  leg->answer_sent = false;
   if (!leg->origin) session->no_answer_deadline = 0; // TS 24.379 clause 6.3.2.5: answered before TNP1 expired
   schedule([this, id = leg->dialog] { send_priority_correction(id); });
   event("participant_active", {{"user_id", leg->user}, {"session_uri", session->uri}});
@@ -145,6 +148,7 @@ void McServer::initial_floor_state(const std::shared_ptr<Leg> &leg, const std::s
 void McServer::leg_disconnected(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session, int code,
                                 bool ended_here) {
   leg->active = false;
+  leg->answer_sent = false;
   for (const auto &client : policy_clients_) client->close(leg->dialog);
   schedule([this, leg, session] { release_departed_leg(leg, session); });
   // TS 24.379 clause 17.4.3.2 step 2A (TS 24.281 clause 22.4.3.2 step 2A): the member's own BYE (the dialog ended
@@ -859,17 +863,12 @@ void McServer::run() {
     }
     pre_session_poll();
     for (auto &[id, leg] : legs_) {
-      for (int index = 0; index < 32; index++) {
-        auto datagram = leg->floor->receive();
-        if (!datagram) break;
-        if (pre_session_leg_stun(*leg, IceStream::Control, *datagram)) continue; // RFC 7983
-        try {
-          media_control_packet(*leg, *datagram);
-        } catch (const std::exception &error) {
-          status_["floor_rejected_packets"] = status_.value("floor_rejected_packets", 0ULL) + 1;
-          event("floor_rejected", {{"reason", error.what()}});
-        }
-      }
+      // The speech before the media plane control: a participant sends its last RTP media, then its Floor Release
+      // ('U: has permission', TS 24.380 clause 6.2.4.4), on another port. When both wait here (this loop was late),
+      // the Floor Release read first would take the floor back before the speech it follows, and that speech would be
+      // dropped and revoked as unpermitted (clauses 6.3.5.3.8, 6.3.5.4.6). No media is sent before its Floor Granted,
+      // which this server sent in an earlier pass, so reading the speech first lets no participant talk without the
+      // floor.
       for (int index = 0; index < 32; index++) {
         auto datagram = leg->audio->receive();
         if (!datagram) break;
@@ -879,6 +878,17 @@ void McServer::run() {
         } catch (const std::exception &error) {
           status_["media_rejected_packets"] = status_.value("media_rejected_packets", 0ULL) + 1;
           event("media_rejected", {{"reason", error.what()}});
+        }
+      }
+      for (int index = 0; index < 32; index++) {
+        auto datagram = leg->floor->receive();
+        if (!datagram) break;
+        if (pre_session_leg_stun(*leg, IceStream::Control, *datagram)) continue; // RFC 7983
+        try {
+          media_control_packet(*leg, *datagram);
+        } catch (const std::exception &error) {
+          status_["floor_rejected_packets"] = status_.value("floor_rejected_packets", 0ULL) + 1;
+          event("floor_rejected", {{"reason", error.what()}});
         }
       }
       if (leg->video) service_media_packets(*leg);

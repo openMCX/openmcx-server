@@ -565,6 +565,44 @@ def main():
             bool(granted) and all(set(field_ids(packet)) >= {1, 14, 23, 0} for packet in granted),
             observations['granted_fields'],
         )
+
+        # TS 24.581 clauses 6.3.6.3.6 and 6.3.6.4.3, table 9.2.15.1-1: every Receive Media Response carries the Result
+        # field (ID 15, clause 9.2.3.17: 0 rejected, 1 granted); a rejection also a Reject Cause (ID 2) of clause
+        # 9.2.15.2 (2, 4, 5, 6, 7 or 255).
+        def short_fields(packet):
+            """The values of the one-octet-length fields (ID below 192) of a transmission control message."""
+            values, offset = {}, 12
+            while offset + 2 <= len(packet) and packet[offset] < LONG_FIELD_ID:
+                length = packet[offset + 1]
+                values[packet[offset]] = bytes(packet[offset + 2 : offset + 2 + length])
+                offset += (2 + length + 3) // 4 * 4
+            return values
+
+        receive_responses = [
+            short_fields(payload)
+            for src, dst, payload in packets
+            if len(payload) >= 12 and payload[1] == 204 and payload[8:12] == b'MCV1' and payload[0] & 0x0F == 7
+        ]
+        summary = sorted(
+            {
+                (
+                    fields[15][0] if 15 in fields and fields[15] else None,
+                    int.from_bytes(fields[2][:2], 'big') if 2 in fields and len(fields[2]) >= 2 else None,
+                )
+                for fields in receive_responses
+            },
+            key=str,
+        )
+        observations['receive_media_responses'] = [f'result={r} cause={c}' for r, c in summary]
+        check(
+            'MV-GC-07 Receive Media Response: Result field, 0 with a 9.2.15.2 Reject Cause, else 1',
+            bool(summary)
+            and all(
+                (result == 0 and cause in {2, 4, 5, 6, 7, 255}) if cause is not None else result == 1
+                for result, cause in summary
+            ),
+            observations['receive_media_responses'],
+        )
         video = [
             (src, dst, payload)
             for src, dst, payload in packets

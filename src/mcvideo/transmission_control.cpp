@@ -238,13 +238,18 @@ void McvideoServer::transmission_packet(Leg &leg, const Datagram &datagram) {
     break;
   }
   case Type::ReceiveMediaRequest: {
-    // TS 24.581 clauses 9.2.14 and 9.2.15: a member accepts the current transmission, or is told why not.
+    // TS 24.581 clauses 9.2.14 and 9.2.15: a member accepts the current transmission, or is told why not. The
+    // response carries the Result field, 0 rejected or 1 granted (clauses 6.3.6.3.6 and 6.3.6.4.3 steps 1 a) ii) and
+    // 2 e) ii), table 9.2.15.1-1, clause 9.2.3.17). Nothing being transmitted, or the requester's own transmission,
+    // has no cause of its own in clause 9.2.15.2: cause #255 (other reason, local policy).
     auto fields = transmitter_fields(session);
-    if (fields.empty() || arbitrator.owner() == leg.user) {
-      fields.insert(fields.begin(), reject_cause_field(fields.empty() ? 3 : 255));
-    } else {
+    const bool granted = !fields.empty() && arbitrator.owner() != leg.user;
+    if (granted) {
       leg.receiving = true;
+    } else {
+      fields.insert(fields.begin(), reject_cause_field(255));
     }
+    fields.insert(fields.begin(), result_field(granted));
     send_transmission({Type::ReceiveMediaResponse, false, leg.remote->floor_ssrc, std::move(fields)}, leg);
     event("reception_requested", {{"user_id", leg.user}, {"accepted", leg.receiving}});
     break;

@@ -330,8 +330,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   talker against an imminent peril upgrade, or another emergency talker) is not revoked, and the request is queued or
   denied as a Floor Request would be. Fixed: such an upgrade used to be answered without `mc_implicit_request` and the
   floor was not granted (the client reported the implicit floor request not accepted). Not done yet: the 'G: Initialising' state of a temporary group session (TS 24.380 clause 6.3.4.8), so the
-  initiator of a call on a temporary group is granted as in any other call; the Android client offers no implicit
-  floor request.
+  initiator of a call on a temporary group is granted as in any other call.
 
 ### MCData
 
@@ -434,9 +433,9 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 - **Linux client** (`mcx-client`). It reads and writes speech as WAV files, with no microphone or speaker interface;
   the Android app and the dispatcher position have one.
 - **Android app.** A debug build, run on real phones over Wi-Fi (tutorials 1 and 2), not yet over a 4G or 5G radio.
-  Not supported: MCPTT chat calls and the conference subscription, first-to-answer calls, ambient listening, call-back,
-  transfer and forwarding, location-based functional alias activation,
-  MCData over MSRP, IP connectivity, enhanced status and the message store. Supported, as in the Linux client: MCPTT
+  Not supported: the MCPTT conference subscription, the client state machines of TS 24.379 annex G, out-of-call
+  emergency cancellation, MCPTT ad hoc calls over a pre-established session, announced transfer, and remote change of
+  the selected group. Supported, as in the Linux client: MCPTT
   and MCVideo media and transmission control protection (PCK, GMK, CSK), XML signalling protection (confidentiality
   and integrity under the CSK of each service, enabled by the service configuration document; an absent element
   enables it), and MCData signalling and payload protection (PCK one-to-one, GMK group, one-to-one files, signed

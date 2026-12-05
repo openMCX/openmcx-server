@@ -73,10 +73,11 @@ bool McServer::regroup_affiliated(const User &user, const std::string &group) co
 //------------------------------------------------------------------------------
 // Helper: whether a leg takes part in media and floor control now: active, not held, its user registered
 // and still a member of the call (affiliated to its group or regroup, or reached by the broadcast hierarchy), and
-// its floor key ready.
-bool McServer::eligible(const Leg &leg) {
+// its floor key ready. [receiving]: whether it receives the call's media, which a leg answered with a 2xx, its ACK
+// pending, already does (Leg::answer_sent).
+bool McServer::eligible(const Leg &leg, bool receiving) {
   auto *user = by_id(leg.user);
-  return leg.active && !leg.held && leg.remote && user && user->expires > std::time(nullptr) &&
+  return (leg.active || (receiving && leg.answer_sent)) && !leg.held && leg.remote && user && user->expires > std::time(nullptr) &&
          current_session(leg.session) &&
          (leg.session->private_call || leg.session->adhoc || user->groups.contains(leg.session->group) ||
           regroup_affiliated(*user, leg.session->group) || reachable_via_hierarchy(*leg.session, *user)) &&

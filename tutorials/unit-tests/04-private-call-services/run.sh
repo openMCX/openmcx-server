@@ -69,6 +69,15 @@ PY
 }
 
 step() { printf '\n%s\n' "$*"; }
+# A forwarded call keeps the manual commencement of the call it continues (TS 24.379 clause 11.1.1.2.1.1 14C) a)),
+# so its target rings and is answered by hand; the 1.0.0 images answered it automatically. Answer if it rings.
+answer_if_ringing() {
+  local role=$1
+  if "${DC[@]}" exec -T client-a python3 -c "import json, sys
+sys.exit(json.load(open('/artifacts/$role/status.json')).get('call_state') != 'ringing')"; then
+    mcx "$role" answer
+  fi
+}
 
 step '1. Four clients signed in; every client answers private calls automatically unless asked otherwise'
 wait_for 'client-a to client-d authorized and affiliated' \
@@ -125,8 +134,10 @@ step '6. Forwarding by hand: client-a calls client-b, who is asked to answer, an
 mcx client-a private "$B" manual
 wait_for 'client-b rings' "st('client-b').get('call_state') == 'ringing'"
 mcx client-b forward "$D"
-wait_for 'client-a gets 480 (the call is forwarded), calls again and reaches client-d' \
-  "call('a', 'd') and '480' in st('client-a').get('last_error', '')"
+wait_for 'client-a gets 480 (the call is forwarded), calls again, and client-d rings (or answers)' \
+  "'480' in st('client-a').get('last_error', '') and (st('client-d').get('call_state') == 'ringing' or call('a', 'd'))"
+answer_if_ringing client-d
+wait_for 'client-a reaches client-d' "call('a', 'd')"
 mcx client-a hangup
 wait_for 'released' "idle()"
 
@@ -139,8 +150,10 @@ wait_for 'released' "idle()"
 step '8. Forwarding on no answer: client-d forwards to client-a when it does not answer within 3 s'
 mcx client-b private "$D" manual
 wait_for 'client-d rings' "st('client-d').get('call_state') == 'ringing'"
-wait_for 'after 3 s: client-d stops ringing and client-b reaches client-a' \
-  "st('client-d').get('call_state') == 'idle' and call('b', 'a')" 20
+wait_for 'after 3 s: client-d stops ringing, and client-a rings (or answers)' \
+  "st('client-d').get('call_state') == 'idle' and (st('client-a').get('call_state') == 'ringing' or call('b', 'a'))" 20
+answer_if_ringing client-a
+wait_for 'client-b reaches client-a' "call('b', 'a')"
 mcx client-b hangup
 wait_for 'released' "idle()"
 

@@ -256,6 +256,10 @@ protected:
     std::unique_ptr<UdpSocket> audio, floor, video; // video: MCVideo only
     bool active = false, origin = false, fanned_out = false, floor_granted = false, incoming_offer = false;
     bool awaiting_answer = false;
+    // This server answered the user's INVITE with a 2xx and waits for its ACK: the user, which offered, is ready to
+    // receive media (RFC 3264 section 5.1), and this server, having sent its answer, may send it media at once
+    // (section 6.1). The leg receives the call's media from then on; it takes part in it once confirmed (active).
+    bool answer_sent = false;
     // Put on hold by its user (RFC 5359 section 2.1, for an announced transfer, TS 24.379
     // clause 11.1.8.2.3 step 1): no media or floor control is sent to or taken from it.
     bool held = false;
@@ -750,7 +754,8 @@ protected:
   // TS 24.379 clause 10.1.1.4.7 step 6: what an emergency request did to the group's in-progress emergency state.
   enum class EmergencyChange { none, new_state, additional };
   void priority_fanout(const std::string &group, const std::string &sender, McpttInfo change, bool alert_only = false,
-                       EmergencyChange emergency = EmergencyChange::none, bool tell_sender = false);
+                       EmergencyChange emergency = EmergencyChange::none, bool tell_sender = false,
+                       bool was_imminent = false);
   static EmergencyChange emergency_change(const McpttInfo &info, bool was_emergency, bool is_emergency);
 
   SipResponse &broadcast_priority_refused(SipResponse &response);
@@ -1352,7 +1357,8 @@ protected:
   SipResponse adhoc_alert_modify(const SipMessage &message, const User &user, const McpttInfo &info);
 
   // ---- Services relayed by SIP MESSAGE (private_services.cpp): TS 24.379 clauses 10.1.5 and 11.1.5 to 11.1.9 ----
-  void relay_service_message(const User &target, McpttInfo info, bool keep_request_uri = false);
+  void relay_service_message(const User &target, McpttInfo info, bool keep_request_uri = false,
+                             const std::string &answer_transaction = {});
 
   SipResponse private_service_message(const SipMessage &message, const User &user, McpttInfo info);
 
@@ -1601,7 +1607,7 @@ protected:
 
   bool regroup_affiliated(const User &user, const std::string &group) const;
 
-  bool eligible(const Leg &leg);
+  bool eligible(const Leg &leg, bool receiving = false);
 
   // ---- Media relay (media.cpp): TS 24.380 clause 6.3, TS 24.581 clause 6.3 ----
   void audio_packet(Leg &leg, const Datagram &datagram);
@@ -1947,10 +1953,12 @@ protected:
   SipResponse private_service_rejected(SipResponse &response, const User &user, int status, const std::string &warning);
   // private_services.cpp: TS 24.379 clause 10.1.5.4, relay a remotely initiated group call request or response.
   SipResponse relay_remote_group_call(const User &user, McpttInfo &info, const std::string &target,
-                                      const User &recipient, const std::string &service_type);
+                                      const User &recipient, const std::string &service_type,
+                                      const std::string &transaction);
   // private_services.cpp: TS 24.379 clause 10.1.4.4, TS 24.281 clause 9.2.4.4, relay a group selection change.
   SipResponse relay_group_selection_change(const User &user, McpttInfo &info, const std::string &target,
-                                           const User &recipient, const std::string &service_type);
+                                           const User &recipient, const std::string &service_type,
+                                           const std::string &transaction);
   // private_services.cpp: TS 24.379 clauses 11.1.5.4 to 11.1.9.4, authorise a private call service request.
   std::optional<SipResponse> authorize_private_service(const User &user, McpttInfo &info, const std::string &target,
                                                        const Json &policy, const std::string &type,

@@ -70,6 +70,26 @@ MsrpMedia DataServer::media_offer(const std::shared_ptr<MediaSession> &session) 
 }
 
 //------------------------------------------------------------------------------
+// RFC 4145 section 4.1 with TS 24.582 clause 6.1.1.2.1: a recipient that answers this server's "a=setup:actpass" offer
+// (media_deliver) with "a=setup:passive" listens, and this server connects to its MSRP URI from the endpoint it already
+// holds; an "active" answer (the OpenMCX clients') connects to that endpoint's listener instead.
+void DataServer::media_connect_if_passive(const std::shared_ptr<MediaSession> &leg, const SipResponse &answer) {
+  std::string sdp = answer.content_type.starts_with("application/sdp") ? answer.body : std::string();
+  for (const auto &part : answer.parts)
+    if (part.content_type.starts_with("application/sdp")) sdp = part.body;
+  if (sdp.empty() || !leg->endpoint) return;
+  try {
+    const auto media = parse_msrp_sdp(sdp);
+    if (media.setup != "passive") return;
+    leg->endpoint->connect(msrp::parse_uri(media.path), leg->endpoint->local(),
+                           media_callbacks(leg));
+    event("mcdata_media_connected", {{"target", leg->target}, {"setup", "active"}});
+  } catch (const std::exception &error) {
+    event("mcdata_media_connect_failed", {{"target", leg->target}, {"reason", error.what()}});
+  }
+}
+
+//------------------------------------------------------------------------------
 // TS 24.282 clauses 9.2.4.4.5 and 9.2.4.4.6: a re-INVITE upgrades an ongoing session to an emergency
 // communication or cancels that condition, and the other legs are told.
 SipResponse DataServer::media_reinvite(const SipMessage &request, const std::shared_ptr<MediaSession> &leg) {

@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -416,6 +417,9 @@ void run_subscribe_server(const std::string &directory) {
     mcx::SipResponse response;
     response.status_code = received ? 200 : 400;
     response.reason = received ? "OK" : "Bad Request";
+    // The second subscription is accepted under a public URI, as a conference event subscription under its session
+    // identity (TS 24.379 clause 10.1.3.3 item 2): it, not this endpoint's address, is the 200's Contact.
+    if (received && subscriptions.size() == 2) response.contact_uri = "sip:conference-2@openmcx.test";
     return response;
   };
   mcx::SipEngine engine(
@@ -497,6 +501,7 @@ void run_subscribe_server(const std::string &directory) {
 // is reported to the caller and keeps no dialog.
 void run_subscribe_client(const std::string &directory) {
   int final_status = 0;
+  std::string final_contact;
   int notify_count = 0;
   int forgotten_notifies = 0;
   bool forgotten = false;
@@ -533,10 +538,15 @@ void run_subscribe_client(const std::string &directory) {
   for (int round = 0; round < 3; ++round) {
     notify_count = 0;
     final_status = 0;
+    final_contact.clear();
     const std::string dialog = engine.subscribe(
         (std::getenv("OPENMCX_SIP_TEST_TCP") ? "sip:service@127.0.0.1:15061;transport=tcp"
                                              : "sips:service@127.0.0.1:15061"),
-        "presence", 3600, {}, [&](const mcx::SipResponse &response) { final_status = response.status_code; },
+        "presence", 3600, {},
+        [&](const mcx::SipResponse &response) {
+          final_status = response.status_code;
+          final_contact = std::string(mcx::get_header(response.headers, "Contact"));
+        },
         "application/vnd.3gpp.mcptt-info+xml", "<mcptt-info/>");
     expected_dialog = dialog;
     check(!dialog.empty(), "separate TLS client creates SUBSCRIBE dialog");
@@ -544,6 +554,8 @@ void run_subscribe_client(const std::string &directory) {
       engine.poll(std::chrono::milliseconds(10));
     }
     check(final_status == 200, "separate TLS client receives SUBSCRIBE 200 response");
+    check((final_contact.find("conference-2@openmcx.test>") != std::string::npos) == (round == 1),
+          "the SUBSCRIBE 200's Contact is the notifier's public URI where it gives one, else its address");
     for (int iteration = 0; iteration < 1000 && notify_count < 3; ++iteration) {
       engine.poll(std::chrono::milliseconds(10));
     }
@@ -693,10 +705,25 @@ void run_call_server(const std::string &directory) {
       }
       if (mcx::get_header(message.headers, "X-Test-Change") == "emergency") {
         check(message.parts.size() == 2, "re-INVITE retains SDP and application MIME parts");
+        // RFC 3261 section 7.3.1 (TS 24.379 clause 6.3.2.2.10 step 1): the application's "tdialog" joins the
+        // engine's Supported header field of the re-INVITE rather than adding a second one.
+        const auto supported = std::count_if(message.headers.begin(), message.headers.end(), [](const auto &header) {
+          return header.name == "Supported";
+        });
+        const auto tags = mcx::get_header(message.headers, "Supported");
+        check(supported == 1 && tags.find("tdialog") != std::string_view::npos &&
+                  tags.find("timer") != std::string_view::npos,
+              "re-INVITE option tags merged into one Supported header field: " + std::string(tags));
         response.local_media = call_media(42000);
         response.headers.push_back({"X-Test-Change", "accepted"});
         return response;
       }
+      // TS 24.229 clause 5.1.3.1: the client's initial INVITEs carry its configured Accept (SipConfig::invite_accept),
+      // the one to "reject" its own instead.
+      check(mcx::get_header(message.headers, "Accept") == (message.request_uri.find("reject") != std::string::npos
+                                                               ? "application/sdp"
+                                                               : "application/sdp, application/3gpp-ims+xml"),
+            "an initial INVITE carries the UE's Accept, or the one its caller names");
       response.status_code = 180;
       response.local_media = call_media(42000);
       if (message.request_uri.find("service") != std::string::npos) {
@@ -854,8 +881,9 @@ void run_call_client(const std::string &directory) {
     if (state == mcx::SipCallState::early) ++early;
   };
   // Nothing listens on the core port: every request below takes an explicit Route.
-  mcx::SipEngine engine(
-      process_config(directory, 15062, "sip:client@openmcx.test", "sip:127.0.0.1:15099;transport=tls"), callbacks);
+  auto client_config = process_config(directory, 15062, "sip:client@openmcx.test", "sip:127.0.0.1:15099;transport=tls");
+  client_config.invite_accept = "application/sdp, application/3gpp-ims+xml";
+  mcx::SipEngine engine(client_config, callbacks);
   engine.start();
   const std::vector<mcx::SipHeader> route{{"Route", std::getenv("OPENMCX_SIP_TEST_TCP")
                                                         ? "<sip:127.0.0.1:15061;transport=tcp;lr>"
@@ -933,7 +961,7 @@ void run_call_client(const std::string &directory) {
         check(response.content_type == "application/sdp" && response.body.find("m=audio") != std::string::npos,
               "an answer with SDP only has a plain application/sdp body");
       },
-      {{"X-Test-Change", "emergency"}});
+      {{"X-Test-Change", "emergency"}, {"Supported", "tdialog"}});
   for (int iteration = 0; iteration < 500 && changed == 0; ++iteration) engine.poll(std::chrono::milliseconds(10));
   check(changed == 200 && disconnected == 0 && confirmed == 1,
         "re-INVITE changes existing session without duplicate confirmation or teardown");
@@ -949,7 +977,7 @@ void run_call_client(const std::string &directory) {
   int retried = 0;
   engine.reinvite(dialog, call_media(43000), {{"application/test+xml", "<change/>"}},
                   [&](const mcx::SipResponse &response) { retried = response.status_code; },
-                  {{"X-Test-Change", "emergency"}});
+                  {{"X-Test-Change", "emergency"}, {"Supported", "tdialog"}});
   for (int iteration = 0; iteration < 500 && !retried; ++iteration) engine.poll(std::chrono::milliseconds(10));
   check(retried == 200,
         "accepted re-INVITE after rejection clears pending transaction state, status=" + std::to_string(retried));
@@ -1046,9 +1074,11 @@ void run_call_client(const std::string &directory) {
   int reject_status = 0;
   const auto reject_target =
       std::getenv("OPENMCX_SIP_TEST_TCP") ? "sip:reject@127.0.0.1:15061;transport=tcp" : "sips:reject@127.0.0.1:15061";
+  auto reject_headers = route;
+  reject_headers.push_back({"Accept", "application/sdp"});
   const auto rejected = engine.invite(
       reject_target, call_media(43000), {},
-      [&](const mcx::SipResponse &response) { reject_status = response.status_code; }, route);
+      [&](const mcx::SipResponse &response) { reject_status = response.status_code; }, reject_headers);
   for (int iteration = 0; iteration < 500 && disconnected < 4; ++iteration) engine.poll(std::chrono::milliseconds(10));
   check(disconnected == 4 && confirmed == 1 && reject_status == 487,
         "ending an unanswered incoming INVITE rejects with 487 instead of confirming it");

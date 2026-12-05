@@ -226,11 +226,38 @@ def main():
         bool(deliveries)
         and all(
             header(message, 'p-asserted-service') == SDS_ICSI
-            and 'a=setup:passive' in sdp_of(message)
             and message['info'].get('mcdata-request-uri')
             and message['info'].get('mcdata-calling-user-id')
             for message in deliveries
         ),
+    )
+
+    def offer_direction(message):
+        """The first direction attribute of the SDP of message, or an empty string."""
+        found = re.search(r'a=(sendonly|recvonly|sendrecv)', sdp_of(message))
+        return found.group(1) if found else ''
+
+    def expected_directions(message):
+        """The directions of the offer to a recipient: an ad hoc group's "adhoc-group-sds-session" is a standalone SDS
+        ("a=sendonly") or a session ("a=sendrecv"), as the originator offered (24.2.2.1.2; checked below)."""
+        request_type = message['info'].get('request-type', '')
+        if request_type == 'adhoc-group-sds-session':
+            return {'sendonly', 'sendrecv'}
+        return {'sendrecv'} if request_type.endswith('-sds-session') else {'sendonly'}
+
+    check(
+        'the offer to a recipient is "a=setup:actpass", "a=sendonly" for a standalone SDS and "a=sendrecv" for an SDS '
+        'session (9.2.3.4.1, 9.2.4.4.1)',
+        bool(deliveries)
+        and all(
+            'a=setup:actpass' in sdp_of(message) and offer_direction(message) in expected_directions(message)
+            for message in deliveries
+        ),
+    )
+    delivered = [response for message in deliveries for response in answers(message) if response['status'] == 200]
+    check(
+        'a recipient answers the actpass offer "a=setup:active" and connects (RFC 4145 section 4.1)',
+        bool(delivered) and all('a=setup:active' in sdp_of(response) for response in delivered),
     )
 
     # TS 24.282 clause 6.3.7.1.23 steps 5 and 6 (the 200 (OK) to the originator) and clauses 9.2.3.4.3, 9.2.4.4.3
@@ -537,10 +564,13 @@ def main():
         ),
     )
     check(
-        'the recipient is offered the same file with the FD ICSI (10.2.5.4.4)',
+        'the recipient is offered the same file with the FD ICSI, "a=setup:actpass" and "a=sendonly" (10.2.5.4.1, '
+        '10.2.5.4.4)',
         bool(file_deliveries)
         and all(
             header(message, 'p-asserted-service') == FD_ICSI
+            and 'a=setup:actpass' in sdp_of(message)
+            and re.search(r'a=sendonly\r?\n', sdp_of(message))
             and 'a=file-selector:' in sdp_of(message)
             and 'application/vnd.3gpp.mcdata-signalling' in message['parts']
             and message['info'].get('mcdata-request-uri')

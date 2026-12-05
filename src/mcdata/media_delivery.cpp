@@ -419,11 +419,16 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
     leg->endpoint = pre->endpoint;
     leg->endpoint->set_callbacks(media_callbacks(leg));
     offer = pre->local;
-    offer.direction = "recvonly"; // as this server's own offer to a recipient (media_offer)
   } else {
+    // TS 24.282 clauses 9.2.3.4.1, 9.2.4.4.1 and 10.2.5.4.1: the offer to a recipient is "a=setup:actpass"; this
+    // server listens, and connects itself to a recipient that answers "a=setup:passive" (RFC 4145 section 4.1).
     offer = media_offer(leg);
+    offer.setup = "actpass";
   }
-  if (adhoc && leg->session) offer.direction = "sendrecv"; // TS 24.282 clause 24.4.2.1.1 step 10 with clause 9.2.4.4.1
+  // TS 24.282 clauses 9.2.3.4.1 (a standalone SDS) and 10.2.5.4.1 (a file): "a=sendonly"; clause 9.2.4.4.1 (an SDS
+  // session, one-to-one, group or ad hoc: clause 24.4.2.1.1 step 10): "a=sendrecv". The media_offer default,
+  // "recvonly", is this server's answer to an originator's offer.
+  offer.direction = leg->session ? "sendrecv" : "sendonly";
   if (const auto key = media_key_mgmt_.find({originator, target}); group.empty() && key != media_key_mgmt_.end()) {
     offer.key_mgmt = key->second;
     media_key_mgmt_.erase(key);
@@ -525,8 +530,10 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
   }
   const auto dialog = sip_.invite_sdp(
       recipient->sip, leg->sdp, parts,
-      [this, message_id, target, answered](const SipResponse &response) {
+      [this, message_id, target, answered, weak = std::weak_ptr<MediaSession>(leg)](const SipResponse &response) {
         if (response.status_code < 200) return;
+        if (response.status_code / 100 == 2)
+          if (const auto held = weak.lock()) media_connect_if_passive(held, response);
         if (response.status_code >= 300)
           // TS 24.282 clause 10.2.5.4.4: a recipient may decline the file (480 with warning 110).
           event("mcdata_media_delivery_failed", {{"message_id", message_id},

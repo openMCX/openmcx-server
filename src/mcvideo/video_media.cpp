@@ -90,7 +90,7 @@ void McvideoServer::video_packet(Leg &leg, const Datagram &datagram) {
     const auto *subchannel = mbms_conversation_start(*session);
     bool multicast_sent = false;
     for (auto &[id, dst] : legs_) {
-      if (dst.get() == &leg || dst->session != session || !eligible(*dst) || !dst->video || !dst->remote->video ||
+      if (dst.get() == &leg || dst->session != session || !eligible(*dst, true) || !dst->video || !dst->remote->video ||
           !dst->receiving)
         continue;
       if (!dst->local.protected_media || dst->remote->video->payload_type != leg.remote->video->payload_type)
@@ -119,7 +119,7 @@ void McvideoServer::video_packet(Leg &leg, const Datagram &datagram) {
   const auto *subchannel = mbms_conversation_start(*session);
   bool multicast_sent = false;
   for (auto &[id, dst] : legs_) {
-    if (dst.get() == &leg || dst->session != session || !eligible(*dst) || !dst->video || !dst->remote->video ||
+    if (dst.get() == &leg || dst->session != session || !eligible(*dst, true) || !dst->video || !dst->remote->video ||
         !dst->receiving)
       continue;
     if (subchannel && multicast_video_leg(*dst)) {

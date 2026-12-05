@@ -48,7 +48,7 @@ void McServer::audio_packet(Leg &leg, const Datagram &datagram) {
   if (leg.local.protected_media) {
     if (datagram.bytes.size() < 40) throw std::runtime_error("truncated protected media");
     for (auto &[id, dst] : legs_) {
-      if (dst.get() == &leg || dst->session != session || !eligible(*dst)) continue;
+      if (dst.get() == &leg || dst->session != session || !eligible(*dst, true)) continue;
       if (!dst->local.protected_media || dst->remote->payload_type != leg.remote->payload_type ||
           dst->remote->octet_aligned != leg.remote->octet_aligned)
         throw std::runtime_error("protected media profile mismatch");
@@ -66,7 +66,7 @@ void McServer::audio_packet(Leg &leg, const Datagram &datagram) {
   const auto payload = packet.payload;
   (void)unpack_amr_wb(payload, leg.remote->octet_aligned); // malformed speech is refused even with no receiver
   for (auto &[id, dst] : legs_) {
-    if (dst.get() == &leg || dst->session != session || !eligible(*dst)) continue;
+    if (dst.get() == &leg || dst->session != session || !eligible(*dst, true)) continue;
     if (subchannel && multicast_leg(*dst)) {
       if (std::exchange(multicast_sent, true)) continue;
       packet.payload_type = mbms_->payload_type;

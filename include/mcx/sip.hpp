@@ -130,6 +130,11 @@ struct SipConfig {
   // [62] and RFC 5688 [120] for all supported streaming media types" in the REGISTER Contact, clause 5.1.3.1 in the
   // initial INVITE and clause 5.1.4.1 in the responses to an INVITE other than 100 (Trying). Empty for servers.
   std::string media_feature_tags;
+  // A UE's Accept header field value for its initial INVITE requests: TS 24.229 clause 5.1.3.1 "Upon generating an
+  // initial INVITE request, the UE shall include the Accept header field with "application/sdp", the MIME type
+  // associated with the 3GPP IM CN subsystem XML body (see subclause 7.6.1) and any other MIME type the UE is willing
+  // and capable to accept". A request that names its own Accept keeps it. Empty for servers: no Accept.
+  std::string invite_accept;
   // A UE's P-Access-Network-Info header field value (RFC 7315 section 5.4, TS 24.229 clause 7.2A.4), given by its
   // configuration for a test system (TS 24.229 clause 5.1.2A.1.1: "If available to the UE ... the UE shall insert" it;
   // the access technology specific annexes define when it is available, and none does for plain IP or a VPN). When

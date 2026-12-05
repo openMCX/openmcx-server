@@ -562,10 +562,13 @@ SipResponse McServer::relay_subscription(const SipMessage &message, const User &
           reply.status_code = answer.status_code;
           reply.reason = answer.reason;
           reply.headers = relayed_headers(answer.headers);
-          if (answer.status_code < 300)
-            reply.headers.push_back({"Expires", std::string(get_header(answer.headers, "Expires"))});
-          sip_.respond(id, reply);
           const auto relay = weak.lock();
+          if (answer.status_code < 300) {
+            reply.headers.push_back({"Expires", std::string(get_header(answer.headers, "Expires"))});
+            // TS 24.379 clause 10.1.3.3 item 2: the session identity the client knows, the local alias.
+            if (relay) reply.contact_uri = relay->alias;
+          }
+          sip_.respond(id, reply);
           if (!relay) return;
           if (answer.status_code >= 300) {
             event("conference_relay_rejected", {{"status", answer.status_code}});
