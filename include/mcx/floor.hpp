@@ -508,6 +508,10 @@ public:
   std::vector<FloorPacket> tick(std::uint64_t now_ms);
   std::vector<FloorType> take_failed();
   bool confirm_queued_grant();
+  // TS 24.380 clause 6.2.4.7.2 ('MCPTT call release - 1', in any state): "1. shall stop sending floor control
+  // messages and stop all running timers; [...] 3. shall enter the 'Releasing' state". The caller stops the RTP media
+  // (step 2) and, on 'MCPTT call release - 2' (clause 6.2.4.8.2), drops the instance.
+  void release_call();
 
   // The MCPTT ID of this participant: a Floor Release Multi Talker naming it ends 'U: pending Release'
   // (clause 6.2.4.6.9 step 2).
@@ -515,6 +519,13 @@ public:
 
   // The session was initiated as a broadcast group call (FloorParticipantTimerOptions::broadcast), once known.
   void set_broadcast(bool broadcast) { options_.broadcast = broadcast; }
+
+  // TS 24.380 clause 6.2.4.4.11 item 7.: the next Floor Request is sent with pre-emptive floor priority (the user
+  // "explicitly requests to pre-empt the current RTP media packets' sender", clause 6.2.1 NOTE): a Floor Taken in
+  // 'U: pending Request' then leaves the participant there, T101 running. Cleared by each Floor Request sent.
+  void set_next_request_preemptive(bool preemptive) { next_request_preemptive_ = preemptive; }
+  // The Floor Request this 'U: pending Request' waits on was sent with pre-emptive floor priority.
+  bool preemptive_request() const { return state_ == FloorParticipantState::PendingRequest && preemptive_request_; }
 
   bool awaiting_user_confirmation() const { return queued_granted_at_.has_value(); }
 
@@ -529,10 +540,14 @@ private:
   FloorParticipantTimerOptions options_;
   FloorParticipantState state_{FloorParticipantState::NoPermission};
   std::optional<FloorPacket> pending_;
+  bool next_request_preemptive_{false}, preemptive_request_{false};
   std::uint64_t last_sent_ms_{};
   unsigned transmissions_{};
   std::uint32_t local_ssrc_{};
   std::optional<std::uint64_t> last_remote_media_;
+  // The last Floor Taken had the Floor Indicator G-bit (Dual floor): T103 runs for that talker, which a Floor Granted
+  // in 'U: queued' does not stop (clause 6.2.4.9.4 step 6).
+  bool taken_dual_floor_{false};
   std::optional<std::uint64_t> queued_granted_at_;
   std::optional<std::uint64_t> queued_requests_at_;
   std::string user_id_;

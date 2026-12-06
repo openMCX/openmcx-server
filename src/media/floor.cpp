@@ -1021,6 +1021,7 @@ void FloorParticipantTimers::send(const FloorPacket &packet, std::uint64_t now_m
     if (state_ != FloorParticipantState::NoPermission)
       throw std::runtime_error("floor request is not valid in participant state");
     state_ = FloorParticipantState::PendingRequest;
+    preemptive_request_ = std::exchange(next_request_preemptive_, false);
     break;
   case FloorType::Release:
     if (state_ == FloorParticipantState::Releasing)
@@ -1048,6 +1049,7 @@ void FloorParticipantTimers::expect_implicit_grant() {
   if (state_ != FloorParticipantState::NoPermission)
     throw std::runtime_error("implicit floor request is not valid in participant state");
   state_ = FloorParticipantState::PendingRequest;
+  preemptive_request_ = next_request_preemptive_ = false; // an implicit request is not a user's pre-emptive one
   pending_.reset();
 }
 
@@ -1083,7 +1085,10 @@ void FloorParticipantTimers::receive(const FloorPacket &packet, std::uint64_t no
       pending_.reset();
       // Retransmitted grants must not postpone the user action deadline.
       if (!queued_granted_at_) queued_granted_at_ = now_ms;
-      last_remote_media_.reset();
+      // Clause 6.2.4.9.4 step 6: "shall stop the optional timer T103 (End of RTP media), if running, and if associated
+      // to a participant for which the previously received Floor Taken did not include a Floor Indicator field with
+      // the G-bit set to '1' (Dual floor)".
+      if (!taken_dual_floor_) last_remote_media_.reset();
     }
     break;
   case FloorType::Deny:
@@ -1103,15 +1108,24 @@ void FloorParticipantTimers::receive(const FloorPacket &packet, std::uint64_t no
       pending_.reset();
     }
     break;
-  case FloorType::Taken:
+  case FloorType::Taken: {
+    const auto *indicator = find_floor_field(packet, FloorFieldId::FloorIndicator);
+    taken_dual_floor_ = indicator && (read_floor_indicator(*indicator) & 0x0200) != 0; // bit G (table 8.2.3.15-2)
     media_received(now_ms);
+    // Clause 6.2.4.4.11 item 7.: a request with pre-emptive floor priority (set_next_request_preemptive), the floor
+    // taken by another participant (a Floor Taken in 'U: pending Request' names another: this participant's own
+    // permission comes as Floor Granted): remain in 'U: pending Request', T101 and C101 as they are; otherwise a.
+    // stop T101, b. 'U: has no permission'.
+    if (state_ == FloorParticipantState::PendingRequest && preemptive_request_) break;
     if (state_ == FloorParticipantState::PendingRequest || state_ == FloorParticipantState::PendingRelease) {
       state_ = FloorParticipantState::NoPermission;
       pending_.reset();
     }
     break;
+  }
   case FloorType::Idle:
     last_remote_media_.reset();
+    taken_dual_floor_ = false;
     if (state_ == FloorParticipantState::PendingRelease || state_ == FloorParticipantState::Queued) {
       // Clause 6.2.4.6.4 steps 5 and 6: in a session initiated as a broadcast group call the Floor Idle ends the
       // media transmission ('Releasing'), unless its Floor Indicator A-bit (Normal call) is set.
@@ -1157,6 +1171,21 @@ void FloorParticipantTimers::receive(const FloorPacket &packet, std::uint64_t no
 // TS 24.380 clause 6.2.4.3.4: received RTP media (re)starts T103 (End of RTP media), when it is used.
 void FloorParticipantTimers::media_received(std::uint64_t now_ms) {
   if (options_.media_idle_ms) last_remote_media_ = now_ms;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.2.4.7.2 (in any state, 'MCPTT call release - 1'): stop sending floor control messages (no
+// retransmission is due any more) and stop all running timers (T100, T101, T103, T104, T132, T134), then enter
+// 'Releasing' (clause 6.2.4.8.1: waiting for the disconnection of the call to be finalized).
+void FloorParticipantTimers::release_call() {
+  pending_.reset();
+  transmissions_ = 0;
+  last_remote_media_.reset();
+  queued_granted_at_.reset();
+  queued_requests_at_.reset();
+  preemptive_request_ = next_request_preemptive_ = false;
+  taken_dual_floor_ = false;
+  state_ = FloorParticipantState::Releasing;
 }
 
 //------------------------------------------------------------------------------
