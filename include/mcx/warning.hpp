@@ -95,6 +95,10 @@ enum class Warning {
   emergency_private_call_not_ongoing, // code 198 in TS 24.379 table 4.4.2-2 (MCPTT only)
   remote_user_not_in_emergency,       // code 199 in TS 24.379 table 4.4.2-2 (MCPTT only)
   remote_floor_not_authorised,        // code 200 in TS 24.379 table 4.4.2-2 (MCPTT only)
+  // Added with the functional alias call policy (TS 24.379 clauses 11.1.1.3.1.1 step 13, 11.1.1.3.1.2 step 12 and
+  // 11.1.1.3.2 step 10).
+  alias_call_not_allowed,   // code 171 in TS 24.379 table 4.4.2-2 (MCPTT only)
+  alias_caller_not_allowed, // code 172 in TS 24.379 table 4.4.2-2 (MCPTT only)
 };
 
 //------------------------------------------------------------------------------
@@ -208,6 +212,10 @@ constexpr WarningEntry mcptt_warning(Warning warning) {
   case Warning::remote_user_not_in_emergency: return {199, "remote user is not in emergency state"};
   case Warning::remote_floor_not_authorised:
     return {200, "user not authorised to trigger an emergency remote floor request"};
+  case Warning::alias_call_not_allowed:
+    return {171, "functional alias not allowed to call this particular functional alias"};
+  case Warning::alias_caller_not_allowed:
+    return {172, "functional alias not allowed to be called from this functional alias"};
   }
   return {};
 }
@@ -305,7 +313,10 @@ constexpr WarningEntry mcvideo_warning(Warning warning) {
   case Warning::emergency_group_call_not_ongoing:
   case Warning::emergency_private_call_not_ongoing:
   case Warning::remote_user_not_in_emergency:
-  case Warning::remote_floor_not_authorised: return {};
+  case Warning::remote_floor_not_authorised:
+  // The functional alias call policy (warnings 171 and 172) is applied to MCPTT private calls only.
+  case Warning::alias_call_not_allowed:
+  case Warning::alias_caller_not_allowed: return {};
   }
   return {};
 }

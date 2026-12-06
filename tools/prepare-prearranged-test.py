@@ -659,7 +659,9 @@ def add_functional_aliases(fixture, source):
     and b (one activation, take-over allowed, b may take over) and "patrol-car-12" for
     c and d (two activations); "incident-commander" for a. The group forbids client-a's
     de-affiliation while it holds incident-commander, or as the last user to have bound
-    duty-officer to it; client-a may bind aliases to groups."""
+    duty-officer to it; client-a may bind aliases to groups. The alias call policy (TS 24.379
+    clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10): duty-officer may call patrol-car-12 only,
+    and patrol-car-12 may be called from duty-officer only (FA-18)."""
     site_file = fixture / 'generated/site.json'
     site = json.loads(site_file.read_text())
     ids = {
@@ -673,8 +675,14 @@ def add_functional_aliases(fixture, source):
             users=[ids['client-a'], ids['client-b']],
             max_simultaneous_activations=1,
             allow_takeover=True,
+            allowed_to_call=[alias('patrol-car-12')],
         ),
-        dict(id=alias('patrol-car-12'), users=[ids['client-c'], ids['client-d']], max_simultaneous_activations=2),
+        dict(
+            id=alias('patrol-car-12'),
+            users=[ids['client-c'], ids['client-d']],
+            max_simultaneous_activations=2,
+            allowed_called_from=[alias('duty-officer')],
+        ),
         dict(id=alias('incident-commander'), users=[ids['client-a']], max_simultaneous_activations=1),
     ]
     # TS 24.481 clause 7.2.4.2, TS 24.379 clause 9.2.2.3.3 step 10 a0: client-a may not leave the group while it holds
@@ -1088,6 +1096,7 @@ def add_mcdata_policy(fixture, source):
             alert_cancel=True,
             organization='Alpha Fire',
             emergency_private=True,
+            emergency_private_any=True,
             emergency_private_cancel=True,
             emergency_group=True,
             emergency_group_cancel=True,
@@ -1411,17 +1420,24 @@ def add_regroup_policy(fixture, source):
 def add_adhoc_policy(fixture):
     """Enable ad hoc group calls (TS 24.379 clause 17) with client-d unauthorised.
     Only client-a may start emergency or imminent peril ad hoc calls or modify
-    participants; TNG2 is 12 s so its release is observable."""
+    participants; only client-c is sent the participant lists of an ad hoc group
+    emergency alert; TNG2 is 12 s so its release is observable."""
     site_file = fixture / 'generated/site.json'
     site = json.loads(site_file.read_text())
     denied = json.loads((fixture / 'generated/client-d.json').read_text())['mcptt']['user_id']
     priority_user = json.loads((fixture / 'generated/client-a.json').read_text())['mcptt']['user_id']
+    lists_user = json.loads((fixture / 'generated/client-c.json').read_text())['mcptt']['user_id']
     for user in site['users']:
         user['adhoc_call'] = dict(allow=user['mcptt_id'] != denied)
         if user['mcptt_id'] == priority_user:
             # <allow-to-modify-adhoc-group-call-participants-info> too (TS 24.379 clause 17.4.5.1.1 step 3).
             # ... and <allow-activate/cancel-adhoc-group-emergency-alert> (TS 24.379 clause 12.1A).
             user['adhoc_call'].update(emergency=True, imminent=True, modify=True, alert=True, alert_cancel=True)
+        if user['mcptt_id'] == lists_user:
+            # <allow-to-recv-adhoc-group-emergency-alert-participants-info> (TS 24.379 clauses 6.3.3.1.13.10 and
+            # 12.1A.3.3): client-c, a recipient of the alerts of adhoc_call_scenario.py AH-17 and AH-18, is sent their
+            # participant lists (AH-19); the initiator client-a and the other recipients are not.
+            user['adhoc_call'].update(alert_participants=True)
     site_file.write_text(json.dumps(site, indent=2) + '\n')
     server_file = fixture / 'generated/mcptt-server.json'
     server = json.loads(server_file.read_text())
@@ -1481,7 +1497,7 @@ def add_mock_pcf(compose, fixture):
     """The mock PCF: tests/integration/mock_pcf.go, run with the Go toolchain of the development image."""
     server = compose['services']['mcptt-server']
     compose['services']['mock-pcf'] = {
-        'image': 'openmcx-dev:0.5',
+        'image': 'openmcx-dev:0.6',
         'init': True,
         'entrypoint': ['go', 'run', '/mock/mock_pcf.go'],
         'command': ['-listen', ':8080', '-record', '/artifacts/mock-pcf/requests.jsonl'],
@@ -1601,7 +1617,7 @@ def add_mock_pcrf(compose, fixture):
     domain = json.loads((fixture / 'generated/site.json').read_text())['domain']
     server = compose['services']['mcptt-server']
     compose['services']['mock-pcrf'] = {
-        'image': 'openmcx-dev:0.5',
+        'image': 'openmcx-dev:0.6',
         'init': True,
         'entrypoint': ['python3', '/mock/mock_pcrf.py'],
         'command': ['--identity', f'mock-pcrf.{domain}', '--realm', domain, '--record',
@@ -2319,7 +2335,11 @@ def main():
         help='with --multicast: the MBMS bearers go over srsRAN 4G eMBMS (an eNodeB and a UE over ZeroMQ per client) '
         'instead of the lab network',
     )
-    parser.add_argument('--srsran-image', default='openmcx-srsran:23.11', help='image of docker/srsran for --srsran')
+    parser.add_argument(
+        '--srsran-image',
+        default='docker.io/openmcx/openmcx-srsran:23.11',
+        help='image of docker/srsran for --srsran (Docker Hub; a local build of docker/srsran can be given instead)',
+    )
     parser.add_argument('--priority', action='store_true')
     parser.add_argument('--protected', action='store_true')
     parser.add_argument(

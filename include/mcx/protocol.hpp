@@ -142,6 +142,11 @@ struct McpttInfo {
   // function copies them into the INVITE to the called user (clause 6.3.3.1.2 step 11), whose client checks them
   // (clauses 11.1.1.2.1.2, 11.1.9.2.1 1A)).
   std::optional<std::vector<ForwardingEntry>> forwarding_immediate_list, forwarding_other_list;
+  // TS 24.379 clause 6.3.3.1.24 5) c) i), ii) (TS 24.281 annex F.1.2, mcvideoIdListType): the
+  // <adhoc-alert-participant-list> (every user of the ad hoc group emergency alert) and the
+  // <adhoc-alert-participant-not-ack-list> (those that have not acknowledged it), mcpttIdListType: the MCPTT IDs
+  // (<uri-entry>) of their <entry> elements, absent or as received.
+  std::optional<std::vector<std::string>> adhoc_alert_participants, adhoc_alert_not_acknowledged;
   // Plain-text <anyExt> elements of the private call services (TS 24.379
   // clauses 11.1.5 to 11.1.9), keyed by element name: request-type, response-type,
   // urgency-ind, time-of-request, notify-remote-user, ric-app-level-priority,

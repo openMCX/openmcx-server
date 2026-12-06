@@ -863,32 +863,39 @@ void McServer::run() {
     }
     pre_session_poll();
     for (auto &[id, leg] : legs_) {
-      // The speech before the media plane control: a participant sends its last RTP media, then its Floor Release
-      // ('U: has permission', TS 24.380 clause 6.2.4.4), on another port. When both wait here (this loop was late),
-      // the Floor Release read first would take the floor back before the speech it follows, and that speech would be
-      // dropped and revoked as unpermitted (clauses 6.3.5.3.8, 6.3.5.4.6). No media is sent before its Floor Granted,
-      // which this server sent in an earlier pass, so reading the speech first lets no participant talk without the
-      // floor.
+      // A leg's speech and media plane control in the order they arrived (the kernel's receive times): a participant
+      // sends its last RTP media, then its Floor Release ('U: has permission', TS 24.380 clause 6.2.4.4), on another
+      // port. When both wait here (this loop was late), the speech before the Floor Release is still the permitted
+      // participant's and is forwarded; media after it, which a participant sends only in error, is dropped and
+      // revoked as unpermitted (clauses 6.3.5.3.8, 6.3.5.4.6). Without receive times the speech goes first.
+      std::vector<Datagram> speech, control;
       for (int index = 0; index < 32; index++) {
         auto datagram = leg->audio->receive();
         if (!datagram) break;
-        if (pre_session_leg_stun(*leg, IceStream::Audio, *datagram)) continue;
-        try {
-          audio_packet(*leg, *datagram);
-        } catch (const std::exception &error) {
-          status_["media_rejected_packets"] = status_.value("media_rejected_packets", 0ULL) + 1;
-          event("media_rejected", {{"reason", error.what()}});
-        }
+        speech.push_back(std::move(*datagram));
       }
       for (int index = 0; index < 32; index++) {
         auto datagram = leg->floor->receive();
         if (!datagram) break;
-        if (pre_session_leg_stun(*leg, IceStream::Control, *datagram)) continue; // RFC 7983
-        try {
-          media_control_packet(*leg, *datagram);
-        } catch (const std::exception &error) {
-          status_["floor_rejected_packets"] = status_.value("floor_rejected_packets", 0ULL) + 1;
-          event("floor_rejected", {{"reason", error.what()}});
+        control.push_back(std::move(*datagram));
+      }
+      for (auto &[socket, datagram] : in_arrival_order(std::move(speech), std::move(control))) {
+        if (socket == 0) {
+          if (pre_session_leg_stun(*leg, IceStream::Audio, datagram)) continue;
+          try {
+            audio_packet(*leg, datagram);
+          } catch (const std::exception &error) {
+            status_["media_rejected_packets"] = status_.value("media_rejected_packets", 0ULL) + 1;
+            event("media_rejected", {{"reason", error.what()}});
+          }
+        } else {
+          if (pre_session_leg_stun(*leg, IceStream::Control, datagram)) continue; // RFC 7983
+          try {
+            media_control_packet(*leg, datagram);
+          } catch (const std::exception &error) {
+            status_["floor_rejected_packets"] = status_.value("floor_rejected_packets", 0ULL) + 1;
+            event("floor_rejected", {{"reason", error.what()}});
+          }
         }
       }
       if (leg->video) service_media_packets(*leg);

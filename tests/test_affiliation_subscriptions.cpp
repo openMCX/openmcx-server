@@ -114,6 +114,32 @@ void Clause_9_2_2_2_8_Step3_Authorisation() {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clause 9.2.2.2.3 step 4 with TS 24.484 table 8.3.2.7-25: a PUBLISH changing another user's affiliations
+// (mandatory mode) only from a user with <allow-request-to-affiliate-other-users>; the user's own always.
+void Clause_9_2_2_2_3_Step4_MandatoryModeAuthorisation() {
+  assert(affiliation_publish_status(alice, alice, false) == 200);
+  assert(affiliation_publish_status(alice, bob, false) == 403);
+  assert(affiliation_publish_status(alice, bob, may_request_affiliation(Json{{"affiliate_others", true}})) == 200);
+  assert(affiliation_publish_status(alice, bob, may_request_affiliation(Json{{"request_affiliated_groups", true}})) ==
+         403);
+  assert(affiliation_publish_status("", bob, true) == 403);
+  assert(affiliation_publish_status(alice, "", true) == 403);
+}
+
+//------------------------------------------------------------------------------
+// RFC 3903 section 6 with TS 24.379 clause 9.2.2.2.3: the user's own PUBLISH gets a new entity tag, none once removed;
+// another user's (mandatory mode) keeps the served user's tag, so that its client's SIP-If-Match still matches, and
+// gives one only when the user had none.
+void Clause_9_2_2_2_3_MandatoryModeEntityTag() {
+  assert(affiliation_entity_tag(true, false, "old", "new") == "new");
+  assert(affiliation_entity_tag(true, true, "old", "new").empty());
+  assert(affiliation_entity_tag(false, false, "old", "new") == "old");
+  assert(affiliation_entity_tag(false, true, "old", "new") == "old");
+  assert(affiliation_entity_tag(false, false, "", "new") == "new");
+  assert(affiliation_entity_tag(false, true, "", "new").empty());
+}
+
+//------------------------------------------------------------------------------
 // RFC 6665 sections 4.1.2.1 and 4.2.1.1: the Expires asked for, shortened to 3600 s, 3600 s without Expires, 0 kept
 // (a fetch or the end), a malformed value refused.
 void Section_4_2_1_1_Expires() {
@@ -160,6 +186,8 @@ int main() {
   Section_4_2_2_SubscriberDialogs();
   Clause_9_2_2_2_4_Step4_Authorisation();
   Clause_9_2_2_2_8_Step3_Authorisation();
+  Clause_9_2_2_2_3_Step4_MandatoryModeAuthorisation();
+  Clause_9_2_2_2_3_MandatoryModeEntityTag();
   Section_4_2_1_1_Expires();
   AnnexF4_AffiliationCommandMime();
   Clause_9_2_2_2_10_Route();

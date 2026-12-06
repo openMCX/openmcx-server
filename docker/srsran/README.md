@@ -5,8 +5,11 @@ carry the MBMS bearers of the MCPTT and MCVideo servers over srsRAN 4G eMBMS ins
 the UE exchange baseband samples over ZeroMQ, so no SDR is needed. This document records what srsRAN needed for that:
 one source patch, and the build, configuration and host settings around it.
 
+The labs use `docker.io/openmcx/openmcx-srsran:23.11` from Docker Hub, which Docker pulls on the first run. To rebuild
+it, for example after changing the patch, build the same tag (or give another tag with `--srsran-image`):
+
 ```
-docker build -t openmcx-srsran:23.11 docker/srsran
+docker build -t docker.io/openmcx/openmcx-srsran:23.11 docker/srsran
 tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =srsran,=srsran-mcvideo
 ```
 

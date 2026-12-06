@@ -172,8 +172,11 @@ inline std::string adhoc_security_mismatch(bool protected_media, const std::opti
 // which security related materials can be used by the adhoc group call participants to communicate securely"; how is
 // local policy (clause 17.1: "the security related information is used from this preconfigured group"). Here: the
 // first group of the service's adhoc_call.security_groups (configuration, in order) whose document (lookup, which
-// throws for an unknown group) protects media, so that the GMS issues its GMK (TS 33.180 clause 5.7), and lists the
-// caller (only members hold the GMK); one listing every invitee is preferred, else the one listing most of them.
+// throws for an unknown group) is a preconfigured group, <preconfigured-group-use-only> "true" (TS 24.481 clause
+// 7.2.4.2; clause 17.1 NOTE 1: "a preconfigured group that is intended only to provide configuration for the adhoc
+// group", which "is not used for the MCPTT group communication"), protects media, so that the GMS issues its GMK
+// (TS 33.180 clause 5.7), and lists the caller (only members hold the GMK); one listing every invitee is preferred,
+// else the one listing most of them.
 // Invitees that are not members cannot key the call and are not invited (adhoc_security_member). Empty when there is
 // none.
 struct AdhocSecurityGroup {
@@ -196,8 +199,8 @@ AdhocSecurityGroup select_adhoc_security_group(const nlohmann::json &service, co
     } catch (const std::exception &) {
       continue;
     }
-    if (!document.is_object() || !document.value("protect_media", true) || !document.contains("members") ||
-        !document.at("members").is_array())
+    if (!document.is_object() || !document.value("preconfigured_use_only", false) ||
+        !document.value("protect_media", true) || !document.contains("members") || !document.at("members").is_array())
       continue;
     const auto members = document.at("members").get<std::vector<std::string>>();
     const auto listed = [&](const std::string &id) { return std::find(members.begin(), members.end(), id) != members.end(); };
@@ -259,6 +262,50 @@ inline AdhocAlertChanges rematch_adhoc_alert(std::set<std::string> &recipients, 
     if (!now.contains(id) && recipients.erase(id)) changes.withdrawn.push_back(id);
   matching = std::move(now);
   return changes;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 12.1A.3.3 (TS 24.281 clause 12.1A.3.3), "Upon receipt of SIP 2xx responses to the outgoing SIP
+// MESSAGE requests", steps 2 and 3 with clause 6.3.3.1.13.10: the users of the alert (its recipients and its
+// initiator) not yet sent the participant lists that `authorized` finds authorised
+// (<allow-to-recv-adhoc-group-emergency-alert-participants-info>) are those to send them now; they are added to
+// `informed`, so that each user is sent them once ("for each new user determined to be authorized"). A user found
+// unauthorised is asked again at the next 2xx.
+template <typename Authorized>
+std::vector<std::string> adhoc_alert_newly_authorized(const std::string &initiator,
+                                                      const std::set<std::string> &recipients,
+                                                      std::set<std::string> &informed, Authorized &&authorized) {
+  auto members = recipients;
+  members.insert(initiator);
+  std::vector<std::string> out;
+  for (const auto &id : members)
+    if (!informed.contains(id) && authorized(id)) {
+      informed.insert(id);
+      out.push_back(id);
+    }
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.3.1.24 step 5 (TS 24.281 clause 12.1A.3.3): the MCPTT information of the SIP MESSAGE with the
+// participant lists of an ad hoc group emergency alert: <mcptt-request-uri> the targeted user, <mcptt-calling-group-id>
+// the ad hoc group identity, and in <anyExt> the <adhoc-alert-participant-list> (every user the alert stands at,
+// "irrespective if they have acknowledged"), the <adhoc-alert-participant-not-ack-list> (those of them that have not
+// answered their alert with a 2xx, the list cached per the 2xx step 1) and the <call-participants-criterias>. Users
+// withdrawn from the alert (no longer meeting the criteria, clause 12.1A.3.3 step 2, or gone from its ad hoc group
+// call, clause 17.4.3.2 step 2A) no longer belong to the ad hoc group and are in neither list.
+inline McpttInfo adhoc_alert_participants_info(const std::string &group, const std::string &target,
+                                               const std::string &criteria, const std::set<std::string> &recipients,
+                                               const std::set<std::string> &acknowledged) {
+  McpttInfo info;
+  info.request_uri = target;
+  info.calling_group = group;
+  info.participant_criteria = criteria;
+  info.adhoc_alert_participants = std::vector<std::string>(recipients.begin(), recipients.end());
+  info.adhoc_alert_not_acknowledged.emplace();
+  for (const auto &id : recipients)
+    if (!acknowledged.contains(id)) info.adhoc_alert_not_acknowledged->push_back(id);
+  return info;
 }
 
 //------------------------------------------------------------------------------

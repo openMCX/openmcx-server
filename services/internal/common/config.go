@@ -117,6 +117,11 @@ type FunctionalAlias struct {
 	LocationActivation       *AreaCriteria `json:"location_activation,omitempty"`
 	LocationDeactivation     *AreaCriteria `json:"location_deactivation,omitempty"`
 	ManualDeactivationLocked bool          `json:"manual_deactivation_locked,omitempty"`
+	// The functional alias call policy (TS 24.379 clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10): the aliases
+	// this alias may call (<ListOfAllowedFAsToCall>) and may be called from (<ListOfAllowedFAsToBeCalledFrom>), in the
+	// alias's entry of its users' <FunctionalAliasList>; empty: no restriction.
+	AllowedToCall     []string `json:"allowed_to_call,omitempty"`
+	AllowedCalledFrom []string `json:"allowed_called_from,omitempty"`
 }
 
 type User struct {
@@ -261,6 +266,11 @@ type MCDataPolicy struct {
 	// emergency one-to-one communication on the media plane (TS 24.282 clause 6.2.8.3.1).
 	EmergencyPrivate       bool `json:"emergency_private,omitempty"`
 	EmergencyPrivateCancel bool `json:"emergency_private_cancel,omitempty"`
+	// The targets of an emergency one-to-one communication (TS 24.282 clause 6.3.7.2.6): the <MCDataPrivateRecipient>
+	// entries of <EmergencyCall> ("UsePreConfigured"), or any user ("LocallyDetermined"); with neither, no target is
+	// authorised.
+	EmergencyPrivateRecipients []string `json:"emergency_private_recipients,omitempty"`
+	EmergencyPrivateAny        bool     `json:"emergency_private_any,omitempty"`
 	// Priority group communications on a group SDS session (TS 24.282 clause 6.2.8.1.8,
 	// clauses 6.3.7.2.3 to 6.3.7.2.6): <allow-emergency-group-call>, <allow-cancel-group-emergency>,
 	// <allow-imminent-peril-call> and <allow-cancel-imminent-peril>.
@@ -361,6 +371,9 @@ type AdhocCallPolicy struct {
 	// <allow-activate-adhoc-group-emergency-alert> and its cancellation counterpart (clause 12.1A).
 	Alert       bool `json:"alert,omitempty"`
 	AlertCancel bool `json:"alert_cancel,omitempty"`
+	// <allow-to-recv-adhoc-group-emergency-alert-participants-info>: the user is sent the participant lists of an ad
+	// hoc group emergency alert it belongs to (TS 24.379 clauses 6.3.3.1.13.10 and 12.1A.3.3).
+	AlertParticipants bool `json:"alert_participants,omitempty"`
 }
 
 // PrivateCallPolicy mirrors <allow-private-call>, <allow-automatic-commencement>,

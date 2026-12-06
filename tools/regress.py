@@ -214,6 +214,16 @@ LABS = [
         ],
         ['mcptt', 'mcdata', 'failure'],
     ),
+    # TS 24.379 clauses 9.2.2.2.3 and 9.2.2.2.9: client-a, with <allow-request-to-affiliate-other-users>, changes the
+    # affiliations of a user of its own participating server and of one of the other (passed on); the others' 403 and
+    # an unknown target's 404 (raw PUBLISH from the clients' containers).
+    lab(
+        'affiliation-other-split',
+        'single',
+        ['--split', '--remote-affiliation'],
+        ['affiliation_other_scenario'],
+        ['mcptt', 'split', 'failure'],
+    ),
     # TS 24.379 clause 8, TS 24.380 clause 9: a pre-established session (with ICE) set up, modified and released by
     # either side; group and private calls over it by REFER, and a terminating call received over it (--priority: its
     # emergency state set and cancelled, PE-10).

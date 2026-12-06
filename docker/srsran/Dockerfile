@@ -9,7 +9,8 @@
 # MCH scheduling period and the common subframe allocation period 80 ms (rf8) and repeats the MCCH with them, in the
 # eNodeB and the UE alike. smcroute forwards the MCx servers' host groups from the lab network to the MBMS gateway.
 #
-# docker build -t openmcx-srsran:23.11 docker/srsran
+# Published as docker.io/openmcx/openmcx-srsran:23.11; to rebuild it:
+# docker build -t docker.io/openmcx/openmcx-srsran:23.11 docker/srsran
 #
 FROM ubuntu:22.04 AS build
 ENV DEBIAN_FRONTEND=noninteractive

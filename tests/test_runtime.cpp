@@ -72,6 +72,40 @@ static void udp_checksum_kept() {
 //------------------------------------------------------------------------------
 // The debug flag is off unless given and selects SIP over TCP on port 5060; RFC 3325 section 9.1: a request with
 // more than one P-Asserted-Identity URI, or a malformed or empty identity, is refused.
+//------------------------------------------------------------------------------
+// A leg's speech and floor control are handled in the order they arrived (McServer::run, TS 24.380 clause 6.2.4.4:
+// the last RTP media before the Floor Release): each datagram carries the kernel's receive time, and two sockets'
+// datagrams merge in that order; without receive times the first socket's come first.
+static void datagrams_in_arrival_order() {
+  mcx::UdpSocket speech("127.0.0.1", 0), control("127.0.0.1", 0);
+  // The kernel turns receive timestamps on shortly after the first socket asks for them; until then a datagram is
+  // stamped when it is read. Wait, so that these are stamped on arrival.
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const auto send = [](mcx::UdpSocket &to, std::uint8_t mark) {
+    const std::vector<std::uint8_t> payload{mark};
+    to.send(payload, "127.0.0.1", to.port());
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  };
+  send(speech, 1);
+  send(control, 2); // the Floor Release
+  send(speech, 3);  // media after it
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  std::vector<mcx::Datagram> a, b;
+  while (auto datagram = speech.receive()) a.push_back(std::move(*datagram));
+  while (auto datagram = control.receive()) b.push_back(std::move(*datagram));
+  if (a.size() != 2 || b.size() != 1) throw std::runtime_error("UDP datagrams lost");
+  for (const auto *list : {&a, &b})
+    for (const auto &datagram : *list)
+      if (!datagram.arrival_ns) throw std::runtime_error("UDP datagram without its receive time");
+  std::vector<std::uint8_t> order;
+  for (const auto &[socket, datagram] : mcx::in_arrival_order(a, b)) order.push_back(datagram.bytes.at(0));
+  if (order != std::vector<std::uint8_t>{1, 2, 3}) throw std::runtime_error("datagrams not merged in arrival order");
+  for (auto &datagram : a) datagram.arrival_ns = 0;
+  order.clear();
+  for (const auto &[socket, datagram] : mcx::in_arrival_order(a, b)) order.push_back(datagram.bytes.at(0));
+  if (order != std::vector<std::uint8_t>{1, 3, 2}) throw std::runtime_error("unknown receive times: first list first");
+}
+
 int main() {
   char exe[] = "mcx-client", option[] = "--config", file[] = "lab.json", flag[] = "--disable-tls";
   char *argv[] = {exe, option, file, flag};
@@ -139,5 +173,6 @@ int main() {
   if (open_descriptors() != descriptors) throw std::runtime_error("a refused UDP socket left a descriptor open");
   if (mcx::resolve_ipv4("127.0.0.1") != "127.0.0.1") throw std::runtime_error("numeric IPv4 address not resolved");
   udp_checksum_kept();
+  datagrams_in_arrival_order();
   std::cout << "Runtime identity boundary tests passed\n";
 }

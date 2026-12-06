@@ -348,4 +348,82 @@ SipResponse McServer::negotiated_affiliation(const SipMessage &message, const st
                        user_route(*served, {{"P-Asserted-Service", svc_.icsi}, {"Accept-Contact", icsi_accept()}}));
 }
 
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 9.2.2.2.3 and 9.2.2.2.9 (TS 24.281 clauses 8.2.2.2.3 and 8.2.2.2.9): a PUBLISH from the originating
+// MC service ID changing the affiliations of the target in <mcptt-request-uri> (mandatory mode).
+//   - The target served here: clause 9.2.2.2.3: the originating user must be authorised (step 4, 403 otherwise),
+//     then steps 5 to 19 for the target (change_affiliation): its affiliations change, the controlling functions are
+//     told (clause 9.2.2.2.6) and its subscribers, its own clients among them, are notified (clause 9.2.2.2.5).
+//   - The target served by another server: clause 9.2.2.2.9 step 3: the PUBLISH goes on to that server's terminating
+//     participating function (3a) with this function's PSI in P-Asserted-Identity (3b), the service information naming
+//     the target and the originating user (3c) and the other signalling elements of the request (3d: the PIDF, Event,
+//     Expires, SIP-If-Match); the final response comes back (last paragraph).
+//   - No server known to serve the target: 404 (as negotiated_affiliation).
+SipResponse McServer::other_affiliation_publish(const SipMessage &message, const std::string &originator,
+                                                McpttInfo info, const std::string &from_peer) {
+  SipResponse response;
+  const auto target = info.request_uri;
+  if (target.empty() || originator.empty()) {
+    response.status_code = 403;
+    return response;
+  }
+  const auto route = affiliation_route_of(target, from_peer);
+  if (route.kind == AffiliationRoute::Kind::unknown) {
+    response.status_code = 404;
+    event("affiliation_change_rejected", {{"user_id", originator}, {"target", target}, {"status", 404}});
+    return response;
+  }
+
+  if (route.kind == AffiliationRoute::Kind::to_peer) {
+    // Clause 9.2.2.2.9 step 3c: the service information names the target and the originating user.
+    info.request_uri = target;
+    info.calling_user = originator;
+    info.client_id.clear();
+    std::vector<BodyPart> parts{{svc_.info_mime, service_info_xml_(info)}};
+    for (const auto &part : parts_of(message))
+      if (part.content_type != svc_.info_mime) parts.push_back(part);
+    const auto [type, body] = message_body(parts, "mcx-" + random_id());
+    // Steps 3b and 3d.
+    std::vector<SipHeader> headers{{"P-Asserted-Identity", "<" + own_service_uri() + ">"},
+                                   {"P-Asserted-Service", svc_.icsi},
+                                   {"Event", "presence"}};
+    for (const auto *name : {"Expires", "SIP-If-Match"})
+      if (const auto value = get_header(message.headers, name); !value.empty())
+        headers.push_back({name, std::string(value)});
+    event("affiliation_change_relayed", {{"user_id", originator}, {"target", target}, {"server", route.peer}});
+    sip_.request("PUBLISH", peers_.at(route.peer).service_uri, type, body, route_to(route.peer, std::move(headers)),
+                 [this, id = message.transaction_id](const SipResponse &answer) {
+                   if (answer.status_code < 200) return;
+                   SipResponse reply;
+                   reply.status_code = answer.status_code;
+                   reply.reason = answer.reason;
+                   reply.headers = relayed_headers(answer.headers);
+                   for (const auto *name : {"Expires", "Min-Expires", "SIP-ETag"})
+                     if (const auto value = get_header(answer.headers, name); !value.empty())
+                       reply.headers.push_back({name, std::string(value)});
+                   schedule([this, id, reply] { sip_.respond(id, reply); });
+                 });
+    response.deferred = true;
+    return response;
+  }
+
+  // Clause 9.2.2.2.3 step 4.
+  bool authorised = false;
+  if (target != originator) try {
+      authorised = may_request_affiliation(user_profile(originator));
+    } catch (const std::exception &) {
+      authorised = false; // no user profile: no right
+    }
+  if (const auto status = affiliation_publish_status(target, originator, authorised); status != 200) {
+    response.status_code = status;
+    event("affiliation_change_rejected", {{"user_id", originator}, {"target", target}, {"status", status}});
+    return response;
+  }
+  // Steps 5 to 19.
+  auto *served = by_id(target);
+  response.status_code = 200;
+  change_affiliation(message, *served, originator, response);
+  return response;
+}
+
 } // namespace mcx

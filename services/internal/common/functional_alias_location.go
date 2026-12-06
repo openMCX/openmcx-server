@@ -46,6 +46,10 @@ type profileEntryExt struct {
 	RulesForAffiliation       *profileAffiliationRule `xml:"RulesForAffiliation,omitempty"`
 	RulesForDeaffiliation     *profileAffiliationRule `xml:"RulesForDeaffiliation,omitempty"`
 	ManualDeaffiliationLocked *bool                   `xml:"manual-deaffiliation-not-allowed-if-affiliation-rules-are-met,omitempty"`
+	// The functional alias call policy of a <FunctionalAliasList> entry (TS 24.379 clauses 11.1.1.3.1.1 step 13 and
+	// 11.1.1.3.2 step 10).
+	AllowedToCall     *profileEntryList `xml:"ListOfAllowedFAsToCall,omitempty"`
+	AllowedCalledFrom *profileEntryList `xml:"ListOfAllowedFAsToBeCalledFrom,omitempty"`
 }
 
 // ------------------------------------------------------------------------------
@@ -144,10 +148,25 @@ func (alias FunctionalAlias) profileEntryExt() *profileEntryExt {
 		locked := true
 		ext.ManualLocked = &locked
 	}
-	if ext.Activation == nil && ext.Deactivation == nil && ext.ManualLocked == nil {
+	ext.AllowedToCall, ext.AllowedCalledFrom = aliasEntryList(alias.AllowedToCall), aliasEntryList(alias.AllowedCalledFrom)
+	if ext.Activation == nil && ext.Deactivation == nil && ext.ManualLocked == nil && ext.AllowedToCall == nil &&
+		ext.AllowedCalledFrom == nil {
 		return nil
 	}
 	return ext
+}
+
+// ------------------------------------------------------------------------------
+// Helper: a ListEntryType of functional alias IDs, nil when there are none.
+func aliasEntryList(ids []string) *profileEntryList {
+	if len(ids) == 0 {
+		return nil
+	}
+	list := &profileEntryList{}
+	for _, id := range ids {
+		list.Entries = append(list.Entries, profileEntry{URI: id})
+	}
+	return list
 }
 
 // ------------------------------------------------------------------------------

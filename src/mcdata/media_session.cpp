@@ -103,7 +103,9 @@ SipResponse DataServer::media_reinvite(const SipMessage &request, const std::sha
   if (!leg->group.empty()) return media_group_reinvite(leg, info);
   const bool emergency = info.emergency == true;
   const auto policy = profile(leg->owner).value("mcdata", Json::object());
-  if (emergency && !policy.value("emergency_private", false))
+  // TS 24.282 clause 6.3.7.2.6: the upgrade is authorised for the other user of the session.
+  const auto &peer = leg->owner == leg->originator ? leg->target : leg->originator;
+  if (emergency && !authorize_mcdata_emergency_private(policy, peer))
     return reject(403, "112 user not authorised to make private calls", leg->owner, "media-sds-emergency");
   if (!emergency && !policy.value("emergency_private_cancel", false))
     return reject(403, "", leg->owner, "media-sds-emergency");
@@ -569,7 +571,7 @@ std::optional<SipResponse> DataServer::media_invite_priority(const SipMessage &r
     // communication an emergency one, and only on an SDS session or FD using the media plane (clause 10.2.5.4.3
     // step 1A).
     if (!invite.session && !invite.file_request) return reject(403, "", user.id, "media-sds-emergency");
-    if (!policy.value("emergency_private", false)) {
+    if (!authorize_mcdata_emergency_private(policy, invite.target)) {
       // TS 24.282 clause 10.2.5.3.3 step 7A: an unauthorised emergency one-to-one FD is refused with warning 233,
       // and clause 10.2.5.4.4 step 3B with clause 6.3.7.2.7: the 403 carries <emergency-ind> and <alert-ind> "false".
       if (invite.file_request) return reject_priority(user.id, true, info.request_type);

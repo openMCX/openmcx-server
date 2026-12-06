@@ -26,6 +26,7 @@
 #include "mcx/location.hpp"
 #include "mcx/mcdata.hpp"
 #include "mcx/msrp.hpp"
+#include "mcx/private_call.hpp"
 #include "mcx/refer.hpp"
 #include "mcx/runtime.hpp"
 #include "mcx/warning.hpp"

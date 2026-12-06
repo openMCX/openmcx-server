@@ -13,8 +13,9 @@ steps 4A, 4B and 8), and tells the outcome by NOTIFY with the PUBLISH's <p-id-fa
 "take-over-possible", or the alias left out; <take-over> follows only a "take-over-possible" (clause 9A.2.1.2 step
 6 d)). Private calls to an alias are redirected with 300 naming the selected MCPTT ID
 (clause 11.1.1.4.2 step 8a), and the caller re-invites it with the called alias; an alias without activated users is
-rejected with warning 145 (table 4.4.2-2); terminating INVITEs present the caller's alias only when it is activated
-(clause 10.1.1.3.1.1 step 6a).
+rejected with warning 145 (table 4.4.2-2), and a call made with a calling alias outside the alias call policy with
+warning 171 or 172 (clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10); terminating INVITEs present the caller's
+alias only when it is activated (clause 10.1.1.3.1.1 step 6a).
 
 Usage: verify_functional_alias.py capture.pcap --service sip:mcptt@DOMAIN --output result.json
 
@@ -216,6 +217,22 @@ def main():
         if response['status'] == 403 and '145 ' in header(response, 'warning')
     ]
     check('an alias without activated users is rejected with 403 warning 145', bool(no_user))
+    # TS 24.379 clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10: a call made with a calling alias to an alias
+    # outside the lists of the two is refused with 403 and warning 171 or 172.
+    for code, text, where in [
+        ('171', 'functional alias not allowed to call this particular functional alias', '<ListOfAllowedFAsToCall>'),
+        ('172', 'functional alias not allowed to be called from this functional alias', '<ListOfAllowedFAsToBeCalledFrom>'),
+    ]:
+        check(
+            f'a call with a calling alias outside {where} is rejected with 403 warning {code}',
+            any(
+                message['info'].get('functional-alias-URI')
+                and response['status'] == 403
+                and f'{code} {text}' in header(response, 'warning')
+                for message in to_alias
+                for response in responses(message)
+            ),
+        )
     presented = [
         message
         for message in invites

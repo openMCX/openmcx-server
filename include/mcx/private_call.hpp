@@ -219,9 +219,42 @@ inline bool private_recipient_allowed(const nlohmann::json &policy, const char *
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clauses 11.1.1.3.1.1 step 13 (11.1.1.3.1.2 step 12 for a REFER) and 11.1.1.3.2 step 10: the functional
+// alias call policy of a private or first-to-answer call made with the calling functional alias (<functional-alias-URI>)
+// to the called one. calling and called are the definitions of the two aliases as the CMS serves them (TS 24.484: the
+// entry of the alias in the users' <FunctionalAliasList>): "allowed_to_call", its <ListOfAllowedFAsToCall>, and
+// "allowed_called_from", its <ListOfAllowedFAsToBeCalledFrom>. A list absent or empty restricts nothing. Warning 171
+// when the called alias is not among those the calling alias may call, 172 when the calling alias is not among those
+// the called alias may be called from; nothing when the call may go on.
+inline std::optional<Warning> functional_alias_call_refusal(const nlohmann::json &calling,
+                                                            const std::string &calling_alias,
+                                                            const nlohmann::json &called,
+                                                            const std::string &called_alias) {
+  if (calling_alias.empty() || called_alias.empty()) return std::nullopt;
+  const auto excluded = [](const nlohmann::json &definition, const char *key, const std::string &alias) {
+    if (!definition.is_object() || !definition.contains(key) || !definition.at(key).is_array()) return false;
+    const auto &list = definition.at(key);
+    return !list.empty() && std::find(list.begin(), list.end(), nlohmann::json(alias)) == list.end();
+  };
+  if (excluded(calling, "allowed_to_call", called_alias)) return Warning::alias_call_not_allowed;
+  if (excluded(called, "allowed_called_from", calling_alias)) return Warning::alias_caller_not_allowed;
+  return std::nullopt;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clause 6.3.3.1.13.2: authorisation for initiating an MCPTT emergency private call to the target.
 inline bool authorize_emergency_private(const nlohmann::json &policy, const std::string &target) {
   return private_recipient_allowed(policy, "emergency", "emergency_recipients", "emergency_any", target);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 6.3.7.2.6 (as TS 24.379 clause 6.3.3.1.13.2 for MCPTT): authorisation for initiating an MCData
+// emergency one-to-one communication to the target: <allow-emergency-private-call> of the calling user's "mcdata"
+// record ("emergency_private"), and the target an <MCDataPrivateRecipient> of its <EmergencyCall> ("UsePreConfigured",
+// "emergency_private_recipients") or any user ("LocallyDetermined", "emergency_private_any").
+inline bool authorize_mcdata_emergency_private(const nlohmann::json &policy, const std::string &target) {
+  return private_recipient_allowed(policy, "emergency_private", "emergency_private_recipients", "emergency_private_any",
+                                   target);
 }
 
 //------------------------------------------------------------------------------

@@ -213,6 +213,18 @@ bool McServer::peer_presence_publish(const SipMessage &message, const std::strin
   const bool alias = std::any_of(message.parts.begin(), message.parts.end(), [](const BodyPart &part) {
     return part.content_type == "application/pidf+xml" && is_functional_alias_pidf(part.body);
   });
+  // TS 24.379 clause 9.2.2.2.3 at the terminating participating function (steps 1 and 3: the originating MC service ID
+  // in <mcptt-calling-user-id>), or passed on again: another user's PUBLISH of mandatory mode sent by the originating
+  // participating function (clause 9.2.2.2.9 step 3c). A participating function's own PUBLISH (clause 9.2.2.2.6)
+  // carries no service information.
+  if (!alias && std::any_of(message.parts.begin(), message.parts.end(),
+                            [this](const BodyPart &part) { return part.content_type == svc_.info_mime; })) {
+    const auto info = message_info(message, svc_);
+    if (!info.calling_user.empty()) {
+      response = other_affiliation_publish(message, info.calling_user, info, peer);
+      return true;
+    }
+  }
   // TS 24.379 clause 9.2.2.3.3: a group affiliation status change from a participating function.
   if (!alias) {
     response = peer_registration_.receive(message, peer);
@@ -1147,10 +1159,20 @@ void McServer::affiliation_publish(const SipMessage &message, User &user, SipRes
     }
   // TS 24.379 clause 9.2.2.2.3 steps 1 to 4: the mcptt-info names the served user (<mcptt-request-uri>); the client
   // is the one of the PIDF's tuple (step 10), the mcptt-info needs no <mcptt-client-id> (clause 9.2.1.2 step 2).
+  // Another user's MC service ID: the mandatory mode, decided here (step 4) or passed on (clause 9.2.2.2.9).
   if (info.request_uri != user.id) {
-    response.status_code = 403;
+    response = other_affiliation_publish(message, user.id, info, {});
     return;
   }
+  change_affiliation(message, user, user.id, response);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9.2.2.2.3 steps 5 to 19 (TS 24.281 clause 8.2.2.2.3) for the served user, the PUBLISH from
+// `originator` (the served user itself, or a user authorised by step 4: the mandatory mode).
+void McServer::change_affiliation(const SipMessage &message, User &user, const std::string &originator,
+                                  SipResponse &response) {
+  const bool own = originator == user.id;
   // TS 24.379 clause 9.2.2.2.3 step 5: an affiliation lasts until changed, so Expires is 4294967295 (or 0 to end it).
   const auto expires = std::string(get_header(message.headers, "Expires"));
   if (expires != "0" && expires != "4294967295") {
@@ -1210,12 +1232,15 @@ void McServer::affiliation_publish(const SipMessage &message, User &user, SipRes
   for (const auto &group : user.groups)
     if (!groups.contains(group)) leaving.insert(group);
   groups.merge(deaffiliation_forbidden(user, leaving));
-  user.affiliation_etag = removing ? std::string{} : random_id();
+  user.affiliation_etag = affiliation_entity_tag(own, removing, user.affiliation_etag, random_id());
   user.handled_pid = affiliation ? affiliation->publication_id : std::string{};
+  // Step 19 (apply_affiliation): the served user's subscribers, its own clients among them, are notified.
   apply_affiliation(user, std::move(groups));
   response.headers = {{"Expires", removing ? "0" : "4294967295"}};
   if (!removing) response.headers.push_back({"SIP-ETag", user.affiliation_etag});
-  event(removing ? "deaffiliated" : "affiliated", {{"user_id", user.id}, {"groups", user.groups}});
+  Json details{{"user_id", user.id}, {"groups", user.groups}};
+  if (!own) details["by"] = originator; // mandatory mode: the originating user
+  event(removing ? "deaffiliated" : "affiliated", details);
 }
 
 //------------------------------------------------------------------------------

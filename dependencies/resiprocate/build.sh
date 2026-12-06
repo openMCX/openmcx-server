@@ -11,9 +11,9 @@
 set -euo pipefail
 prefix=${1:?usage: build.sh INSTALL_PREFIX [WORK_DIRECTORY]}
 work=${2:-/tmp/openmcx-resiprocate-build}
-version=openmcx-1.14.0-1
-url="https://github.com/openMCX/resiprocate/archive/refs/tags/$version.tar.gz"
-sha256=a04a018a1e6be6321f979b0aa9f3abb9c30daddf7936b5caa853db650a7dc1e8
+version=6e114d3cb1cfad67c9136033ac2ed52e111c204e
+url="https://github.com/openMCX/resiprocate/archive/$version.tar.gz"
+sha256=6541a3950c0b5b9727580b927ff31fb90d2f0c4ea789c4dea0083998e717f2ef
 archive="$work/resiprocate-$version.tar.gz"
 source="$work/resiprocate-$version"
 

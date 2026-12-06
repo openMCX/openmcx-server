@@ -242,6 +242,19 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
   };
   forwarding_list("forwarding-immediate-list", info.forwarding_immediate_list);
   forwarding_list("forwarding-other-list", info.forwarding_other_list);
+  // TS 24.379 clause 6.3.3.1.24 5) c) i), ii): the participant lists of an ad hoc group emergency alert, one <entry>
+  // with its <uri-entry> per MCPTT ID.
+  const auto id_list = [&](const char *name, const std::optional<std::vector<std::string>> &list) {
+    if (!list) return;
+    ext += std::string("<") + name + ">";
+    for (const auto &id : *list) {
+      conference_uri(id);
+      ext += "<entry><uri-entry>" + xml_escape(id) + "</uri-entry></entry>";
+    }
+    ext += std::string("</") + name + ">";
+  };
+  id_list("adhoc-alert-participant-list", info.adhoc_alert_participants);
+  id_list("adhoc-alert-participant-not-ack-list", info.adhoc_alert_not_acknowledged);
   if (!info.private_call_kms_uri.empty()) {
     conference_uri(info.private_call_kms_uri);
     ext += "<PrivateCallKMSURI><PrivateCallKMSURI><uri-entry>" + xml_escape(info.private_call_kms_uri) +
@@ -528,6 +541,16 @@ void parse_info_extensions(xmlNode *ext, const InfoNames &names, McpttInfo &out)
   parse_service_elements(ext, names, out);
   out.forwarding_immediate_list = forwarding_list(ext, "forwarding-immediate-list", info_ns);
   out.forwarding_other_list = forwarding_list(ext, "forwarding-other-list", info_ns);
+  // TS 24.379 clause 6.3.3.1.24 5) c) i), ii): the ad hoc group emergency alert's participant lists, their MCPTT IDs.
+  const auto id_list = [&](const char *name) -> std::optional<std::vector<std::string>> {
+    auto list = forwarding_list(ext, name, info_ns);
+    if (!list) return std::nullopt;
+    std::vector<std::string> ids;
+    for (auto &entry : *list) ids.push_back(std::move(entry.uri));
+    return ids;
+  };
+  out.adhoc_alert_participants = id_list("adhoc-alert-participant-list");
+  out.adhoc_alert_not_acknowledged = id_list("adhoc-alert-participant-not-ack-list");
   out.functional_alias = ext_uri(ext, "functional-alias-URI", names);
   out.called_functional_alias = ext_uri(ext, "called-functional-alias-URI", names);
   out.call_to_functional_alias = ext_flag(ext, "call-to-functional-alias-ind", info_ns);

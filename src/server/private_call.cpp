@@ -178,6 +178,25 @@ std::optional<SipResponse> McServer::private_invite_admission(const SipMessage &
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clauses 11.1.1.3.1.1 step 13 (11.1.1.3.1.2 step 12) and 11.1.1.3.2 step 10: the functional alias call
+// policy of a call made with the calling functional alias (<functional-alias-URI>) to the called one
+// (functional_alias_call_refusal), both checked here, where the originating and terminating participating functions
+// are one. An alias the CMS does not know restricts nothing. MCPTT only: TS 24.281 is not known to define warnings 171
+// and 172.
+std::optional<Warning> McServer::functional_alias_call_refused(const McpttInfo &info, const std::string &called_alias) {
+  if (svc_.service != Service::mcptt || info.functional_alias.empty() || called_alias.empty()) return std::nullopt;
+  const auto definition = [this](const std::string &alias) {
+    try {
+      return internal("cms", "/internal/functional-alias?id=" + url_encode(alias));
+    } catch (const std::exception &) {
+      return Json();
+    }
+  };
+  return functional_alias_call_refusal(definition(info.functional_alias), info.functional_alias,
+                                       definition(called_alias), called_alias);
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clause 11.1.1.3.1.1 steps 11A and 12, with clause 11.1.1.4.2 steps 12a to 12d for a call to a
 // functional alias: authorise a first-to-answer call and determine its invitees. Returns the rejection, or
 // nothing.
@@ -202,6 +221,8 @@ std::optional<SipResponse> McServer::first_to_answer_invitees(const User &user, 
     if (!private_policy_flag(caller_policy, "allow")) return reject(403, warn(Warning::private_call_not_authorised));
     if (!private_policy_flag(caller_policy, "first_to_answer"))
       return reject(403, warn(Warning::first_to_answer_not_authorised));
+    // Clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10: the functional alias call policy, 403 with 171 or 172.
+    if (const auto refused = functional_alias_call_refused(info, requested.front())) return reject(403, warn(*refused));
     invitees = functional_alias_users(requested.front());
     std::erase(invitees, user.id);
     list_exempt = true;
@@ -242,6 +263,12 @@ std::optional<SipResponse> McServer::private_call_target(const SipMessage &messa
   if (info.call_to_functional_alias == true && caller_policy.is_object()) caller_policy["any_target"] = true;
   const auto decision = authorize_private_call(caller_policy, request, svc_);
   if (!decision) return reject(decision.status, decision.warning);
+  // TS 24.379 clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10: the functional alias call policy of a call to a
+  // functional alias (or, after its resolution, to the user it was resolved to, <called-functional-alias-URI>), 403
+  // with warning 171 or 172.
+  if (const auto refused = functional_alias_call_refused(
+          info, info.call_to_functional_alias == true ? request.target : info.called_functional_alias))
+    return reject(403, warn(*refused));
   if (info.call_to_functional_alias == true) {
     // TS 24.379 clause 11.1.1.4.2 step 8a: resolve the alias and redirect with 300 Multiple Choices.
     auto users = functional_alias_users(request.target);

@@ -225,7 +225,7 @@ remember alert "st('client-a')['mcvideo_adhoc_alert_group']"
 mcx client-a mcvideo-adhoc-alert cancel
 wait_for 'the cancellation clears it everywhere' "st('client-a').get('mcvideo_adhoc_alert_state') == 1 and not any(saved['alert'] in adhoc_alerts(r) for r in ('client-b', 'client-c', 'client-d'))"
 mcx client-b mcvideo-adhoc-alert "affiliated:$GROUP"
-wait_for 'bob may not raise one: 403' "(st('client-b').get('mcvideo_adhoc_alert_result') or {}).get('status') == 403 and st('client-b').get('mcvideo_adhoc_alert_state') == 1"
+wait_for 'bob may not raise one: his client refuses it and sends nothing' "(st('client-b').get('mcvideo_not_authorised') or {}).get('action') == 'allow-activate-adhoc-group-emergency-alert' and st('client-b').get('mcvideo_adhoc_alert_state') == 1 and st('client-b').get('mcvideo_adhoc_alert_result') is None"
 
 step '11. Group regroup: bob may not create one; alice regroups operations with video-closed'
 regroup 'bob refused: 403 with warning 160' client-b 403 160 create "$USER_REGROUP" "$PRECONF" users "$CLIENT_C"

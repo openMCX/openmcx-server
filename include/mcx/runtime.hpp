@@ -65,7 +65,15 @@ inline constexpr int max_multicast_ttl = 255;
 struct Datagram {
   std::vector<std::uint8_t> bytes;
   sockaddr_in source{};
+  // When the kernel received it (SO_TIMESTAMPNS, nanoseconds of CLOCK_REALTIME); 0 when not known.
+  std::uint64_t arrival_ns = 0;
 };
+
+//------------------------------------------------------------------------------
+// Helper: the datagrams read from two sockets, each list in its own arrival order, merged in the order they arrived
+// (Datagram::arrival_ns), each with the index of its list (0 or 1). On equal or unknown arrival times the first
+// list's datagram comes first.
+std::vector<std::pair<int, Datagram>> in_arrival_order(std::vector<Datagram> first, std::vector<Datagram> second);
 
 //------------------------------------------------------------------------------
 // Helper: a non-blocking UDP socket bound to an address and port.

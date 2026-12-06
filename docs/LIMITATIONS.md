@@ -266,16 +266,19 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 ### MCPTT
 
 - **Affiliation of other users** (MCPTT and MCVideo; TS 24.379 clauses 9.2.2.2.3, 9.2.2.2.4, 9.2.2.2.8 to 9.2.2.2.10).
-  A user's affiliation status may have several subscriptions, and another user's status and the request in negotiated
-  mode are passed on. The authorisations are the user profile's `<allow-request-affiliated-groups>` or
-  `<allow-request-to-affiliate-other-users>` for a subscription (clause 9.2.2.2.4 step 4 names no element; own
-  reading), and `<allow-request-to-affiliate-other-users>` for negotiated mode. Not done: the mandatory mode for
-  another user (a PUBLISH naming another MC service ID is still refused with 403, clauses 9.2.2.2.3 step 4 and
-  9.2.2.2.9), and both procedures in MCData (TS 24.282 clause 8.3.2). TS 24.379 has no originating procedure for
-  the negotiated-mode MESSAGE, so it is passed on as clause 9.2.2.2.9 passes on a PUBLISH. Its From header is the
-  server's; the requester is in `<mcptt-calling-user-id>`. Another server is found by peer registration, or else the
-  controlling server of a participating-only server (clause 9.2.2.2.10 NOTE 4). A subscription is granted at most
-  3600 s.
+  A user's affiliation status may have several subscriptions, and another user's status, the request in negotiated
+  mode and the PUBLISH of mandatory mode are passed on. The authorisations are the user profile's
+  `<allow-request-affiliated-groups>` or `<allow-request-to-affiliate-other-users>` for a subscription (clause
+  9.2.2.2.4 step 4 names no element; own reading), and `<allow-request-to-affiliate-other-users>` for negotiated mode
+  and for mandatory mode (clause 9.2.2.2.3 step 4 names no element either; own reading; others get 403). In mandatory
+  mode the PIDF must name the target and its client (else 403, where step 9 answers 200 and ignores it), and the
+  target's entity tag is kept, so that its client's next PUBLISH with SIP-If-Match still matches (local choice). Lab
+  affiliation-other-split checks the mandatory mode for MCPTT, on one server and passed on (MCVideo not in a lab). Not
+  done: both procedures in MCData (TS 24.282 clause 8.3.2), where a PUBLISH or SUBSCRIBE naming another MC service ID
+  is still refused with 403. TS 24.379 has no originating procedure for the negotiated-mode MESSAGE, so it is passed
+  on as clause 9.2.2.2.9 passes on a PUBLISH. Its From header is the server's; the requester is in
+  `<mcptt-calling-user-id>`. Another server is found by peer registration, or else the controlling server of a
+  participating-only server (clause 9.2.2.2.10 NOTE 4). A subscription is granted at most 3600 s.
 - **Private calls.** The forwarding settings MESSAGE and warning 174 are not implemented;
   forwarding is manual only. A Priv-Answer-Mode "Manual" (the commencement mode a forwarded or transferred call
   carries on, TS 24.379 §11.1.1.2.1.1 steps 14A a) and 14C a)) is not passed on (§11.1.1.3.1.1 step 18 a)); without
@@ -286,7 +289,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   the target (tests/integration/private_services_scenario.py PS-08 and PS-11 answer it there). Of the caller's
   application/vnd.3gpp.mcptt-info+xml (§6.3.3.1.2 step 11) the INVITE to the called user carries the transfer and
   forwarding indications (`<call-transfer-ind>`, `<call-forwarding-ind>`, `<forwarding-sequence-number>` and the
-  forwarding details), not `<forwarding-other-list>`.
+  forwarding details) and the `<forwarding-immediate-list>` and `<forwarding-other-list>` (§11.1.1.2.1.1 14C) e) ii)).
 - **Group call being released.** A request for a group whose call this server is releasing (every remaining dialog
   ended by its BYE, the answers outstanding) creates a new call (TS 24.379 §10.1.1.4.2 steps 9 and 14); the new call
   invites the members still in the old one once they are out of it, or after 5 s, as a broadcast does for the calls it
@@ -303,19 +306,24 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   §4.12 defines no procedure for them.
 - **Ad hoc group calls.** End-to-end security (TS 24.379 §17.4.2.2 step 11, TS 24.281 §22.4.2.2) uses one of the
   preconfigured groups configured in `mcptt.adhoc_call.security_groups` (`mcvideo.adhoc_call.security_groups`), the
-  local policy of step 11: the first one with protected media that lists the caller, one listing every invitee
-  preferred. It is not derived from the participant criteria, and an invitee that is not a member of it is not
-  invited (it holds no GMK of the group); the server does not check that the group carries
-  `<preconfigured-group-use-only>`. Not done: end-to-end security for ad hoc calls whose participants are on
+  local policy of step 11: the first one with `<preconfigured-group-use-only>` "true" (§17.1 NOTE 1) and protected
+  media that lists the caller, one listing every invitee preferred; a listed group without that element is skipped.
+  It is not derived from the participant criteria, and an invitee that is not a member of it is not invited (it holds
+  no GMK of the group). Not done: end-to-end security for ad hoc calls whose participants are on
   separate servers was not exercised (`call-types-split` stays clear). Floor control is protected under each user's
   CSK (TS 33.180 §9.4.2) when the server's `security` block sets `protect_floor` (the setting its clients read; an ad
   hoc group has no group document with `<protect-floor-control-signalling>`), and a caller without a CSK is then
-  refused with 488. The participant lists of an ad hoc group emergency alert (the total list and the users who have
-  not acknowledged it, TS 24.379 §6.3.3.1.24) are not sent.
-- **Functional aliases.** Activations do not expire, and the alias-to-alias call policy (warnings 171 and 172) is not
-  implemented. On separate participating and controlling servers, a user can follow its own aliases but not the users
-  of an alias (TS 24.379 clause 9A.2.2.2.10). The status lists only the aliases being changed, activated or offered for
-  take-over: deactivated and refused ones are left out.
+  refused with 488.
+- **Functional aliases.** Activations last until the user deactivates them: TS 24.379 §9A.2.2.2.3 step 5 and
+  §9A.2.2.3.3 step 3 fix their Expires at 4294967295 s, and the automatic deactivation of §9A.2.2.3.6 (by an
+  administrator, or on expiry of the alias association) has triggers outside the standard, which the server does not
+  provide. The alias-to-alias call policy (warnings 171 and 172, TS 24.379
+  §11.1.1.3.1.1 step 13, §11.1.1.3.2 step 10) applies to MCPTT private and first-to-answer calls made with a
+  functional alias; its lists (`<ListOfAllowedFAsToCall>`, `<ListOfAllowedFAsToBeCalledFrom>`) are configured per
+  alias (`functional_aliases[].allowed_to_call`, `allowed_called_from`), the same for every user of the alias, where
+  TS 24.484 allows them per user profile entry; both checks are made at the server of the caller. Not done for MCVideo.
+  On separate participating and controlling servers, a user can follow its own aliases but not the users
+  of an alias (TS 24.379 clause 9A.2.2.2.10).
 - **Temporary groups** formed by the GMS (TS 24.481 6.3.14) are applied as group regroups; merging ongoing calls of the
   constituent groups is not implemented.
 - **Implicit floor request.** The MCPTT server accepts it in the answer to an initial INVITE that initiates a call
@@ -348,9 +356,12 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   is authorised as an SDS session is (TS 24.282 §6.2.8.1.8, §6.3.7.2.4, §6.3.7.2.6; §10.2.5.4.3 steps 1A and 1B): an
   unauthorised one is refused with 403 and warning 233 or 236 and the MCData-Info of §6.3.7.2.7 (§10.2.5.3.3 steps 7A
   and 7B, §10.2.5.4.4 steps 3B and 3C). The group's in-progress state it raises outlives the transfer, as TS 24.282
-  has it, and is cancelled on a group SDS session. An emergency one-to-one communication is authorised by
-  `<allow-emergency-private-call>` alone: the `<MCDataPrivateRecipient>` list of §6.3.7.2.6 is not checked. Fixed:
-  such an FD used to be refused with 403 and no Warning.
+  has it, and is cancelled on a group SDS session. An emergency one-to-one communication (on demand, upgraded by
+  re-INVITE, or over a pre-established session) is authorised by `<allow-emergency-private-call>` with the target among
+  the `<MCDataPrivateRecipient>` entries of §6.3.7.2.6 (`mcdata.emergency_private_recipients`) or any target
+  (`mcdata.emergency_private_any`, "LocallyDetermined"); these are read from the user's record and not written into
+  the MCData user profile document, whose `<EmergencyCall>` needs a ProSe entry. Fixed: such an FD used to be refused
+  with 403 and no Warning, and the recipient list was not checked.
 - **Size of a standalone SDS over the media plane.** A one-to-one SDS above `<max-data-size-sds-bytes>` of the
   service configuration, or a group or ad hoc group SDS above the group's limit (`<mcdata-max-data-in-single-request>`
   and `<mcdata-on-network-max-data-size-for-SDS>`), is refused by answering its MSRP SEND 403 and is not forwarded
@@ -420,10 +431,11 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   chat calls and re-INVITEs: clauses 10.1.1.3.1.1 step 7, 10.1.2.3.1.1 step 6 b) and 6.3.2.1.9 step 3 copy the
   location with no condition, and the server passes it on there as before; the text does not say whether the element
   covers the emergency alert's location (clause 6.2.9.1) or the reports of clause 13.3.4.2 (they have TriggerIds),
-  which pass on every call type. Not implemented: the client's location in the REFER of a private call over a
-  pre-established session (clause 11.1.1.2.2.1 step 13, which, unlike every other client step, does not depend on
-  the element), and in the re-INVITE of an upgrade to an emergency or imminent peril call (see "Implicit floor
-  request"). With one server for both functions there is no INVITE between them. TS 24.281 (MCVideo) is not covered:
+  which pass on every call type. The client also includes it in the REFER of a private call over a pre-established
+  session (clause 11.1.1.2.2.1 step 13) and in the re-INVITE of an upgrade to an emergency or imminent peril call
+  with an implicit floor request (clauses 10.1.1.2.1.3 step 7, 10.1.2.2.1.4 step 7, 11.1.1.2.1.5 step 4), under
+  the same element: step 13, unlike every other client step, does not name it (own reading). With one server for
+  both functions there is no INVITE between them. TS 24.281 (MCVideo) is not covered:
   its relay passes every body on as before.
 - **Location.** Positions and radio measurements are simulated. The SEAL location management server (TS 24.545) has
   no CoAP, SIP-based subscription, location-based query or trigger other than the periodic one.
@@ -433,9 +445,9 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 - **Linux client** (`mcx-client`). It reads and writes speech as WAV files, with no microphone or speaker interface;
   the Android app and the dispatcher position have one.
 - **Android app.** A debug build, run on real phones over Wi-Fi (tutorials 1 and 2), not yet over a 4G or 5G radio.
-  Not supported: the MCPTT conference subscription, the client state machines of TS 24.379 annex G, out-of-call
-  emergency cancellation, MCPTT ad hoc calls over a pre-established session, announced transfer, and remote change of
-  the selected group. Supported, as in the Linux client: MCPTT
+  Not supported: the MCPTT conference subscription, the ad hoc group call states of TS 24.379 annex G (G.14 to
+  G.20), and an announced transfer to a target already in a call or over a pre-established session. Supported, as in
+  the Linux client: MCPTT
   and MCVideo media and transmission control protection (PCK, GMK, CSK), XML signalling protection (confidentiality
   and integrity under the CSK of each service, enabled by the service configuration document; an absent element
   enables it), and MCData signalling and payload protection (PCK one-to-one, GMK group, one-to-one files, signed

@@ -484,6 +484,10 @@ protected:
     // TS 24.379 clauses 12.1A.3.1 3) e) iii) D) and 12.1A.3.3 1) d): the <user-requested-priority> of the original
     // SIP MESSAGE request, sent as <used-priority> (not modified by local policy).
     std::optional<unsigned> used_priority;
+    // TS 24.379 clause 12.1A.3.3, "Upon receipt of SIP 2xx responses": acknowledged, the recipients that answered
+    // their alert with a 2xx (the others are the cached list of step 1); informed, the users already sent the
+    // participant lists of clause 6.3.3.1.24 (step 3: "each new user determined to be authorized").
+    std::set<std::string> acknowledged, informed;
   };
 
   std::map<std::string, AdhocAlert> adhoc_alerts_;
@@ -942,6 +946,12 @@ protected:
   // it came from, empty for a served user's request.
   SipResponse negotiated_affiliation(const SipMessage &message, const std::string &originator, McpttInfo info,
                                      const std::string &from_peer);
+  // Clause 9.2.2.2.3 for another user (mandatory mode) from `originator`: the target served here changes its
+  // affiliations if the originating user is authorised (step 4, 403 otherwise); a target served by another server gets
+  // the PUBLISH passed on (clause 9.2.2.2.9); no server known to serve the target: 404. `from_peer` names the server
+  // it came from, empty for a served user's PUBLISH.
+  SipResponse other_affiliation_publish(const SipMessage &message, const std::string &originator, McpttInfo info,
+                                        const std::string &from_peer);
 
   // ---- Pre-established sessions (pre_session.cpp): TS 24.379 clause 8, TS 24.380 clause 9.3 ----
   // TS 24.379 clause 8.1A: what the third-party REGISTER told of the SIP core's resource sharing for a public user
@@ -1344,6 +1354,8 @@ protected:
                         const std::string &canceller = {}, const std::string &originated_by = {});
 
   void update_adhoc_alert(const std::string &group);
+
+  void adhoc_alert_acknowledged(const std::string &group, const std::string &id);
 
   void adhoc_alert_left(const std::string &group, const std::string &id);
 
@@ -1855,6 +1867,8 @@ protected:
                                                       const McpttInfo &info, SipResponse &response,
                                                       const BodyPart *&resources);
   // private_call.cpp: TS 24.379 clause 11.1.1.3.1.1 steps 11A and 12, the invitees of a first-to-answer call.
+  std::optional<Warning> functional_alias_call_refused(const McpttInfo &info, const std::string &called_alias);
+
   std::optional<SipResponse> first_to_answer_invitees(const User &user, const McpttInfo &info,
                                                       const BodyPart &resources, SipResponse &response,
                                                       std::vector<std::string> &invitees, bool &list_exempt);
@@ -2080,6 +2094,9 @@ protected:
                              SipResponse &response);
   // TS 24.379 clause 9.2.2.2.3: affiliation status change (or functional alias activation) from a client.
   void affiliation_publish(const SipMessage &message, User &user, SipResponse &response);
+  // TS 24.379 clause 9.2.2.2.3 steps 5 to 19: the served user's affiliations changed by a PUBLISH from `originator`
+  // (the user itself, or a user authorised by step 4).
+  void change_affiliation(const SipMessage &message, User &user, const std::string &originator, SipResponse &response);
   // SIP MESSAGE from a served user.
   void user_message(const SipMessage &message, User &user, SipResponse &response);
   // A SIP MESSAGE for a group or call controlled elsewhere goes on to the controlling function.

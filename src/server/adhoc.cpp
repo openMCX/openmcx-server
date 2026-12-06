@@ -691,10 +691,61 @@ void McServer::send_adhoc_alert(const AdhocAlert &alert, const std::string &grou
   auto parts = service_parts(info);
   if (active && alert.location) parts.push_back({svc_.location_mime, service_location_xml(*alert.location, svc_)});
   const auto [type, body] = message_body(parts, "mcx-" + random_id());
+  // TS 24.379 clause 12.1A.3.3, "Upon receipt of SIP 2xx responses to the outgoing SIP MESSAGE requests": the 2xx to
+  // an alert (not to a withdrawal or cancellation) is the user's acknowledgement.
+  SipResponseHandler handler;
+  if (active)
+    handler = [this, group, target](const SipResponse &answer) {
+      if (answer.status_code >= 200 && answer.status_code < 300)
+        schedule([this, group, target] { adhoc_alert_acknowledged(group, target); });
+    };
   sip_.request("MESSAGE", user->sip, type, body,
                user_route(*user, {{"P-Asserted-Service", svc_.icsi},
                                   {"Accept-Contact", feature_accept()},
-                                  {"Accept-Contact", icsi_accept()}}));
+                                  {"Accept-Contact", icsi_accept()}}),
+               std::move(handler));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 12.1A.3.3 (TS 24.281 clause 12.1A.3.3), "Upon receipt of SIP 2xx responses to the outgoing SIP
+// MESSAGE requests": step 1, the user is no longer among those that did not respond with a 2xx; step 2, the users of
+// the alert authorised by clause 6.3.3.1.13.10 (<allow-to-recv-adhoc-group-emergency-alert-participants-info> of
+// their profile); step 3, each one newly authorised is sent the SIP MESSAGE of clause 6.3.3.1.24 with the participant
+// lists (once: later acknowledgements send no update). A user not registered here is not sent it and is asked again at
+// the next 2xx.
+void McServer::adhoc_alert_acknowledged(const std::string &group, const std::string &id) {
+  const auto found = adhoc_alerts_.find(group);
+  if (found == adhoc_alerts_.end() || !found->second.recipients.contains(id)) return;
+  auto &alert = found->second;
+  alert.acknowledged.insert(id);
+  const auto authorized = [this](const std::string &user_id) {
+    const auto *user = by_id(user_id);
+    if (!user || user->expires <= std::time(nullptr)) return false;
+    try {
+      const auto policy = user_profile(user_id).value("adhoc_call", Json::object());
+      return policy.is_object() && policy.value("alert_participants", false);
+    } catch (const std::exception &) {
+      return false;
+    }
+  };
+  for (const auto &target :
+       adhoc_alert_newly_authorized(alert.initiator, alert.recipients, alert.informed, authorized)) {
+    const auto *user = by_id(target);
+    const auto info =
+        adhoc_alert_participants_info(group, target, alert.criteria, alert.recipients, alert.acknowledged);
+    // Clause 6.3.3.1.24 steps 2, 3 and 6: Accept-Contact with g.3gpp.mcptt and with g.3gpp.icsi-ref, each "require"
+    // and "explicit"; P-Asserted-Identity the controlling function's PSI. Step 4: the user's participating function is
+    // this server (or reached through the user's peer route).
+    sip_.request("MESSAGE", user->sip, svc_.info_mime, service_info_xml_(info),
+                 user_route(*user, {{"P-Asserted-Service", svc_.icsi},
+                                    {"P-Asserted-Identity", "<" + own_service_uri() + ">"},
+                                    {"Accept-Contact", feature_accept()},
+                                    {"Accept-Contact", icsi_accept()}}));
+    event("adhoc_alert_participants_sent", {{"user_id", target},
+                                            {"group_id", group},
+                                            {"participants", *info.adhoc_alert_participants},
+                                            {"not_acknowledged", *info.adhoc_alert_not_acknowledged}});
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -716,7 +767,10 @@ void McServer::update_adhoc_alert(const std::string &group) {
   }
   const auto changes = rematch_adhoc_alert(alert.recipients, alert.matching, std::move(now));
   for (const auto &id : changes.alerted) send_adhoc_alert(alert, group, id, true);
-  for (const auto &id : changes.withdrawn) send_adhoc_alert(alert, group, id, false);
+  for (const auto &id : changes.withdrawn) {
+    alert.acknowledged.erase(id);
+    send_adhoc_alert(alert, group, id, false);
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -728,6 +782,7 @@ void McServer::adhoc_alert_left(const std::string &group, const std::string &id)
   const auto found = adhoc_alerts_.find(group);
   if (found == adhoc_alerts_.end()) return;
   found->second.recipients.erase(id);
+  found->second.acknowledged.erase(id);
   send_adhoc_alert(found->second, group, id, false);
   event("adhoc_alert_member_left", {{"user_id", id}, {"group_id", group}});
 }
@@ -779,8 +834,16 @@ SipResponse McServer::adhoc_alert_message(const SipMessage &message, const User 
     }
     const auto group = adhoc_group_identity();
     // TS 24.379 clauses 12.1A.3.1 3) e) iii) D) and 12.1A.3.3 1) d): the request's <user-requested-priority>.
-    AdhocAlert alert{user.id,        user.client, info.participant_criteria, {}, {}, message_location(message),
-                     monotonic_ms(), info.user_requested_priority};
+    AdhocAlert alert{user.id,
+                     user.client,
+                     info.participant_criteria,
+                     {},
+                     {},
+                     message_location(message),
+                     monotonic_ms(),
+                     info.user_requested_priority,
+                     {},
+                     {}};
     adhoc_alerts_[group] = alert;
     update_adhoc_alert(group);
     if (adhoc_alerts_.at(group).recipients.empty()) {

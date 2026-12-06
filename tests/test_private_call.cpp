@@ -166,6 +166,53 @@ int main() {
   check(authorize_emergency_private(preconfigured, bob), "UsePreConfigured recipient rejected");
   check(!authorize_emergency_private(preconfigured, carol), "unlisted emergency recipient accepted");
   check(!authorize_emergency_private({{"emergency", true}}, bob), "emergency without recipient scope accepted");
+  // MCData emergency one-to-one communication (TS 24.282 clause 6.3.7.2.6): <allow-emergency-private-call> and the
+  // target among the <MCDataPrivateRecipient> entries, or any target ("LocallyDetermined").
+  check(!authorize_mcdata_emergency_private(nlohmann::json::object(), bob),
+        "MCData: absent emergency permission accepted");
+  check(!authorize_mcdata_emergency_private({{"emergency_private", true}}, bob),
+        "MCData: emergency one-to-one without recipient scope accepted");
+  check(!authorize_mcdata_emergency_private({{"emergency_private_any", true}}, bob),
+        "MCData: recipient scope without permission accepted");
+  check(authorize_mcdata_emergency_private({{"emergency_private", true}, {"emergency_private_any", true}}, bob),
+        "MCData: LocallyDetermined rejected");
+  const nlohmann::json data_preconfigured = {{"emergency_private", true}, {"emergency_private_recipients", {bob}}};
+  check(authorize_mcdata_emergency_private(data_preconfigured, bob), "MCData: UsePreConfigured recipient rejected");
+  check(!authorize_mcdata_emergency_private(data_preconfigured, carol), "MCData: unlisted recipient accepted");
+  check(!authorize_mcdata_emergency_private({{"emergency", true}, {"emergency_any", true}}, bob),
+        "MCData: the MCPTT emergency private call rights accepted");
+  // TS 24.379 clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10: the functional alias call policy.
+  {
+    const std::string dispatcher = "sip:dispatcher@example.com", medic = "sip:medic@example.com",
+                      chief = "sip:chief@example.com";
+    const nlohmann::json unrestricted = {{"id", medic}};
+    const nlohmann::json calls_medic = {{"id", dispatcher}, {"allowed_to_call", {medic}}};
+    const nlohmann::json from_chief = {{"id", medic}, {"allowed_called_from", {chief}}};
+    check(!functional_alias_call_refusal(unrestricted, dispatcher, unrestricted, medic),
+          "an alias without a policy refused");
+    check(!functional_alias_call_refusal(calls_medic, dispatcher, unrestricted, medic),
+          "an allowed called alias refused");
+    check(functional_alias_call_refusal(calls_medic, dispatcher, unrestricted, chief) ==
+              Warning::alias_call_not_allowed,
+          "a call to an alias outside <ListOfAllowedFAsToCall> not refused with 171");
+    check(functional_alias_call_refusal(unrestricted, dispatcher, from_chief, medic) ==
+              Warning::alias_caller_not_allowed,
+          "a call from an alias outside <ListOfAllowedFAsToBeCalledFrom> not refused with 172");
+    check(!functional_alias_call_refusal(unrestricted, chief, from_chief, medic), "an allowed calling alias refused");
+    // 171 is checked first (originating step 13 before terminating step 10).
+    check(functional_alias_call_refusal(calls_medic, dispatcher, from_chief, chief) == Warning::alias_call_not_allowed,
+          "171 not checked before 172");
+    // Empty lists and calls without a calling alias restrict nothing.
+    check(
+        !functional_alias_call_refusal({{"allowed_to_call", nlohmann::json::array()}}, dispatcher, unrestricted, chief),
+        "an empty <ListOfAllowedFAsToCall> restricted the call");
+    check(!functional_alias_call_refusal(calls_medic, "", from_chief, chief), "a call without a calling alias refused");
+    check(warning_text(mcptt_service, Warning::alias_call_not_allowed) ==
+                  "171 functional alias not allowed to call this particular functional alias" &&
+              warning_text(mcptt_service, Warning::alias_caller_not_allowed) ==
+                  "172 functional alias not allowed to be called from this functional alias",
+          "warning 171 or 172 text wrong");
+  }
   check(authorize_private_alert({{"alert", true}, {"alert_recipients", {carol}}}, carol),
         "listed alert recipient rejected");
   check(!authorize_private_alert({{"alert", true}, {"alert_recipients", {carol}}}, bob),

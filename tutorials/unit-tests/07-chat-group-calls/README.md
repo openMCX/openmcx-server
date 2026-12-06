@@ -120,7 +120,7 @@ docker compose exec client-b mcx-client --config /config/client-b.json --command
 | 8 | `client-d: chat` | client-d joins alone; nobody joins it and nobody talks, and after 20 s the server releases the session. |
 | 9 | `client-a: call`, `client-a: group sip:operations@mcx.test`, `client-a: chat` | The call type must match the group: a prearranged call on a chat group gets 404 (Not Found) with warning 118, a chat call on a prearranged group 404 with warning 117 (clause 6.3.5.2 steps 5c and 5d). |
 | 10 | `client-d: deaffiliate`, `client-d: call force`, `client-d: chat` | client-d is no longer affiliated: a normal call gets 403 with warning 120 "user is not affiliated to this group", but the chat join is accepted and the server affiliates client-d itself (implicit affiliation, clauses 9.2.2.3.6 to 9.2.2.3.8), telling it by an affiliation NOTIFY. |
-| 11 | `client-c: group …preconfigured`, `chat`; `client-c: group …regrouped`, `chat` | A chat call on a group for preconfigured use only gets 403 with warning 167, on a regrouped group 403 with warning 148 (clause 10.1.2.4.1.1 steps 4 b) and 4 c)). |
+| 11 | `client-c: group …preconfigured`, `chat`; `client-c: group …regrouped`, `chat` | On a group for preconfigured use only, client-c's own client refuses the chat call: the user is told that calls are not allowed and nothing is sent (clause 10.1.2.2.1.1 step 1A; the server would answer 403 with warning 167, clause 10.1.2.4.1.1 step 4 b)). On a regrouped group the server refuses it: 403 with warning 148 (step 4 c)). |
 
 ## 4. Look at the capture
 
@@ -141,7 +141,7 @@ Useful display filters:
 | Filter | Shows |
 |---|---|
 | `sip.Method == "INVITE" \|\| sip.CSeq.method == "INVITE"` | The joins and their answers; the server never sends an INVITE here. |
-| `sip.Warning` | The refusals: warnings 122, 118, 117, 120, 167 and 148. |
+| `sip.Warning` | The refusals: warnings 122, 118, 117, 120 and 148 (and 167 in the reference run). |
 | `sip.Event contains "conference"` | The conference rosters: every join and every leave updates them. |
 | `rtcp.app.name == "MCPT"` | Floor control. |
 | `rtp` | Speech: AMR-WB, one talker at a time. |
@@ -175,7 +175,8 @@ What to look for, in the reference run:
 - **Release when nobody talks** (frames 2284 to 2346): client-d's lone session starts at 2298 (26.1 s) and the
   server's BYE comes at 2346 (46.1 s), 20 s later.
 - **Call type and group checks** (frames 2359 to 2587): 404 with warning 118 (2370) and 117 (2407), then 403 with
-  warning 120 (2445), 167 (2546) and 148 (2583).
+  warning 120 (2445), 167 (2546) and 148 (2583). The reference run predates the client's own check of step 11: in
+  your run client-c sends no INVITE on the preconfigured group, so there is no warning 167.
 - **Implicit affiliation** (frames 2454 to 2504): client-d's chat INVITE (2460) is accepted (200 OK 2464), and the
   server tells client-d of its new affiliation with a presence NOTIFY (2466). client-d leaves (2503).
 

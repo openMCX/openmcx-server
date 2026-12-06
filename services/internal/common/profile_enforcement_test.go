@@ -26,7 +26,7 @@ func TestApplyProfileRoundTrip(test *testing.T) {
 		PrivateCall: &PrivateCallPolicy{Allow: true, AutomaticCommencement: true, Targets: []string{"sip:b@mcx.test"},
 			IncomingFrom: []string{"sip:c@mcx.test"}, Emergency: true, EmergencyRecipients: []string{"sip:b@mcx.test", "sip:c@mcx.test"},
 			EmergencyCancel: true, Alert: true, AlertAny: true, Transfer: true, ForwardImmediate: "sip:d@mcx.test", Callable: &no},
-		AdhocCall: &AdhocCallPolicy{Allow: true, Participation: true, Modify: true},
+		AdhocCall: &AdhocCallPolicy{Allow: true, Participation: true, Modify: true, AlertParticipants: true},
 		GroupCall: &GroupCallPolicy{Emergency: true, EmergencyGroup: "sip:ops@mcx.test", Imminent: true, ImminentCancel: true,
 			Alert: true, AlertCancel: true},
 		MCData: &MCDataPolicy{TransmitData: true, Targets: []string{"sip:b.data@mcx.test"}, EmergencyAlert: true, EmergencyGroupCancel: true}}

@@ -393,6 +393,7 @@ func profileRights(user User) []profileRight {
 		mcptt(adhoc.Modify, "allow-to-modify-adhoc-group-call-participants-info")
 		mcptt(adhoc.Alert, "allow-activate-adhoc-group-emergency-alert")
 		mcptt(adhoc.AlertCancel, "allow-cancel-adhoc-group-emergency-alert")
+		mcptt(adhoc.AlertParticipants, "allow-to-recv-adhoc-group-emergency-alert-participants-info")
 	}
 	if groupCall := user.GroupCall; groupCall != nil {
 		mcptt(groupCall.RemoteInit, "allow-request-remote-init-group-call")

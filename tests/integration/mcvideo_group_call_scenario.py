@@ -51,6 +51,11 @@ def main():
     result = dict(scenario='mcvideo-group-call', passed=False, checks=checks, observations=observations)
 
     # ------------------------------------------------------------------------------
+    def server_sessions():
+        """The MCVideo server's sessions."""
+        value = status('mcvideo-server').get('sessions', [])
+        return list(value.values()) if isinstance(value, dict) else value
+
     def status(role):
         """The role's status.json as the lab container last wrote it, or {} while it is missing or half written."""
         try:
@@ -130,7 +135,7 @@ def main():
                     'ALL',
                     '--cap-add',
                     'NET_RAW',
-                    'openmcx-dev:0.5',
+                    'openmcx-dev:0.6',
                     'tcpdump',
                     '-Z',
                     'root',
@@ -377,6 +382,9 @@ def main():
             'MV-GC-06 all four left the call',
             lambda: all(status(role).get('mcvideo_call_state') == 'idle' for role in ROLES),
         )
+        # A client is idle as soon as it sends its BYE; the server releases the call once it has the BYEs. Until then
+        # it still counts each user in the call, and a new call from one of them is refused 486 (Busy Here).
+        wait('MV-GC-06 the server released the call', lambda: not server_sessions())
         # MV-GC-10 TS 24.281 clause 6.4: client-d calls with an implicit transmission request
         # (mc_implicit_request); it is granted as the call starts, without a
         # Transmission Request, and the others decode its video.
@@ -405,6 +413,7 @@ def main():
             'MV-GC-10 all four left the second call',
             lambda: all(status(role).get('mcvideo_call_state') == 'idle' for role in ROLES),
         )
+        wait('MV-GC-10 the server released the second call', lambda: not server_sessions())
         # MV-GC-11 TS 24.281 clause 9.2.2: a chat group call; members join the session themselves, and
         # a late joiner decodes the video from the next IDR picture.
         chat = f"sip:video-chat@{ids['client-a'].split('@', 1)[1]}"

@@ -331,7 +331,8 @@ own clients' and those of users whose profile grants `<allow-request-affiliated-
 `<allow-request-to-affiliate-other-users>`; a subscription to a user served by another server goes on to it (clause
 9.2.2.2.10). The affiliation status change request in negotiated mode (a MESSAGE with the annex F.4 affiliation
 command, clause 9.2.1.4) goes to the target's client after the check of clause 9.2.2.2.8, or to the server serving the
-target (`src/server/affiliation_requests.cpp`).
+target (`src/server/affiliation_requests.cpp`); so does a PUBLISH naming another user (mandatory mode, clause
+9.2.2.2.3 step 4 with `<allow-request-to-affiliate-other-users>`, clause 9.2.2.2.9 for a target served elsewhere).
 
 Implicit affiliation (chat, emergency, alerts; TS 24.379 clauses 9.2.2.3.6 and 9.2.2.3.7) uses the
 `ImplicitAffiliation` guard in `server.hpp`: it removes the affiliation again when the request finally fails

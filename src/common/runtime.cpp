@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <sys/socket.h>
 #include <sys/stat.h>
 
 namespace mcx {
@@ -238,6 +239,11 @@ UdpSocket::UdpSocket(const std::string &address, std::uint16_t port) {
     fd_ = -1;
     throw std::runtime_error("UDP bind: " + reason);
   }
+  // The kernel's receive time of each datagram (Datagram::arrival_ns); without it the time stays unknown. The kernel
+  // turns the timestamps on shortly after the first socket asks; a datagram received before is stamped when read,
+  // which keeps the order in which McServer::run reads (speech first).
+  const int on = 1;
+  (void)setsockopt(fd_, SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on));
 }
 
 //------------------------------------------------------------------------------
@@ -251,15 +257,47 @@ UdpSocket::~UdpSocket() {
 std::optional<Datagram> UdpSocket::receive() {
   Datagram datagram;
   datagram.bytes.resize(65536);
-  socklen_t len = sizeof(datagram.source);
-  auto received = recvfrom(fd_, datagram.bytes.data(), datagram.bytes.size(), 0,
-                           reinterpret_cast<sockaddr *>(&datagram.source), &len);
+  iovec data{datagram.bytes.data(), datagram.bytes.size()};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(timespec))];
+  msghdr message{};
+  message.msg_name = &datagram.source;
+  message.msg_namelen = sizeof(datagram.source);
+  message.msg_iov = &data;
+  message.msg_iovlen = 1;
+  message.msg_control = control;
+  message.msg_controllen = sizeof(control);
+  auto received = recvmsg(fd_, &message, 0);
   if (received < 0) {
     if (errno == EAGAIN || errno == EWOULDBLOCK) return {};
     throw std::runtime_error("UDP receive failed");
   }
   datagram.bytes.resize(received);
+  for (auto *header = CMSG_FIRSTHDR(&message); header; header = CMSG_NXTHDR(&message, header))
+    if (header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_TIMESTAMPNS) {
+      timespec when{};
+      std::memcpy(&when, CMSG_DATA(header), sizeof(when));
+      datagram.arrival_ns = static_cast<std::uint64_t>(when.tv_sec) * 1000000000ULL + when.tv_nsec;
+    }
   return datagram;
+}
+
+//------------------------------------------------------------------------------
+// Helper: two sockets' datagrams merged in arrival order (runtime.hpp).
+std::vector<std::pair<int, Datagram>> in_arrival_order(std::vector<Datagram> first, std::vector<Datagram> second) {
+  std::vector<std::pair<int, Datagram>> merged;
+  merged.reserve(first.size() + second.size());
+  std::size_t a = 0, b = 0;
+  while (a < first.size() || b < second.size()) {
+    const bool take_first =
+        b == second.size() ||
+        (a < first.size() && (!first[a].arrival_ns || !second[b].arrival_ns ||
+                               first[a].arrival_ns <= second[b].arrival_ns));
+    if (take_first)
+      merged.emplace_back(0, std::move(first[a++]));
+    else
+      merged.emplace_back(1, std::move(second[b++]));
+  }
+  return merged;
 }
 
 //------------------------------------------------------------------------------

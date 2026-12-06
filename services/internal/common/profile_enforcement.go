@@ -93,7 +93,8 @@ func applyProfile(user User, doc profileXML) User {
 	user.AdhocCall = &AdhocCallPolicy{Allow: rights["allow-adhoc-group-call"],
 		Participation: rights["allow-adhoc-group-call-participation"], Emergency: rights["allow-emergency-adhoc-group-call"],
 		Imminent: rights["allow-imminent-peril-adhoc-group-call"], Modify: rights["allow-to-modify-adhoc-group-call-participants-info"],
-		Alert: rights["allow-activate-adhoc-group-emergency-alert"], AlertCancel: rights["allow-cancel-adhoc-group-emergency-alert"]}
+		Alert: rights["allow-activate-adhoc-group-emergency-alert"], AlertCancel: rights["allow-cancel-adhoc-group-emergency-alert"],
+		AlertParticipants: rights["allow-to-recv-adhoc-group-emergency-alert-participants-info"]}
 
 	dedicated := func(entry profileEntry) string {
 		if entry.EntryInfo == "DedicatedGroup" {
