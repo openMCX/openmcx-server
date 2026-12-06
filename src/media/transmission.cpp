@@ -9,6 +9,7 @@
 
 #include "mcx/transmission.hpp"
 
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 #include <string>
@@ -124,6 +125,20 @@ void validate(const FloorField &field) {
     break;
   case Field::AudioSsrc:
   case Field::VideoSsrc: (void)ssrc_value(field, static_cast<Field>(field.id)); break;
+  case Field::MessageType:
+    // TS 24.581 clause 9.2.3.10: length value '2'; "000" followed by the 5-bit subtype with its first bit '0', then
+    // 8 spare bits.
+    require_length(field, 2, "message type");
+    if (field.value[0] > 0x0f || field.value[1]) throw std::runtime_error("invalid message type field");
+    break;
+  case Field::MessageName:
+    // TS 24.581 clause 9.2.3.18: length value '6'; the name of the message (MCV0, MCV1 or MCV2, clause 9.1.2) and
+    // 16 spare bits.
+    require_length(field, 6, "message name");
+    if (!std::equal(mcv0.begin(), mcv0.begin() + 3, field.value.begin()) || field.value[3] < '0' ||
+        field.value[3] > '2' || field.value[4] || field.value[5])
+      throw std::runtime_error("invalid message name field");
+    break;
   default: break; // other and unknown fields are carried as they are (TS 24.581 clause 9.1.4)
   }
 }
@@ -327,7 +342,11 @@ void ParticipantTimers::send(const Packet &packet, std::uint64_t now_ms) {
     state_ = ParticipantState::Queued;
     break;
   case Type::ReceiveMediaRequest:
-    if (reception_ != ReceptionState::Idle && reception_ != ReceptionState::Terminated)
+    // Clause 6.2.5.3.3 step 2 (with clause 6.2.5.1: one basic instance per Receive Media Request): a request for a
+    // new transmission while the instance of an earlier one has permission to receive creates the new instance in
+    // its place (this class keeps one basic instance); not while an instance waits for a response or a release.
+    if (reception_ != ReceptionState::Idle && reception_ != ReceptionState::Terminated &&
+        reception_ != ReceptionState::HasPermission)
       throw std::runtime_error("receive media request is not valid in reception state");
     start(reception_timer_, packet, now_ms);
     reception_ = ReceptionState::PendingRequest;
@@ -363,7 +382,11 @@ void ParticipantTimers::receive(const Packet &packet, std::uint64_t) {
   switch (packet.type) {
   case Type::Granted:
     // Clause 6.2.4.4.6 step 4 (stop T100) and clause 6.2.4.9.9 step 4 (stop T102): 'U: has permission to transmit'.
-    if (state_ == ParticipantState::PendingRequest || state_ == ParticipantState::Queued) {
+    // In 'U: has no permission to transmit' TS 24.581 defines no Transmission Granted procedure (6.2.4.3.3 is Void),
+    // but a grant the user did not ask for is how a remotely initiated transmission (TS 23.281 clause 7.7.1.3.7, the
+    // Remote Transmission request of another user) reaches its target: taken as the grant, without a timer.
+    if (state_ == ParticipantState::PendingRequest || state_ == ParticipantState::Queued ||
+        state_ == ParticipantState::NoPermission) {
       transmission_.reset();
       state_ = ParticipantState::HasPermission;
     }
@@ -421,6 +444,16 @@ void ParticipantTimers::receive(const Packet &packet, std::uint64_t) {
   case Type::ReceptionEndRequest:
     // Clause 6.2.5.5.5 step 8: the server ends the reception; the caller sends the Media reception end response.
     if (reception_ == ReceptionState::HasPermission) reception_ = ReceptionState::Terminated;
+    break;
+  case Type::MediaTransmissionNotification:
+    // Clause 6.2.5.3.2 step 5, in 'U: reception controller': with the Reception Mode field '0' (automatic reception,
+    // clause 9.2.3.22) a basic reception instance is created in 'U: has permission to receive' (no timer runs);
+    // otherwise the user asks for it (clause 6.2.5.3.3). One basic instance is kept: a notification while it waits
+    // for a response or a release leaves it as it is.
+    if (const auto *mode = find(packet, Field::ReceptionMode);
+        mode && read_reception_mode(*mode) &&
+        (reception_ == ReceptionState::Idle || reception_ == ReceptionState::Terminated))
+      reception_ = ReceptionState::HasPermission;
     break;
   default: break;
   }

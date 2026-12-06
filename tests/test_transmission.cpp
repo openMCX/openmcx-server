@@ -156,6 +156,18 @@ static void participant_timers() {
     assert(timers.state() == ParticipantState::NoPermission);
   }
 
+  // A Transmission Granted in 'U: has no permission to transmit' (no TS 24.581 procedure, 6.2.4.3.3 Void): the grant
+  // of a remotely initiated transmission (TS 23.281 7.7.1.3.7) is taken, with no timer; one in 'U: pending end of
+  // transmission' is not.
+  {
+    ParticipantTimers timers;
+    timers.receive(server(Type::Granted), 0);
+    assert(timers.state() == ParticipantState::HasPermission && timers.tick(10000).empty());
+    timers.send(end, 100);
+    timers.receive(server(Type::Granted), 200);
+    assert(timers.state() == ParticipantState::PendingEnd);
+  }
+
   // Clause 6.2.4.2.2 step 4: an implicit Transmission request starts T100 without sending.
   {
     ParticipantTimers timers;
@@ -179,7 +191,6 @@ static void participant_timers() {
     assert(timers.reception_state() == ReceptionState::HasPermission);
     assert(timers.state() == ParticipantState::PendingRequest);
     assert(timers.tick(2000) == std::vector<Packet>{request});
-    assert(refused([&] { timers.send(receive, 2000); }));
     timers.send(reception_end, 3000);
     assert(timers.reception_state() == ReceptionState::PendingRelease);
     assert(timers.tick(3000).empty()); // T100 expired N times here
@@ -228,6 +239,45 @@ static void participant_timers() {
     assert(cancelled.reception_state() == ReceptionState::PendingRelease);
     cancelled.receive(server(Type::ReceptionEndResponse), 1700);
     assert(cancelled.reception_state() == ReceptionState::Terminated && cancelled.tick(9000).empty());
+  }
+
+  // Clause 6.2.5.3.2 step 5: a Media Transmission Notification with Reception Mode '0' (automatic) enters 'U: has
+  // permission to receive' at once (no T103); with '1' (manual) the reception controller stays as it is. Clause
+  // 6.2.5.5.3: the user's end of the reception then starts T104 in 'U: pending reception release'.
+  {
+    const auto automatic = media_transmission_notification(9, "sip:bob@mcx.test", 1, 2, false, std::nullopt, true);
+    const auto manual = media_transmission_notification(9, "sip:bob@mcx.test", 1, 2, false, std::nullopt, false);
+    ParticipantTimers timers;
+    timers.receive(manual, 0);
+    assert(timers.reception_state() == ReceptionState::Idle);
+    timers.receive(automatic, 0);
+    assert(timers.reception_state() == ReceptionState::HasPermission && timers.tick(5000).empty());
+    timers.send(reception_end, 5000);
+    assert(timers.reception_state() == ReceptionState::PendingRelease);
+    assert(timers.tick(6000) == std::vector<Packet>{reception_end});
+    timers.receive(automatic, 6000); // one basic instance: the pending release goes on
+    assert(timers.reception_state() == ReceptionState::PendingRelease);
+    timers.receive(server(Type::ReceptionEndResponse), 6100);
+    assert(timers.reception_state() == ReceptionState::Terminated);
+    timers.receive(automatic, 7000); // a new transmission, a new basic instance
+    assert(timers.reception_state() == ReceptionState::HasPermission);
+  }
+
+  // Clause 6.2.5.3.3 step 2: the user's Receive Media Request for a new transmission while the instance of an earlier
+  // one has permission to receive: a new instance with T103 (one basic instance kept); none while one is pending.
+  {
+    ParticipantTimers timers;
+    timers.send(receive, 0);
+    assert(refused([&] { timers.send(receive, 10); }));
+    timers.receive(server(Type::ReceiveMediaResponse, {result_field(true)}), 20);
+    assert(timers.reception_state() == ReceptionState::HasPermission);
+    timers.send(receive, 100);
+    assert(timers.reception_state() == ReceptionState::PendingRequest);
+    assert(timers.tick(1100) == std::vector<Packet>{receive});
+    timers.receive(server(Type::ReceiveMediaResponse, {result_field(true)}), 1200);
+    assert(timers.reception_state() == ReceptionState::HasPermission && timers.tick(9000).empty());
+    timers.send(reception_end, 9000);
+    assert(refused([&] { timers.send(receive, 9010); }));
   }
 
   // Clauses 6.2.4.7.2 and 6.2.5.3.5: call release stops every timer; later messages are discarded.
@@ -357,6 +407,30 @@ int main() {
     assert(read_video_ssrc(*find(lenient, Field::VideoSsrc)) == 0xb1b2b3b4);
     assert(find(lenient, Field::Priority) == nullptr && lenient.fields.size() == 3);
     assert(std::any_of(lenient.fields.begin(), lenient.fields.end(), [](const FloorField &f) { return f.id == 200; }));
+  }
+
+  // TS 24.581 clauses 9.2.3.10 and 9.2.3.18 with 9.1.4 step 3: the Message Type (length value '2', "000" and a subtype
+  // whose first bit is '0', spare octet zero) and the Message Name (length value '6', MCV0 to MCV2, 16 spare bits) of
+  // a Transmission control ack (clause 9.2.31): coded otherwise, they are refused on sending and left out on receipt.
+  {
+    const Packet ack{Type::Ack, false, 3,
+                     {source_field(0), FloorField{16, {'M', 'C', 'V', '1', 0, 0}}, FloorField{12, {0x0f, 0}}}};
+    assert(decode(encode(ack)) == ack);
+    for (const auto &bad : {FloorField{16, {'M', 'C', 'V', '1'}}, FloorField{16, {'M', 'C', 'P', 'T', 0, 0}},
+                            FloorField{16, {'M', 'C', 'V', '3', 0, 0}}, FloorField{16, {'M', 'C', 'V', '1', 0, 1}},
+                            FloorField{12, {0x10, 0}}, FloorField{12, {0x01}}, FloorField{12, {0x01, 1}}}) {
+      assert(refused([&] { (void)encode({Type::Ack, false, 3, {bad}}); }));
+      auto bytes = encode({Type::Ack, false, 3, {source_field(0)}});
+      std::vector<std::uint8_t> raw{bad.id, static_cast<std::uint8_t>(bad.value.size())};
+      raw.insert(raw.end(), bad.value.begin(), bad.value.end());
+      while (raw.size() % 4) raw.push_back(0);
+      bytes.insert(bytes.end(), raw.begin(), raw.end());
+      const auto words = static_cast<std::uint16_t>(bytes.size() / 4 - 1);
+      bytes[2] = static_cast<std::uint8_t>(words >> 8);
+      bytes[3] = static_cast<std::uint8_t>(words);
+      const auto received = decode(bytes);
+      assert(received.fields.size() == 1 && received.fields[0].id == 10);
+    }
   }
 
   // TS 24.581 clause 9.2.13: the Media Transmission Notification (MCV1, subtype x0110) the server sends to every

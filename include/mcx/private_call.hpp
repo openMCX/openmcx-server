@@ -7,6 +7,7 @@
 //
 // Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), RFC 5373.
 #pragma once
+#include "mcx/adhoc_call.hpp"
 #include "mcx/protocol.hpp"
 #include "mcx/sip.hpp"
 #include "mcx/warning.hpp"
@@ -34,6 +35,22 @@ namespace mcx {
 //    "incoming_any": bool}           receive calls from users outside that list
 // Absent elements mean "not authorised", as in the profile schema. The exception is "callable": an absent flag leaves
 // the user callable, so only an explicit false marks the user as unable to participate.
+
+//------------------------------------------------------------------------------
+// TS 24.581 clause 13.3.2 2. and TS 33.180 clause 9.4: whether the transmission control of a one-to-server video push
+// or one-from-server video pull call (TS 24.281 clauses 13.2.3.2.3 and 12.2.3.2.5, this server the far end) is SRTCP
+// under the user's CSK. Such a call carries no protected media (the server holds no PCK and refuses it), so its
+// transmission control cannot follow the offer's protected media as a private call between two clients does. Like
+// an ad hoc group call it has no group document either, and follows the server's keying configuration
+// (adhoc_floor_protected: security.protect_floor, the setting its clients read, with the key management client).
+// security: the server's "security" block, or null; keyed: the key management client is there; csk_ready: the user's
+// CSK is known and in use. Returns true or false, or nothing when protection is configured but the user's CSK is
+// missing: the call is then refused.
+inline std::optional<bool> server_video_floor_protection(const nlohmann::json &security, bool keyed, bool csk_ready) {
+  if (!adhoc_floor_protected(security, keyed)) return false;
+  if (!csk_ready) return std::nullopt;
+  return true;
+}
 
 //------------------------------------------------------------------------------
 // TS 24.379 clause 11.1.1.3.1.1: what the originating participating function checks of a private call request.

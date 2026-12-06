@@ -344,5 +344,23 @@ int main() {
   for (const auto *reason : {"private-call-expiry", "call-request-for-listened-to-client",
                              "call-request-initiated-by-listened-to-client"})
     check(!ambient_listened_to_release(reason), (std::string("listened-to BYE given ") + reason).c_str());
+  // TS 24.581 clause 13.3.2 2. and TS 33.180 clause 9.4: the transmission control of a one-to-server video push or
+  // one-from-server video pull call (server_video_floor_protection) is SRTCP under the user's CSK as the server's
+  // keying configuration says, though the call's media is not protected; the call is refused without the CSK.
+  {
+    const nlohmann::json on{{"protect_floor", true}, {"protect_media", true}}, off{{"protect_floor", false}};
+    check(server_video_floor_protection(on, true, true) == std::optional<bool>(true),
+          "server video transmission control left clear though configured protected");
+    check(!server_video_floor_protection(on, true, false).has_value(),
+          "server video call admitted with protected transmission control but no CSK");
+    check(server_video_floor_protection(off, true, true) == std::optional<bool>(false),
+          "server video transmission control protected though configured off");
+    check(server_video_floor_protection(off, true, false) == std::optional<bool>(false),
+          "clear server video call refused for a missing CSK");
+    check(server_video_floor_protection(on, false, true) == std::optional<bool>(false),
+          "server video transmission control protected without the key management client");
+    check(server_video_floor_protection(nlohmann::json(), true, true) == std::optional<bool>(false),
+          "server video transmission control protected without a security block");
+  }
   std::cout << "private call authorization and resource-list tests passed\n";
 }

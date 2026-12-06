@@ -68,6 +68,7 @@ MediaDescription McServer::initial_answer_media(const Leg &leg) const {
   if (leg.implicit_floor) {
     media.implicit_request = true;
     media.granted_audio_ssrc = leg.implicit_audio_ssrc;
+    media.granted_video_ssrc = leg.implicit_video_ssrc; // MCVideo "mc_video_ssrc" (TS 24.581 clause 14.3.8)
   }
   return media;
 }
@@ -85,9 +86,16 @@ MediaDescription McServer::priority_answer_media(const std::shared_ptr<Leg> &leg
                                                  bool upgrade) {
   accept_implicit_floor_request(
       *leg, offer,
-      upgrade_implicit_floor_accepted(offer.implicit_request, upgrade, leg->local.control == MediaControl::floor));
-  if (!leg->implicit_floor) return answer_media(*leg);
+      upgrade_implicit_floor_accepted(offer.implicit_request, upgrade, leg->local.control != MediaControl::none));
+  if (!leg->implicit_floor) {
+    // Clause 14.3.1 (TS 24.380, TS 24.581): no "mc_implicit_request" in an answer whose offer has none or whose
+    // implicit request is not accepted (the leg's media may still carry the initial INVITE's).
+    auto media = answer_media(*leg);
+    media.implicit_request = false;
+    return media;
+  }
   if (leg->floor_granted && leg->implicit_audio_ssrc) leg->implicit_audio_ssrc = leg->audio_ssrc;
+  if (leg->floor_granted && leg->implicit_video_ssrc) leg->implicit_video_ssrc = leg->video_ssrc;
   event("upgrade_implicit_floor_request_accepted", {{"user_id", leg->user}, {"dialog", leg->dialog}});
   schedule([this, leg] {
     const auto session = leg->session;

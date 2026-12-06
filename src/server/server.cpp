@@ -881,6 +881,8 @@ void McServer::run() {
         // TS 24.379 clause 16.2.3.3: the controlling function decides to remove a regroup.
         const auto id = command.substr(15);
         if (!regroup_decide_remove(id)) event("regroup_remove_unknown", {{"regroup", id}});
+      } else if (!service_command(command)) {
+        event("control_command_unknown", {{"command", command}});
       }
     }
     pre_session_poll();

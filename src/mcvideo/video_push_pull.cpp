@@ -9,6 +9,8 @@
 
 #include "mcvideo_server.hpp"
 
+#include "mcx/private_call.hpp"
+
 namespace mcx {
 
 //------------------------------------------------------------------------------
@@ -96,6 +98,10 @@ SipResponse McvideoServer::server_video_invite(const SipMessage &message, const 
   if (!authorised)
     return reject(403, warn(Warning::function_not_allowed,
                             push ? "video push to server not authorised" : "video pull from server not authorised"));
+  const auto *csk = floor_keys(user);
+  const auto protect_floor =
+      server_video_floor_protection(cfg_.value("security", Json()), keys_ != nullptr, csk && csk->floor_ready());
+  if (!protect_floor) return reject(488, warn(Warning::function_not_allowed, "transmission control key unavailable"));
   auto session = std::make_shared<Session>();
   session->private_call = true;
   session->group = "private:" + random_id();
@@ -104,8 +110,12 @@ SipResponse McvideoServer::server_video_invite(const SipMessage &message, const 
   session->created = session->last_media = session->normal_since = monotonic_ms();
   session->members = {user.id};
 
-  // No call policy of its own: the defaults of the private call timers apply.
+  // No call policy of its own: the defaults of the private call timers apply. The transmission control is protected
+  // under the user's CSK as the server's keying configuration says (TS 24.581 clause 13.3.2 2., TS 33.180 clause 9.4;
+  // server_video_floor_protection), and the call refused when the CSK is missing (488, as a group call:
+  // group_call_admitted).
   session->policy = Json::object();
+  session->policy["protect_floor"] = *protect_floor;
   session->server_video = push ? "record" : "stream";
   session->arbitrator = make_media_control(session->members, floor_options());
   session->no_media_control = message.remote_media->control == MediaControl::none;

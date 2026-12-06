@@ -208,3 +208,28 @@ func TestGroupProvisioningMCVideoPreconfigured(test *testing.T) {
 		test.Fatalf("a group with an MCVideo preconfigured-use-only part: %d %s", rr.Code, rr.Body.String())
 	}
 }
+
+// ------------------------------------------------------------------------------
+// TestGroupProvisioningMCVideoReceptionPriorities: the MCVideo part's per-member reception priorities (TS 24.581
+// clause 14.3.6, read by the MCVideo server) are accepted and served back.
+func TestGroupProvisioningMCVideoReceptionPriorities(test *testing.T) {
+	handler := roleHandler(test, RoleGMS, testConfig(), testKey(test), test.TempDir())
+	body := `{"id":"sip:video-team@mcx.test","members":["sip:alice@mcx.test"],` +
+		`"mcvideo":{"members":["sip:alice.mcvideo@mcx.test"],"user_priorities":{"sip:alice.mcvideo@mcx.test":4},` +
+		`"user_reception_priorities":{"sip:alice.mcvideo@mcx.test":2}},"protect_media":false,"protect_floor":false}`
+	req := httptest.NewRequest(http.MethodPut, "/internal/groups?id="+url.QueryEscape("sip:video-team@mcx.test"),
+		strings.NewReader(body))
+	req.SetBasicAuth("mcx-server", "server-secret")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		test.Fatalf("a group with MCVideo reception priorities: %d %s", rr.Code, rr.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/internal/groups", nil)
+	req.SetBasicAuth("mcx-server", "server-secret")
+	rr = httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if !strings.Contains(rr.Body.String(), `"user_reception_priorities":{"sip:alice.mcvideo@mcx.test":2}`) {
+		test.Fatalf("reception priorities not served back: %d %s", rr.Code, rr.Body.String())
+	}
+}

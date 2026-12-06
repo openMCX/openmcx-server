@@ -268,6 +268,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
     # The MCVideo server: class McvideoServer (src/mcvideo/mcvideo_server.hpp) on the shared core, with
     # transmission control, the video relay, and video push and pull with this server.
     add_executable(openmcx-mcvideo-server
+        src/mcvideo/lab_commands.cpp
         src/mcvideo/main.cpp
         src/mcvideo/mcvideo_server.cpp
         src/mcvideo/recording.cpp

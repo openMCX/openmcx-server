@@ -535,6 +535,18 @@ void McServer::apply_priority(const std::string &group, const std::string &user,
 // TS 24.380 clause 14.3.3: the "mc_priority" answered is the offered one capped by the user's configured
 // floor priority and the number of levels; none for a receive-only user.
 void McServer::negotiate_priority(Leg &leg, const Json &profile, std::optional<std::uint8_t> offer) {
+  // TS 24.581 clause 14.3.6 (MCVideo): an offer's "mc_reception_priority" is answered with the lowest of the offered
+  // value (item a) and the member's <user-reception-priority> of the group document (item b; the group's
+  // "user_reception_priorities", absent: the offered value stands); none when the offer has none (clause 14.3.1).
+  if (leg.incoming_offer && leg.remote && leg.local.control == MediaControl::transmission) {
+    leg.local.reception_priority.reset();
+    if (const auto offered = leg.remote->reception_priority) {
+      unsigned value = *offered;
+      const auto configured = profile.value("user_reception_priorities", Json::object());
+      if (configured.contains(leg.user)) value = std::min(value, configured.value(leg.user, 0u));
+      leg.local.reception_priority = static_cast<std::uint8_t>(std::min(value, 99u));
+    }
+  }
   if (!offer) {
     leg.local.floor_priority.reset();
     return;

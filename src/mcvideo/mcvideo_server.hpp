@@ -16,6 +16,10 @@
 #include "mcx/transmission.hpp"
 #include "server.hpp"
 
+#include <map>
+#include <set>
+#include <string>
+
 namespace mcx {
 //------------------------------------------------------------------------------
 // TS 24.281: the MCVideo server: the shared core with the MCVideo service profile and transmission control
@@ -31,6 +35,32 @@ class McvideoServer final : public McServer {
   void transmission_notification(Leg &leg, const std::string &transmitter);
 
   Leg *transmitter_leg(const std::shared_ptr<Session> &session);
+
+  // TS 24.581 clauses 6.3.7.3.7 and 6.3.7.4.7: the transmission each participant was last told of with a Media
+  // Transmission Notification (by leg dialog), for the Transmission End Notify once it ends (end_notify).
+  struct NotifiedTransmission {
+    std::string user;
+    std::uint32_t audio_ssrc = 0, video_ssrc = 0;
+  };
+  std::map<std::string, NotifiedTransmission> notified_;
+
+  void end_notify(Leg &leg);
+
+  // ---- Lab-only transmission control commands (lab_commands.cpp): off unless the operator sends one ----
+  // One-shot stimuli of a conformance bench, by MCVideo ID: the x bit on the next message of a type (tc_ack_), the
+  // next Transmission Request or Receive Media Request rejected with a cause (tc_reject_, tc_reject_receive_), the
+  // next implicit Transmission Request granted before the SIP 200 (OK) (tc_early_), a revoke with cause #7 whose
+  // Queue Position Request queues the participant again (tc_requeue_), a server-initiated Transmission End Request
+  // awaiting its response (tc_ending_).
+  std::map<std::string, std::set<mcx::transmission::Type>> tc_ack_;
+  std::map<std::string, std::uint16_t> tc_reject_, tc_reject_receive_;
+  std::set<std::string> tc_early_, tc_requeue_, tc_ending_;
+
+  Leg *participant_leg(const std::string &user, bool transmitting);
+
+  bool service_command(const std::string &command) override;
+
+  void early_grant(Leg &leg);
 
   std::vector<FloorField> transmitter_fields(const std::shared_ptr<Session> &session);
 
@@ -82,14 +112,15 @@ class McvideoServer final : public McServer {
   void check_service_media(const MediaDescription &media, bool uncontrolled_allowed) const override;
 
   //------------------------------------------------------------------------------
-  // TS 24.281 clause 6.4: the implicit Transmission Request of an MCVideo call is answered with the service's part
-  // of the answer (answer_service_media, TS 24.581 clause 14.3.5).
-  void accept_implicit_floor_request(Leg & /*leg*/, const MediaDescription & /*remote*/, bool /*initiates*/) override {}
+  // TS 24.581 clauses 14.3.5, 14.3.7 and 14.3.8: the accepted implicit Transmission Request of an initial INVITE
+  // (answer_service_media decides it, TS 24.281 clause 6.4) or of a re-INVITE upgrading the call (TS 24.581 clauses
+  // 6.3.5.3.9 and 6.3.5.4.8), and the "mc_audio_ssrc" and "mc_video_ssrc" its answer returns (video_media.cpp).
+  void accept_implicit_floor_request(Leg &leg, const MediaDescription &remote, bool initiates) override;
 
   //------------------------------------------------------------------------------
-  // TS 24.379 clause 6.4 is MCPTT's: an MCVideo upgrade's re-INVITE carries no implicit floor request.
-  void upgrade_floor_request(const std::shared_ptr<Leg> & /*leg*/,
-                             const std::shared_ptr<Session> & /*session*/) override {}
+  // TS 24.581 clauses 6.3.4.3.6 and 6.3.4.4.12: the implicit Transmission Request of an upgrade to an emergency or
+  // imminent peril call (transmission_control.cpp).
+  void upgrade_floor_request(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session) override;
 
   std::unique_ptr<UdpSocket> service_media(MediaDescription &local, unsigned offset,
                                            const std::string &address) override;

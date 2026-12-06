@@ -497,6 +497,9 @@ type GroupMCVideo struct {
 	FloorPriorityCaps map[string]uint8       `json:"floor_priority_caps,omitempty"`
 	PriorityPolicy    map[string]interface{} `json:"priority_policy,omitempty"`
 	UserPriorities    map[string]int         `json:"user_priorities,omitempty"`
+	// The members' <user-reception-priority> of the MCVideo group document (TS 24.581 clause 14.3.6: the
+	// controlling function answers "mc_reception_priority" with the lower of the offered and this value).
+	UserReceptionPriorities map[string]int `json:"user_reception_priorities,omitempty"`
 	// <mcvideo-allow-emergency-call>, <mcvideo-allow-imminent-peril-call> and <mcvideo-allow-emergency-alert> for
 	// every member (TS 24.481 clause 7.2.12.1), as Group.AllowEmergencyCall and the others for MCPTT.
 	AllowEmergencyCall  bool `json:"allow_emergency_call,omitempty"`

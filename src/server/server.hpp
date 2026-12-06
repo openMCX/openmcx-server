@@ -286,6 +286,9 @@ protected:
     // "mc_ssrc" it returned, which the first Floor Granted assigns (0: none).
     bool implicit_floor = false;
     std::uint32_t implicit_audio_ssrc = 0;
+    // MCVideo (TS 24.581 clauses 14.3.7 and 14.3.8): the "mc_video_ssrc" the answer returned with "mc_audio_ssrc"
+    // (implicit_audio_ssrc), which the first Transmission Granted assigns (0: none).
+    std::uint32_t implicit_video_ssrc = 0;
     // MCVideo reception control (TS 24.581 clause 4.1.1.2): whether this participant accepted
     // the current transmission (Receive Media Request) and gets its video relayed.
     bool receiving = true;
@@ -2237,6 +2240,11 @@ protected:
   // TS 24.581 clause 6.3.4.4.5: the media of a leg besides speech (MCVideo video), read in the run loop once per
   // loop and leg that has a video socket; the packets are handled without further virtual calls.
   virtual void service_media_packets(Leg &leg) = 0;
+
+  //------------------------------------------------------------------------------
+  // A control command (the run loop's control FIFO) that is the service's own; true when it was one. The MCVideo
+  // server's lab-only transmission control commands ("tc-..."), for instance; none by default.
+  virtual bool service_command(const std::string & /*command*/) { return false; }
 
   //------------------------------------------------------------------------------
   // TS 24.281 clauses 6.4 and 13.2.3.2.3: the service's start of a newly active leg (MCVideo: the URL of a pushed

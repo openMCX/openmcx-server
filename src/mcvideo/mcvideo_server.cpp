@@ -36,6 +36,9 @@ bool McvideoServer::initial_service_state(const std::shared_ptr<Leg> &leg, const
   if (session->server_video == "record" && leg->origin) send_push_url(session, *leg);
   if (session->no_media_control) return false; // nothing to arbitrate (TS 24.281 clause 10.2.3)
   const auto owner = session->arbitrator->owner();
+  leg->implicit_floor = false; // the answer's part of the implicit request (accept_implicit_floor_request) is done
+  // Granted before the SIP 200 (OK) (lab-only tc-early, early_grant): already told.
+  if (owner == leg->user) return true;
   // The originator's implicit request (TS 24.281 clause 6.4), or the pulled callee's in
   // its answer (TS 24.281 clause 12.2.2.2): the one whose video the call carries.
   const bool implicit =
