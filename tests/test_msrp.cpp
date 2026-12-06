@@ -315,6 +315,38 @@ int main() {
           "each connection's message reaches the callbacks then in place");
   }
 
+  // RFC 4975 section 7.1.1 with TS 24.582 clauses 6.1.1.2.1 5. and 7.1.2.1 4.: a non-200 response to a SEND the
+  // endpoint issued fails that message: the `refused` callback gets its status and comment, `sent` does not follow
+  // for it; a later accepted SEND completes the transfer.
+  {
+    Endpoint passive;
+    Endpoint::Callbacks judge{[](const Message &) {}, {}, {}, {}};
+    judge.accept = [](const Message &message) -> std::pair<unsigned, std::string> {
+      return message.body == "big" ? std::pair<unsigned, std::string>{413, "Too Large"}
+                                   : std::pair<unsigned, std::string>{200, "OK"};
+    };
+    const auto local = passive.listen("127.0.0.1", judge);
+    Endpoint active;
+    std::vector<std::pair<unsigned, std::string>> refusals;
+    int sent = 0;
+    Endpoint::Callbacks mine{{}, {}, [&] { ++sent; }, {}};
+    mine.refused = [&](unsigned status, std::string_view comment) { refusals.emplace_back(status, comment); };
+    active.connect(local, Uri{"127.0.0.1", random_ident(), "tcp", 0, false}, mine);
+    active.send("application/vnd.3gpp.mcdata-payload", "big");
+    for (int attempt = 0; attempt < 400 && refusals.empty(); ++attempt) {
+      active.poll();
+      passive.poll();
+    }
+    check(refusals.size() == 1 && refusals.front().first == 413 && refusals.front().second == "Too Large" && sent == 0,
+          "a 413 to the SEND: refused(413, \"Too Large\"), the transfer not complete");
+    active.send("application/vnd.3gpp.mcdata-payload", "ok");
+    for (int attempt = 0; attempt < 400 && sent == 0; ++attempt) {
+      active.poll();
+      passive.poll();
+    }
+    check(sent == 1 && refusals.size() == 1, "a 200 to the next SEND completes the transfer");
+  }
+
   // RFC 4975 section 7.1.2: a REPORT is not answered and is no message for the application; a SEND is answered
   // unless its Failure-Report is "no". A raw TCP peer sends them to a listening endpoint.
   {
@@ -380,6 +412,60 @@ int main() {
               reported.find("Byte-Range: 1-3/3") != std::string::npos,
           "a success report is sent when asked for");
     if (peer >= 0) ::close(peer);
+  }
+
+  // TS 24.582 clauses 6.1.1.2.1 p1 4., p2 and 7.1.2.1 p2 (TS 37.579-1 table 5.3C.2.3-1 steps 7-8): the active
+  // endpoint's binding SEND asks for its response (no "Failure-Report: no"), and the content waits for the 200 (OK) to
+  // it: "On receiving MSRP 200 (OK) response to the first MSRP SEND request, the MCData client ... shall send". A raw
+  // TCP listener plays the passive peer.
+  {
+    const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t length = sizeof(address);
+    check(listener >= 0 && ::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0 &&
+              ::listen(listener, 1) == 0 &&
+              ::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length) == 0,
+          "a raw MSRP listener");
+    const auto theirs = Uri{"127.0.0.1", random_ident(), "tcp", ntohs(address.sin_port), false};
+    Endpoint active;
+    int sent = 0;
+    active.connect(theirs, Uri{"127.0.0.1", random_ident(), "tcp", 9, false}, {{}, {}, [&] { ++sent; }, {}});
+    const int peer = ::accept(listener, nullptr, nullptr);
+    check(peer >= 0, "the active endpoint connects");
+    active.send("application/vnd.3gpp.mcdata-payload", "sds");
+    std::string seen;
+    const auto read_some = [&] {
+      for (int attempt = 0; attempt < 50; ++attempt) {
+        active.poll();
+        char buffer[4096];
+        const auto got = ::recv(peer, buffer, sizeof(buffer), MSG_DONTWAIT);
+        if (got > 0) seen.append(buffer, static_cast<std::size_t>(got));
+      }
+    };
+    read_some();
+    Message bind;
+    const auto used = seen.empty() ? 0 : decode(seen, bind);
+    check(used > 0 && bind.method == "SEND" && bind.body.empty(), "the first SEND is the empty binding SEND");
+    check(bind.failure_report.empty(), "the binding SEND asks for its response (no Failure-Report: no)");
+    check(seen.size() == used, "no other SEND before the 200 (OK) to the binding SEND");
+    seen.erase(0, used);
+    Message ok;
+    ok.transaction = bind.transaction;
+    ok.status = 200;
+    ok.comment = "OK";
+    ok.to_path = bind.from_path;
+    ok.from_path = {theirs};
+    const auto bytes = encode(ok);
+    check(::send(peer, bytes.data(), bytes.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size()),
+          "the peer answers the binding SEND 200");
+    read_some();
+    Message content;
+    check(!seen.empty() && decode(seen, content) > 0 && content.body == "sds" && sent == 0,
+          "the content SEND follows the 200 (OK) to the binding SEND; the binding's 200 completes no transfer");
+    if (peer >= 0) ::close(peer);
+    if (listener >= 0) ::close(listener);
   }
 
   // RFC 4975 section 7.3 with TS 24.582 clause 6.3.1.3 steps 3 and 4: the application decides the response to the last

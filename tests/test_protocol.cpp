@@ -2116,6 +2116,39 @@ int main() {
     const auto alert = parse_mcdata_profile(alerting);
     check(alert.group_alert_entry_info == "DedicatedGroup" && alert.group_alert_uri == "sip:g@x",
           "the <GroupEmergencyAlert> entry (TS 24.282 clause 6.2.8.1.6)");
+    // TS 24.484 clause 10.3.2.1 item 11 b xx H): <MCData-group-call> in the actions' <anyExt> (TS 24.282 clause
+    // 6.2.8.1.8 1)a), 1)b)); absent, empty.
+    check(data.emergency_group_entry_info.empty() && data.imminent_group_entry_info.empty(), "no MCData-group-call");
+    auto initiating = data_profile;
+    initiating.replace(initiating.find("</anyExt><allow-private-call"), 0,
+                       "<MCData-group-call><EmergencyCall><MCDataGroupInitiation><entry entry-info=\"DedicatedGroup\">"
+                       "<uri-entry>sip:g@x</uri-entry></entry></MCDataGroupInitiation></EmergencyCall><ImminentPerilCall>"
+                       "<MCDataGroupInitiation><entry entry-info=\"UseCurrentlySelectedGroup\"><uri-entry/></entry>"
+                       "</MCDataGroupInitiation></ImminentPerilCall></MCData-group-call>");
+    const auto initiation = parse_mcdata_profile(initiating);
+    check(initiation.emergency_group_entry_info == "DedicatedGroup" && initiation.emergency_group_uri == "sip:g@x" &&
+              initiation.imminent_group_entry_info == "UseCurrentlySelectedGroup" &&
+              initiation.imminent_group_uri.empty(),
+          "the <MCDataGroupInitiation> entries of <MCData-group-call> (TS 24.282 clause 6.2.8.1.8)");
+    // TS 24.484 clause 10.3.2.1 item 9 i (TS 24.282 clause 10.2.2.1 p2): <MCDataContentServerURI> of <OnNetwork>'s
+    // <anyExt>; absent, empty.
+    check(data.content_server_uri.empty(), "no MCDataContentServerURI");
+    {
+      auto one = data_profile;
+      one.replace(one.find("</Common>") + 9, 0,
+                  "<OnNetwork index=\"0\"><One-To-One-EmergencyAlert><entry entry-info=\"UsePreConfigured\">"
+                  "<uri-entry>sip:b@x</uri-entry></entry></One-To-One-EmergencyAlert></OnNetwork>");
+      const auto parsed = parse_mcdata_profile(one);
+      check(parsed.one_to_one_alert_entry_info == "UsePreConfigured" && parsed.one_to_one_alert_uri == "sip:b@x" &&
+                data.one_to_one_alert_entry_info.empty(),
+            "the <One-To-One-EmergencyAlert> entry (TS 24.282 clause 6.2.8.3.1.3 2))");
+    }
+    auto content = data_profile;
+    content.replace(content.find("</Common>") + 9, 0,
+                    "<OnNetwork index=\"0\"><anyExt><MCDataContentServerURI>https://msf.x:8443</MCDataContentServerURI>"
+                    "</anyExt></OnNetwork>");
+    check(parse_mcdata_profile(content).content_server_uri == "https://msf.x:8443",
+          "the <MCDataContentServerURI> of the MCData user profile (TS 24.282 clause 10.2.2.1 p2)");
     auto stranger = data_profile;
     stranger.replace(stranger.find("XUI-URI=\"sip:d@x\""), 17, "XUI-URI=\"sip:o@x\"");
     rejects([&] { (void)parse_mcdata_profile(stranger); });

@@ -100,7 +100,38 @@ static void Clause_9_2_3_4_4_CalledAliasReachesTheSelectedUser() {
   assert(one_to_one_called_alias("", "sip:patrol-car-12.fa@mcx.test").empty());
 }
 
+//------------------------------------------------------------------------------
+// TS 24.282 clause 6.3.7.1.1: the re-INVITE to the other participants passes the emergency alert of a group upgrade on
+// (3) c): <alert-ind> "true" when authorised, else "false"), marks the upgrade from imminent peril (3) d)), and on an
+// authorised cancellation of the alert copies <alert-ind> "false" and <originated-by> (4) b) ii)).
+static void Clause_6_3_7_1_1_GroupUpgradeRelaysTheAlert() {
+  auto relay = group_emergency_relay(true, false, true, true, true, true);
+  assert(relay.emergency == true && relay.alert == true && relay.alert_details && !relay.imminent_peril);
+  relay = group_emergency_relay(true, false, true, false, true, true);
+  assert(relay.emergency == true && relay.alert == false && !relay.alert_details);
+  relay = group_emergency_relay(true, true, std::nullopt, true, true, true);
+  assert(relay.alert == false && relay.imminent_peril == false);
+  relay = group_emergency_relay(false, false, false, true, true, true);
+  assert(relay.emergency == false && relay.alert == false && relay.originated_by);
+  relay = group_emergency_relay(false, false, false, true, true, false);
+  assert(relay.emergency == false && !relay.alert && !relay.originated_by);
+  relay = group_emergency_relay(false, false, std::nullopt, true, true, true);
+  assert(relay.emergency == false && !relay.alert && !relay.originated_by);
+  relay = group_emergency_relay(false, false, false, true, false, true);
+  assert(!relay.emergency && !relay.alert);
+}
+
+//------------------------------------------------------------------------------
+// RFC 4028 sections 9 and 10: the refresher's re-INVITE without an MCData-Info body refreshes the session (it was
+// answered 403 "199 expected MIME bodies", and the session expired: suite D.13.1 step 5 on the real lab).
+static void Rfc_4028_RefreshReinviteIsNotAPriorityChange() {
+  assert(reinvite_kind(false) == ReinviteKind::refresh);
+  assert(reinvite_kind(true) == ReinviteKind::priority);
+}
+
 int main() {
+  Rfc_4028_RefreshReinviteIsNotAPriorityChange();
+  Clause_6_3_7_1_1_GroupUpgradeRelaysTheAlert();
   Clause_9_2_3_4_4_CalledAliasReachesTheSelectedUser();
   Clause_7_3_3_CskUploadOpenedWithItsOwnCsk();
   Clause_6_3_1_3_GroupLimitsBoth();

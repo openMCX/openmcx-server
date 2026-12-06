@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +82,51 @@ inline std::map<std::string, std::string> one_to_one_called_alias(const std::str
                                                                   const std::string &called_alias) {
   if (recipient.empty() || called_alias.empty()) return {};
   return {{recipient, called_alias}};
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 6.3.7.1.1: the priority indications of the controlling function's re-INVITE to the other
+// participants of a group session when a participant raises or cancels the group's in-progress emergency state.
+// Step 3 (the state is "true"): <emergency-ind> "true" (b); c) the emergency alert of the received request passed on
+// (clause 6.3.7.1.3: <alert-ind> "true", <mc-org>, the location body) when it carried <alert-ind> "true" and the alert
+// is authorised (clause 6.3.7.2.1), otherwise <alert-ind> "false"; d) <imminentperil-ind> "false" when the group was
+// in the imminent peril state (an upgrade). Step 4 (the state is "false"): b) for an authorised cancellation (clause
+// 6.3.7.2.3) <emergency-ind> "false", and ii) when the request also cancelled an alert (<alert-ind> "false") that the
+// user may cancel (clause 6.3.7.2.2), <alert-ind> "false" and its <originated-by> copied.
+struct GroupEmergencyRelay {
+  std::optional<bool> emergency, imminent_peril, alert;
+  bool alert_details = false; // clause 6.3.7.1.3 steps 2 to 4: <mc-org> and the location body
+  bool originated_by = false; // step 4 b) ii) B): the received <originated-by> copied
+};
+
+inline GroupEmergencyRelay group_emergency_relay(bool state_emergency, bool imminent_was,
+                                                 std::optional<bool> received_alert, bool alert_authorised,
+                                                 bool cancel_authorised, bool alert_cancel_authorised) {
+  GroupEmergencyRelay relay;
+  if (state_emergency) {
+    relay.emergency = true;
+    relay.alert = received_alert == true && alert_authorised;
+    relay.alert_details = *relay.alert;
+    if (imminent_was) relay.imminent_peril = false;
+    return relay;
+  }
+  if (!cancel_authorised) return relay;
+  relay.emergency = false;
+  if (received_alert == false && alert_cancel_authorised) {
+    relay.alert = false;
+    relay.originated_by = true;
+  }
+  return relay;
+}
+
+// A re-INVITE inside an established MCData media plane session: a session refresh (RFC 4028 sections 9 and 10: the
+// refresher's re-INVITE, here without an MCData-Info body because it asks for no change, TS 24.282 clauses 6.2.7 and
+// 6.2.8.4 put one in every priority change) is answered 200 (OK) with the session as it is; with an MCData-Info body it
+// is a priority change (TS 24.282 clauses 6.3.7.1.1, 6.3.7.2.3).
+enum class ReinviteKind { refresh, priority };
+
+inline ReinviteKind reinvite_kind(bool has_info_body) {
+  return has_info_body ? ReinviteKind::priority : ReinviteKind::refresh;
 }
 
 } // namespace mcx

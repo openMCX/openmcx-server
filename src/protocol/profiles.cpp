@@ -8,6 +8,7 @@
 // Specifications: TS 24.484 V19.6.0 (Rel-19), TS 24.481 V19.3.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), RFC 4745.
 
 #include "protocol_internal.hpp"
+#include <functional>
 
 namespace mcx {
 
@@ -69,6 +70,9 @@ std::set<std::string> parse_profile_actions(std::string_view xml) {
            !xmlStrEqual(action->ns->href, BAD_CAST profile_extension_ns) &&
            (ns != profile_ns || !xmlStrEqual(action->ns->href, BAD_CAST mcdata_profile_ns))))
         continue;
+      // TS 24.484 clause 10.3.2.1 item 11 b xx H): <MCData-group-call> is the one structured element of the MCData
+      // actions' <anyExt> (parse_mcdata_profile reads it), not a right.
+      if (is(action, "MCData-group-call", mcdata_profile_ns)) continue;
       auto value = scalar(action);
       value.erase(0, value.find_first_not_of(" \t\r\n"));
       value.erase(value.find_last_not_of(" \t\r\n") + 1);
@@ -153,11 +157,59 @@ McdataProfile parse_mcdata_profile(std::string_view xml) {
         if (auto inner = unique_child(uri, "uri-entry", ns, false)) kms = text(inner);
       if (!id.empty()) out.one_to_one_kms[id] = kms;
     }
+  // TS 24.484 clause 10.3.2.1 item 9 i (TS 24.282 clauses 10.2.2.1, 10.2.4.1 2)a)): <MCDataContentServerURI>, the
+  // absolute URI of the media storage function, in the <anyExt> of <OnNetwork> (or directly under it).
+  for (auto on = root->children; on; on = on->next) {
+    if (!is(on, "OnNetwork", ns)) continue;
+    // Item 9 h (TS 24.282 clause 6.2.8.3.1.3 2)): the <entry> of <One-To-One-EmergencyAlert>.
+    if (auto alert = unique_child(on, "One-To-One-EmergencyAlert", ns, false))
+      if (auto entry = unique_child(alert, "entry", ns, false)) {
+        out.one_to_one_alert_entry_info = attr(entry, "entry-info");
+        if (auto uri = unique_child(entry, "uri-entry", ns, false)) out.one_to_one_alert_uri = text(uri);
+      }
+    break;
+  }
+  for (auto on = root->children; on && out.content_server_uri.empty(); on = on->next) {
+    if (!is(on, "OnNetwork", ns)) continue;
+    for (auto child = on->children; child && out.content_server_uri.empty(); child = child->next) {
+      if (is(child, "MCDataContentServerURI", ns))
+        out.content_server_uri = text(child);
+      else if (is(child, "anyExt", ns))
+        if (auto uri = unique_child(child, "MCDataContentServerURI", ns, false)) out.content_server_uri = text(uri);
+    }
+  }
   if (auto alert = unique_child(common, "GroupEmergencyAlert", ns, false))
     if (auto entry = unique_child(alert, "entry", ns, false)) {
       out.group_alert_entry_info = attr(entry, "entry-info");
       if (auto uri = unique_child(entry, "uri-entry", ns, false)) out.group_alert_uri = text(uri);
     }
+  // Item 11 b xx H): <MCData-group-call> in the <anyExt> of a rule's <actions> (any depth under the ruleset: the
+  // first one found); its <EmergencyCall> and <ImminentPerilCall> each name an <MCDataGroupInitiation> <entry>
+  // (TS 24.282 clause 6.2.8.1.8).
+  std::function<xmlNode *(xmlNode *)> find_group_call = [&](xmlNode *node) -> xmlNode * {
+    for (auto child = node->children; child; child = child->next) {
+      if (child->type != XML_ELEMENT_NODE) continue;
+      if (is(child, "MCData-group-call", ns)) return child;
+      if (auto found = find_group_call(child)) return found;
+    }
+    return nullptr;
+  };
+  for (auto rules = root->children; rules; rules = rules->next) {
+    if (!is(rules, "ruleset", common_policy_ns)) continue;
+    if (auto group_call = find_group_call(rules)) {
+      const auto initiation = [&](const char *kind, std::string &info, std::string &uri) {
+        auto call = unique_child(group_call, kind, ns, false);
+        auto init = call ? unique_child(call, "MCDataGroupInitiation", ns, false) : nullptr;
+        auto entry = init ? unique_child(init, "entry", ns, false) : nullptr;
+        if (!entry) return;
+        info = attr(entry, "entry-info");
+        if (auto inner = unique_child(entry, "uri-entry", ns, false)) uri = text(inner);
+      };
+      initiation("EmergencyCall", out.emergency_group_entry_info, out.emergency_group_uri);
+      initiation("ImminentPerilCall", out.imminent_group_entry_info, out.imminent_group_uri);
+    }
+    break;
+  }
   return out;
 }
 
@@ -543,7 +595,9 @@ ServiceProtection parse_service_protection(std::string_view xml) {
 //------------------------------------------------------------------------------
 // TS 24.484 clause 9.4.2.1 item c and 9.4.2.6 (clause 8.4.2.1 for MCPTT): the <adhoc-group-call> of the <anyExt> of
 // <on-network>. Absent, ad hoc group calls are not supported; present, <allow-adhoc-group-call-support> says whether
-// they are (TS 24.281 clause 22.2.2.1.1: the client skips the procedure when it is absent or "false").
+// they are (TS 24.281 clause 22.2.2.1.1: the client skips the procedure when it is absent or "false"). The MCData
+// service configuration's counterpart is <adhoc-group-data-comn> with <allow-adhoc-group-data-comn-support> (TS 24.484
+// clause 10.4.2.1, schema clause 10.4.2.3; TS 24.282 clause 24.2.2.1.1).
 ServiceAdhoc parse_service_adhoc(std::string_view xml) {
   auto doc = document(xml);
   const auto [on, ns] = service_on_network(doc.get());
@@ -551,10 +605,16 @@ ServiceAdhoc parse_service_adhoc(std::string_view xml) {
   for (auto ext = on->children; ext; ext = ext->next) {
     if (!is(ext, "anyExt", ns)) continue;
     auto adhoc = unique_child(ext, "adhoc-group-call", ns, false);
+    const char *allow_name = "allow-adhoc-group-call-support";
+    const char *invalid_value = "invalid allow-adhoc-group-call-support value";
+    if (!adhoc && (adhoc = unique_child(ext, "adhoc-group-data-comn", ns, false))) {
+      allow_name = "allow-adhoc-group-data-comn-support";
+      invalid_value = "invalid allow-adhoc-group-data-comn-support value";
+    }
     if (!adhoc) continue;
-    const auto allow = scalar(unique_child(adhoc, "allow-adhoc-group-call-support", ns));
+    const auto allow = scalar(unique_child(adhoc, allow_name, ns));
     if (allow != "true" && allow != "false" && allow != "1" && allow != "0")
-      invalid("invalid allow-adhoc-group-call-support value");
+      invalid(invalid_value);
     out.supported = allow == "true" || allow == "1";
     if (auto max = unique_child(adhoc, "max-no-participants", ns, false))
       out.max_participants = number(scalar(max), 65535);
@@ -567,6 +627,12 @@ McDataTxRxLimits parse_mcdata_tx_limits(std::string_view xml) {
   auto doc = document(xml);
   const auto [on, ns] = service_on_network(doc.get());
   McDataTxRxLimits out;
+  if (auto availability = unique_child(on, "file-availability", ns, false)) {
+    if (auto value = unique_child(availability, "default-file-availability", ns, false))
+      out.default_file_availability = number(scalar(value), 0xFFFFFFFFull);
+    if (auto value = unique_child(availability, "max-file-availability", ns, false))
+      out.max_file_availability = number(scalar(value), 0xFFFFFFFFull);
+  }
   auto control = unique_child(on, "tx-and-rx-control", ns, false);
   if (!control) return out;
   const auto value = [&](const char *name) -> std::optional<std::uint64_t> {

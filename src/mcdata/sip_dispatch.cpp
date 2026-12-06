@@ -141,6 +141,8 @@ SipResponse DataServer::dispatch(const SipMessage &request) {
         return reject(404, "141 user unknown to the participating function", asserted, "affiliation-subscription");
       // TS 24.282 clause 7.3.6.1: subscription to the user's service settings, new or in its dialog.
       if (event_name == poc_settings_event) return settings_subscribe(request, *user);
+      // TS 24.282 clauses 25.3 and 25.4.1: the conference event package of an MCData group session.
+      if (event_name == "conference") return conference_subscribe(request, *user);
       if (event_name != "presence") {
         response.status_code = 489;
         return response;
@@ -151,6 +153,10 @@ SipResponse DataServer::dispatch(const SipMessage &request) {
       if (const auto *info_part = part(request, mcdata::info_mime); info_part && request.request_uri == service_uri_)
         if (mcdata::parse_info(info_part->body).request_type == "functional-alias-status-determination")
           return alias_status_subscribe(request, *user);
+      // TS 24.282 clause 8.3.3.9: a subscription to group dynamic data, initial or in its dialog.
+      if (is_gdd_subscribe(request)) return gdd_subscribe(request, *user);
+      // A subscription to another user's affiliation status in its dialog (clause 8.3.2.4 step 4).
+      if (affiliation_watches_.contains(request.dialog_id)) return affiliation_rewatch(request);
       // An initial SUBSCRIBE targets the PSI; an in-dialog one the server's contact.
       if (request.request_uri != service_uri_ && request.dialog_id != user->subscription)
         return reject(404, "", asserted, "affiliation-subscription");

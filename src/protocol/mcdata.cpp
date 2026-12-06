@@ -222,7 +222,51 @@ constexpr std::uint8_t iei_in_reply_to = 0x21, iei_application_id = 0x22, iei_di
                        iei_file_metadata = 0x79, iei_completion_request = 0x9, iei_mandatory_download = 0xa,
                        iei_extension_response = 0xc, iei_release_response = 0xd, iei_data_query = 0xb,
                        iei_group_id = 0x7b, iei_deferred_fd = 0x52;
+
+//------------------------------------------------------------------------------
+// TS 24.379 annex I.2.2.7 and I.2.2.8 (the MONP rules of TS 24.282 clause 15.1.1): an IE whose IEI the message does not
+// define is skipped, not an error. An IEI the MCData protocol defines elsewhere has its known format (TS 24.282 tables
+// 15.1.2.1-1 to 15.1.13.1-1: '21' TV of 17 octets, '22' TV of 2 octets, '51' to '53' TLV-E); any other follows the rule
+// of I.2.2.7: bit 8 set, a one-octet IE (type 1 or 2); bits 7 to 4 set, TLV-E; otherwise TLV with one length octet.
+void skip_unknown(Reader &in, std::uint8_t iei) {
+  if (iei & 0x80) return;
+  if (iei == iei_in_reply_to) {
+    (void)in.take(16);
+  } else if (iei == iei_application_id) {
+    (void)in.octet();
+  } else if ((iei & 0x78) == 0x78 || iei == iei_sender || iei == iei_deferred_fd || iei == iei_application_metadata) {
+    (void)in.tlv_e();
+  } else {
+    (void)in.take(in.octet());
+  }
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 table 15.2.24-1 and table 15.2.24-2: Extended application ID contents are a content type octet (TEXT or
+// URI) and the data; clause 15.2.1: a reserved value is not sent, and a message with one is discarded.
+const std::string &checked_extended_application(const std::string &contents) {
+  if (contents.empty()) invalid("Extended application ID without content type");
+  const auto type = static_cast<std::uint8_t>(contents[0]);
+  if (type != static_cast<std::uint8_t>(ExtendedApplicationType::Text) &&
+      type != static_cast<std::uint8_t>(ExtendedApplicationType::Uri))
+    invalid("reserved Extended application ID content type");
+  return contents;
+}
 } // namespace
+
+//------------------------------------------------------------------------------
+// TS 24.282 table 15.2.24-1: the Extended application ID contents of a content type and its data.
+std::string extended_application_id(ExtendedApplicationType type, std::string_view data) {
+  std::string contents(1, static_cast<char>(type));
+  contents += data;
+  return checked_extended_application(contents);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 table 15.2.24-3: the Extended application ID data, after the content type octet.
+std::string extended_application_data(std::string_view contents) {
+  return contents.empty() ? std::string{} : std::string(contents.substr(1));
+}
 
 //------------------------------------------------------------------------------
 // TS 24.282 annex D.1: writes an application/vnd.3gpp.mcdata-info+xml body: <mcdata-Params> and the elements of
@@ -515,7 +559,8 @@ std::string encode(const SdsSignalling &sds) {
     if (static_cast<std::uint8_t>(sds.disposition) > 3) invalid("reserved SDS disposition request type");
     out += static_cast<char>(iei_disposition << 4 | static_cast<std::uint8_t>(sds.disposition));
   }
-  if (sds.extended_application_id) put_tlv_e(out, iei_extended_application_id, *sds.extended_application_id);
+  if (sds.extended_application_id)
+    put_tlv_e(out, iei_extended_application_id, checked_extended_application(*sds.extended_application_id));
   if (sds.user_location) put_tlv_e(out, iei_user_location, *sds.user_location);
   if (sds.sender) put_tlv_e(out, iei_sender, *sds.sender);
   if (sds.application_metadata) put_tlv_e(out, iei_application_metadata, *sds.application_metadata);
@@ -541,19 +586,33 @@ SdsSignalling decode_sds_signalling(std::string_view bytes) {
       sds.disposition = static_cast<DispositionRequest>(value);
       continue;
     }
+    if (iei != iei_in_reply_to && iei != iei_application_id && iei != iei_extended_application_id &&
+        iei != iei_user_location && iei != iei_sender && iei != iei_application_metadata) {
+      skip_unknown(in, iei); // TS 24.379 annex I.2.2.7, I.2.2.8
+      continue;
+    }
     once(seen, iei);
     switch (iei) {
     case iei_in_reply_to: sds.in_reply_to = in.uuid(); break;
     case iei_application_id: sds.application_id = in.octet(); break;
-    case iei_extended_application_id: sds.extended_application_id = in.tlv_e(); break;
+    case iei_extended_application_id: sds.extended_application_id = checked_extended_application(in.tlv_e()); break;
     case iei_user_location: sds.user_location = in.tlv_e(); break;
     case iei_sender: sds.sender = in.tlv_e(); break;
     case iei_application_metadata: sds.application_metadata = in.tlv_e(); break;
-    default: invalid("unknown SDS SIGNALLING PAYLOAD information element");
     }
   }
 
   return sds;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 table 15.2.13-3: the sizes of payload data the content type fixes: LOCATION 6 octets, LOCATION ALTITUDE 2,
+// CODED TEXT at least the 2 octets of its character set.
+static void check_payload_size(const Payload &payload) {
+  if ((payload.type == ContentType::Location && payload.data.size() != 6) ||
+      (payload.type == ContentType::LocationAltitude && payload.data.size() != 2) ||
+      (payload.type == ContentType::CodedText && payload.data.size() < 2))
+    invalid("invalid payload length for its content type");
 }
 
 //------------------------------------------------------------------------------
@@ -566,6 +625,7 @@ std::string encode(const DataPayload &data) {
   for (const auto &payload : data.payloads) {
     const auto type = static_cast<std::uint8_t>(payload.type);
     if (type < 1 || type > 10) invalid("reserved payload content type");
+    check_payload_size(payload);
     put_tlv_e(out, iei_payload, std::string(1, static_cast<char>(type)) + payload.data);
   }
   return out;
@@ -582,17 +642,16 @@ DataPayload decode_data_payload(std::string_view bytes) {
   while (!in.done()) {
     const auto iei = in.octet();
     if (iei == iei_protected_payload) invalid("protected MCData payloads are not implemented");
-    if (iei != iei_payload) invalid("unknown DATA PAYLOAD information element");
+    if (iei != iei_payload) {
+      skip_unknown(in, iei); // TS 24.379 annex I.2.2.7, I.2.2.8
+      continue;
+    }
     const auto value = in.tlv_e();
     if (value.empty()) invalid("payload without content type");
     const auto type = static_cast<std::uint8_t>(value[0]);
     if (type < 1 || type > 10) invalid("reserved payload content type");
     Payload payload{static_cast<ContentType>(type), value.substr(1)};
-    // TS 24.282 table 15.2.13-3 fixed sizes.
-    if ((payload.type == ContentType::Location && payload.data.size() != 6) ||
-        (payload.type == ContentType::LocationAltitude && payload.data.size() != 2) ||
-        (payload.type == ContentType::CodedText && payload.data.size() < 2))
-      invalid("invalid payload length for its content type");
+    check_payload_size(payload);
     data.payloads.push_back(std::move(payload));
   }
   if (data.payloads.size() != count) invalid("number of payloads does not match the Payload IEs");
@@ -614,7 +673,7 @@ std::string encode(const SdsNotification &notification) {
     out += static_cast<char>(*notification.application_id);
   }
   if (notification.extended_application_id)
-    put_tlv_e(out, iei_extended_application_id, *notification.extended_application_id);
+    put_tlv_e(out, iei_extended_application_id, checked_extended_application(*notification.extended_application_id));
   if (notification.sender) put_tlv_e(out, iei_sender, *notification.sender);
   return out;
 }
@@ -634,12 +693,17 @@ SdsNotification decode_sds_notification(std::string_view bytes) {
   std::set<std::uint8_t> seen;
   while (!in.done()) {
     const auto iei = in.octet();
+    if (iei != iei_application_id && iei != iei_extended_application_id && iei != iei_sender) {
+      skip_unknown(in, iei); // TS 24.379 annex I.2.2.7, I.2.2.8
+      continue;
+    }
     once(seen, iei);
     switch (iei) {
     case iei_application_id: notification.application_id = in.octet(); break;
-    case iei_extended_application_id: notification.extended_application_id = in.tlv_e(); break;
+    case iei_extended_application_id:
+      notification.extended_application_id = checked_extended_application(in.tlv_e());
+      break;
     case iei_sender: notification.sender = in.tlv_e(); break;
-    default: invalid("unknown SDS NOTIFICATION information element");
     }
   }
   return notification;
@@ -669,7 +733,8 @@ std::string encode(const FdSignalling &fd) {
   if (!fd.file_url.empty())
     put_tlv_e(out, iei_payload, std::string(1, static_cast<char>(ContentType::FileUrl)) + fd.file_url);
   if (fd.metadata) put_tlv_e(out, iei_file_metadata, *fd.metadata);
-  if (fd.extended_application_id) put_tlv_e(out, iei_extended_application_id, *fd.extended_application_id);
+  if (fd.extended_application_id)
+    put_tlv_e(out, iei_extended_application_id, checked_extended_application(*fd.extended_application_id));
   if (fd.user_location) put_tlv_e(out, iei_user_location, *fd.user_location);
   if (fd.sender) put_tlv_e(out, iei_sender, *fd.sender);
   if (fd.application_metadata) put_tlv_e(out, iei_application_metadata, *fd.application_metadata);
@@ -698,6 +763,12 @@ FdSignalling decode_fd_signalling(std::string_view bytes) {
     }
     // TS 24.282 clause 10.2.4.4.2 step 6: only one Payload IE (warning 210, which the server reads in the message).
     if (iei == iei_payload && payload) invalid("an FD SIGNALLING PAYLOAD carries only one file URL");
+    if (iei != iei_in_reply_to && iei != iei_application_id && iei != iei_payload && iei != iei_file_metadata &&
+        iei != iei_extended_application_id && iei != iei_user_location && iei != iei_sender &&
+        iei != iei_application_metadata && iei != iei_protected_payload) {
+      skip_unknown(in, iei); // TS 24.379 annex I.2.2.7, I.2.2.8
+      continue;
+    }
     once(seen, iei);
     switch (iei) {
     case iei_in_reply_to: fd.in_reply_to = in.uuid(); break;
@@ -712,12 +783,11 @@ FdSignalling decode_fd_signalling(std::string_view bytes) {
       break;
     }
     case iei_file_metadata: fd.metadata = in.tlv_e(); break;
-    case iei_extended_application_id: fd.extended_application_id = in.tlv_e(); break;
+    case iei_extended_application_id: fd.extended_application_id = checked_extended_application(in.tlv_e()); break;
     case iei_user_location: fd.user_location = in.tlv_e(); break;
     case iei_sender: fd.sender = in.tlv_e(); break;
     case iei_application_metadata: fd.application_metadata = in.tlv_e(); break;
     case iei_protected_payload: invalid("protected MCData payloads are not implemented");
-    default: invalid("unknown FD SIGNALLING PAYLOAD information element");
     }
   }
   if (payload && fd.file_url.empty()) invalid("an FD SIGNALLING PAYLOAD carries one FILEURL payload");
@@ -740,7 +810,7 @@ std::string encode(const FdNotification &notification) {
     out += static_cast<char>(*notification.application_id);
   }
   if (notification.extended_application_id)
-    put_tlv_e(out, iei_extended_application_id, *notification.extended_application_id);
+    put_tlv_e(out, iei_extended_application_id, checked_extended_application(*notification.extended_application_id));
   if (notification.sender) put_tlv_e(out, iei_sender, *notification.sender);
   return out;
 }
@@ -760,12 +830,17 @@ FdNotification decode_fd_notification(std::string_view bytes) {
   std::set<std::uint8_t> seen;
   while (!in.done()) {
     const auto iei = in.octet();
+    if (iei != iei_application_id && iei != iei_extended_application_id && iei != iei_sender) {
+      skip_unknown(in, iei); // TS 24.379 annex I.2.2.7, I.2.2.8
+      continue;
+    }
     once(seen, iei);
     switch (iei) {
     case iei_application_id: notification.application_id = in.octet(); break;
-    case iei_extended_application_id: notification.extended_application_id = in.tlv_e(); break;
+    case iei_extended_application_id:
+      notification.extended_application_id = checked_extended_application(in.tlv_e());
+      break;
     case iei_sender: notification.sender = in.tlv_e(); break;
-    default: invalid("unknown FD NOTIFICATION information element");
     }
   }
   return notification;
@@ -785,6 +860,8 @@ std::string encode(const FdNetworkNotification &notification) {
     out += static_cast<char>(iei_application_id);
     out += static_cast<char>(*notification.application_id);
   }
+  if (notification.extended_application_id)
+    put_tlv_e(out, iei_extended_application_id, checked_extended_application(*notification.extended_application_id));
   return out;
 }
 
@@ -803,9 +880,15 @@ FdNetworkNotification decode_fd_network_notification(std::string_view bytes) {
   std::set<std::uint8_t> seen;
   while (!in.done()) {
     const auto iei = in.octet();
+    if (iei != iei_application_id && iei != iei_extended_application_id) {
+      skip_unknown(in, iei); // TS 24.379 annex I.2.2.7, I.2.2.8
+      continue;
+    }
     once(seen, iei);
-    if (iei != iei_application_id) invalid("unknown FD NETWORK NOTIFICATION information element");
-    notification.application_id = in.octet();
+    if (iei == iei_application_id)
+      notification.application_id = in.octet();
+    else
+      notification.extended_application_id = checked_extended_application(in.tlv_e());
   }
   return notification;
 }
@@ -843,7 +926,7 @@ DeferredListResponse decode_deferred_list_response(std::string_view bytes) {
     case iei_protected_payload: (void)in.tlv_e(); break; // a protected payload this client cannot list
     case iei_group_id: response.groups.push_back(in.tlv_e()); break;
     case iei_deferred_fd: response.fd_payloads.push_back(in.tlv_e()); break;
-    default: invalid("unknown DEFERRED DATA RESPONSE information element");
+    default: skip_unknown(in, iei); // TS 24.379 annex I.2.2.7, I.2.2.8
     }
   }
   return response;
@@ -877,7 +960,7 @@ std::string encode(const FdHttpTermination &termination) {
   if (!termination.file_url.empty())
     put_tlv_e(out, iei_payload, std::string(1, static_cast<char>(ContentType::FileUrl)) + termination.file_url);
   if (termination.extended_application_id)
-    put_tlv_e(out, iei_extended_application_id, *termination.extended_application_id);
+    put_tlv_e(out, iei_extended_application_id, checked_extended_application(*termination.extended_application_id));
   return out;
 }
 
@@ -911,6 +994,10 @@ CommunicationRelease decode_communication_release(std::string_view bytes) {
   while (!in.done()) {
     const auto iei = in.octet();
     const auto value = iei & 0x0f;
+    if (iei >> 4 != iei_data_query && iei >> 4 != iei_extension_response) {
+      skip_unknown(in, iei); // TS 24.379 annex I.2.2.7, I.2.2.8
+      continue;
+    }
     once(seen, iei >> 4);
     if (iei >> 4 == iei_data_query) {
       if (value != 1) invalid("reserved data query type");
@@ -918,8 +1005,6 @@ CommunicationRelease decode_communication_release(std::string_view bytes) {
     } else if (iei >> 4 == iei_extension_response) {
       if (value < 1 || value > 2) invalid("reserved extension response type");
       release.extension = static_cast<ExtensionResponse>(value);
-    } else {
-      invalid("unknown COMMUNICATION RELEASE information element");
     }
   }
   return release;
@@ -949,6 +1034,10 @@ FdHttpTermination decode_fd_http_termination(std::string_view bytes) {
         termination.extension = static_cast<ExtensionResponse>(value);
       continue;
     }
+    if (iei != iei_application_id && iei != iei_payload && iei != iei_extended_application_id) {
+      skip_unknown(in, iei); // TS 24.379 annex I.2.2.7, I.2.2.8
+      continue;
+    }
     once(seen, iei);
     switch (iei) {
     case iei_application_id: termination.application_id = in.octet(); break;
@@ -959,8 +1048,9 @@ FdHttpTermination decode_fd_http_termination(std::string_view bytes) {
       termination.file_url = value.substr(1);
       break;
     }
-    case iei_extended_application_id: termination.extended_application_id = in.tlv_e(); break;
-    default: invalid("unknown FD HTTP TERMINATION information element");
+    case iei_extended_application_id:
+      termination.extended_application_id = checked_extended_application(in.tlv_e());
+      break;
     }
   }
 
@@ -990,7 +1080,7 @@ std::string date_time_5322(std::uint64_t seconds) {
 // SHA-256 hash), the file-description and the file-availability.
 std::string file_metadata(const std::string &name, std::uint64_t size, const std::string &type,
                           const std::string &description, std::uint64_t available_until,
-                          const std::string &sha256_hex) {
+                          const std::string &sha256_hex, std::uint64_t modified) {
   std::string out = "file-selector:name:\"" + name + "\" type:" + (type.empty() ? "application/octet-stream" : type) +
                     " size:" + std::to_string(size);
   if (sha256_hex.size() == 64 && sha256_hex.find_first_not_of("0123456789abcdef") == std::string::npos) {
@@ -1002,8 +1092,10 @@ std::string file_metadata(const std::string &name, std::uint64_t size, const std
       out += static_cast<char>(std::toupper(static_cast<unsigned char>(sha256_hex[at + 1])));
     }
   }
-  if (!description.empty()) out += "\r\nfile-description:" + description;
+  // RFC 5547 section 6: file-date-attr = "file-date:" date-param, date-param = "modification:" DQUOTE date-time DQUOTE
+  if (modified) out += "\r\nfile-date:modification:\"" + date_time_5322(modified) + "\"";
   if (available_until) out += "\r\nfile-availability:" + date_time_5322(available_until);
+  if (!description.empty()) out += "\r\nfile-description:" + description;
   return out;
 }
 

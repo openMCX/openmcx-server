@@ -75,13 +75,32 @@ MsrpMedia DataServer::media_offer(const std::shared_ptr<MediaSession> &session) 
 SipResponse DataServer::media_reinvite(const SipMessage &request, const std::shared_ptr<MediaSession> &leg) {
   SipResponse response;
   const auto *info_part = part(request, mcdata::info_mime);
-  if (!info_part) return reject(403, "199 expected MIME bodies not in the request", leg->owner, "media-sds-emergency");
+  // RFC 4028 sections 9 and 10 (media_rules.hpp reinvite_kind): a session refresh keeps the session as it is.
+  if (reinvite_kind(info_part != nullptr) == ReinviteKind::refresh) {
+    response.status_code = 200;
+    response.local_sdp = leg->sdp;
+    leg->deadline = monotonic_ms() + cfg_.at("mcdata").value("media", Json::object()).value("session_ms", 60000u);
+    event("mcdata_media_session_refreshed", {{"user_id", leg->owner}, {"dialog", request.dialog_id}});
+    return response;
+  }
   const auto info = mcdata::parse_info(info_part->body);
 
-  // The ad hoc group emergency and imminent peril communications are not implemented.
-  if (leg->adhoc) return reject(403, "", leg->owner, "media-adhoc-priority");
-  if (!leg->group.empty()) return media_group_reinvite(leg, info);
+  if (leg->adhoc) {
+    // Lab only (lab_hooks.hpp refuse-adhoc): the refusal of a modification of the ad hoc group's participants or
+    // criteria (TS 24.282 clause 24.4.5.1.1 step 3: 403 with warning 243), taken by this request and so not left
+    // armed for the next ad hoc group request.
+    if (auto refused = lab_adhoc_refusal(leg->owner)) return *refused;
+    // The emergency and imminent peril communications of an ad hoc group session are not implemented.
+    if (info.emergency.has_value() || info.imminent_peril.has_value() || info.alert.has_value())
+      return reject(403, "", leg->owner, "media-adhoc-priority");
+    // TS 24.282 clause 24.4.5.1.1: the modification of its participants or of their criteria.
+    return media_adhoc_modify(request, leg, info);
+  }
+  if (!leg->group.empty()) return media_group_reinvite(request, leg, info);
   const bool emergency = info.emergency == true;
+  // Lab only (lab_hooks.hpp refuse-priority): the upgrade or cancellation is refused.
+  if (info.emergency.has_value())
+    if (auto refused = lab_priority_refusal(leg->owner, true, info.request_type)) return *refused;
   const auto policy = profile(leg->owner).value("mcdata", Json::object());
   if (emergency && !policy.value("emergency_private", false))
     return reject(403, "112 user not authorised to make private calls", leg->owner, "media-sds-emergency");
@@ -99,24 +118,46 @@ SipResponse DataServer::media_reinvite(const SipMessage &request, const std::sha
   if (emergency)
     for (const auto &header : media_priority_headers()) response.headers.push_back(header);
 
+  // TS 24.282 clauses 6.3.7.1.21 / 6.3.7.1.22 (9.2.4.4.7 / 9.2.4.4.8): the re-INVITE to the other user: 2) the received
+  // MCData-Info copied; 3)a) <emergency-ind>; upgrade 3)b) an authorised emergency alert (6.3.7.2.1) passed on with
+  // its location (6.3.7.1.3), 3)c) else <alert-ind> "false"; cancel 3)b) an authorised alert cancellation (6.3.7.2.2):
+  // i) <alert-ind> "false", ii) the <originated-by> copied, 3)c) else no alert cancellation passed on.
+  std::optional<bool> relay_alert;
+  std::string relay_originated_by, relay_location;
+  if (emergency) {
+    if (info.alert == true && policy.value("emergency_alert", false)) {
+      relay_alert = true;
+      if (const auto *body = part(request, mcdata::location_mime)) relay_location = body->body;
+    } else {
+      relay_alert = false;
+    }
+  } else if (info.alert == false && policy.value("alert_cancel", false)) {
+    relay_alert = false;
+    relay_originated_by = info.originated_by;
+  }
   // Tell the other legs of this session, so their clients follow the condition.
   for (auto &[dialog, other] : media_) {
     if (other->key != leg->key || dialog == leg->dialog || !other->session) continue;
     other->emergency = emergency;
-    mcdata::Info notice;
+    mcdata::Info notice = info; // 2)
     notice.request_type = info.request_type;
     notice.request_uri = other->owner;
     notice.calling_user = leg->owner;
     notice.emergency = emergency;
+    notice.alert = relay_alert;
+    notice.originated_by = relay_originated_by;
+    notice.client_id.clear();
+    notice.access_token.clear();
     // TS 24.282 clause 6.3.7.1.8 step 1: the session identity with g.3gpp.mcdata and isfocus.
     auto headers = std::vector<SipHeader>{{"P-Asserted-Service", mcdata::sds_icsi},
                                           {"Contact", "<" + session_identity(leg->key) + ">;+g.3gpp.mcdata;isfocus"}};
     if (emergency)
       for (const auto &header : media_priority_headers()) headers.push_back(header);
-    pending_.push_back([this, dialog, notice, headers, sdp = other->sdp] {
+    pending_.push_back([this, dialog, notice, headers, relay_location, sdp = other->sdp] {
       try {
-        reinvite_leg(dialog, sdp, seal_for_id(notice.request_uri, {{mcdata::info_mime, mcdata::info_xml(notice)}}),
-                     headers);
+        std::vector<BodyPart> parts{{mcdata::info_mime, mcdata::info_xml(notice)}};
+        if (!relay_location.empty()) parts.push_back({mcdata::location_mime, relay_location});
+        reinvite_leg(dialog, sdp, seal_for_id(notice.request_uri, std::move(parts)), headers);
       } catch (const std::exception &error) {
         event("mcdata_media_failed", {{"reason", error.what()}, {"dialog", dialog}});
       }
@@ -132,7 +173,8 @@ SipResponse DataServer::media_reinvite(const SipMessage &request, const std::sha
 // TS 24.282 clause 9.2.4.4.4 with clauses 6.3.7.1.1, 6.3.7.1.8, 6.3.7.1.10 and 6.3.7.1.14: a re-INVITE on a
 // group session raises or cancels the in-progress emergency or imminent peril
 // state of the group, and the other legs are told.
-SipResponse DataServer::media_group_reinvite(const std::shared_ptr<MediaSession> &leg, const mcdata::Info &info) {
+SipResponse DataServer::media_group_reinvite(const SipMessage &request, const std::shared_ptr<MediaSession> &leg,
+                                             const mcdata::Info &info) {
   if (!valid_priority_combination(info))
     return reject(403, "150 invalid combinations of data received in MIME body", leg->owner, "media-group-priority");
   if (!info.emergency && !info.imminent_peril) return reject(403, "", leg->owner, "media-group-priority");
@@ -140,7 +182,16 @@ SipResponse DataServer::media_group_reinvite(const std::shared_ptr<MediaSession>
   const bool enable = emergency ? *info.emergency : *info.imminent_peril;
   if (!priority_authorised(leg->owner, leg->group, emergency, enable))
     return enable ? reject_priority(leg->owner, emergency) : reject(403, "", leg->owner, "media-group-priority");
+  // Lab only (lab_hooks.hpp refuse-priority): the upgrade or cancellation is refused.
+  if (auto refused = lab_priority_refusal(leg->owner, emergency, "group-sds-session")) return *refused;
   auto &state = group_priority_[leg->group];
+  const bool imminent_was = state.imminent;
+  // TS 24.282 clause 6.3.7.1.1 step 3 c): an emergency alert sent with the upgrade, recorded like the alert of an
+  // initial request (clause 6.2.8.1.1 step 3 with clause 6.3.7.2.1); its location goes to the other participants.
+  std::string alert_location;
+  bool alert_passed = false;
+  if (emergency && enable && info.alert == true)
+    if (auto *owner = by_id(leg->owner)) alert_passed = group_alert(request, *owner, leg->group, alert_location);
   bool corrected = false;
   if (emergency) {
     state.emergency = enable;
@@ -177,7 +228,21 @@ SipResponse DataServer::media_group_reinvite(const std::shared_ptr<MediaSession>
     response.headers.push_back({"Warning", warning_value("149 SIP INFO request pending")});
     send_priority_info(leg->dialog, leg->owner, leg->group);
   } else {
-    media_group_notify(leg, in_emergency, in_imminent);
+    // TS 24.282 clauses 6.3.7.1.1 (steps 3 c), 3 d) and 4 b)) and 6.3.7.1.8: the indications passed on.
+    GroupEmergencyRelay relay;
+    if (emergency) {
+      const auto policy = profile(leg->owner).value("mcdata", Json::object());
+      relay = group_emergency_relay(in_emergency, imminent_was, info.alert, alert_passed, true,
+                                    policy.value("alert_cancel", false));
+      if (relay.originated_by && info.alert == false)
+        if (const auto alerts = emergency_alerts_.find(leg->group); alerts != emergency_alerts_.end())
+          alerts->second.erase(info.originated_by.empty() ? leg->owner : info.originated_by);
+    }
+    media_group_notify(
+        leg, in_emergency, in_imminent, relay,
+        relay.alert_details ? profile(leg->owner).value("mcdata", Json::object()).value("organization", std::string{})
+                            : std::string{},
+        relay.originated_by ? info.originated_by : std::string{}, relay.alert_details ? alert_location : std::string{});
     // TS 24.282 clause 6.3.7.1.2: and the affiliated members that are not participating.
     std::vector<std::string> participants;
     for (const auto &[dialog, other] : media_)
@@ -242,7 +307,20 @@ SipResponse DataServer::media_invite(const SipMessage &request) {
   const auto policy = profile(user.id).value("mcdata", Json::object());
   if (!policy.value("transmit_data", false))
     return reject(403, "200 user not authorised to transmit data", user.id, "media-sds");
+  // Lab only (lab_hooks.hpp invite-hold): the request stays being established (a 180 (Ringing), no final answer), so
+  // that the client's CANCEL of a session still being established (TS 24.282 clause 24.2.3.1.1 1)) can be seen; the SIP
+  // engine answers that CANCEL 200 and the INVITE 487 (RFC 3261 section 9.2).
+  if (lab_.take("invite-hold", user.id)) {
+    event("mcdata_lab_reaction", {{"reaction", "invite-hold"}, {"user_id", user.id}, {"dialog", request.dialog_id}});
+    SipResponse ringing;
+    ringing.status_code = 180;
+    ringing.reason = "Ringing";
+    ringing.deferred = true;
+    return ringing;
+  }
   if (invite.adhoc) {
+    // Lab only (lab_hooks.hpp refuse-adhoc): the request is refused.
+    if (auto refused = lab_adhoc_refusal(user.id)) return *refused;
     if (auto refused = media_invite_adhoc_targets(request, user, info, policy, invite)) return *refused;
   } else if (invite.group_request) {
     if (auto refused = media_invite_group_targets(user, info, invite)) return *refused;
@@ -261,6 +339,26 @@ SipResponse DataServer::media_invite(const SipMessage &request) {
                                                                                             : "normal";
   MsrpMedia answer;
   const auto leg = media_invite_leg(request, user, invite, level, answer);
+  // Lab only (lab_hooks.hpp msrp-active): the answer says "a=setup:active" and this server connects to the client's
+  // MSRP URI (RFC 4145, RFC 6135: its empty SEND binds the connection), the client being the passive endpoint (TS 24.582
+  // clauses 6.1.1.2.1 2)b), 6.1.2.2.1 2)b), 7.1.2.1 2)b)).
+  if (lab_.take("msrp-active", user.id)) {
+    answer.setup = "active";
+    leg->sdp = msrp_sdp(answer, 1);
+    const auto peer = msrp::parse_uri(offer.path);
+    const auto local = leg->endpoint->local();
+    const auto dialog = request.dialog_id;
+    pending_.push_back([this, dialog, peer, local] {
+      const auto active = media_session(dialog);
+      if (!active || !active->endpoint) return;
+      try {
+        active->endpoint->connect(peer, local, media_callbacks(active));
+      } catch (const std::exception &error) {
+        event("mcdata_lab_msrp_active_failed", {{"dialog", dialog}, {"reason", error.what()}});
+      }
+    });
+    event("mcdata_lab_reaction", {{"reaction", "msrp-active"}, {"user_id", user.id}, {"dialog", dialog}});
+  }
 
   // TS 24.282 clause 10.2.5.4.4: the inviting client of a one-to-one file over the media plane is answered upon
   // the invited client's 200 (OK) response (or given its refusal); until then it gets 100 (Trying).
@@ -544,6 +642,9 @@ std::optional<SipResponse> DataServer::media_invite_file(const SipMessage &reque
 std::optional<SipResponse> DataServer::media_invite_priority(const SipMessage &request, User &user,
                                                              const mcdata::Info &info, const Json &policy,
                                                              MediaInvite &invite) {
+  // Lab only (lab_hooks.hpp refuse-priority): the priority request is refused before any state changes.
+  if (info.emergency == true || info.imminent_peril == true)
+    if (auto refused = lab_priority_refusal(user.id, info.emergency == true, info.request_type)) return *refused;
   if (info.emergency == true && !invite.group_request) {
     // TS 24.282 clauses 6.2.8.3.1.1 and 6.3.7.2.6: only an authorised user may make a one-to-one
     // communication an emergency one, and only on an SDS session or FD using the media plane (clause 10.2.5.4.3
@@ -576,7 +677,7 @@ std::optional<SipResponse> DataServer::media_invite_priority(const SipMessage &r
     }
     // TS 24.282 clause 6.2.8.1.1 step 3 with clause 6.3.7.2.1: an emergency alert sent with the request.
     if (emergency_request && info.alert == true) {
-      if (group_alert(request, user, invite.group, invite.alert_location))
+      if (!lab_.take("refuse-alert") && group_alert(request, user, invite.group, invite.alert_location))
         invite.alert = true;
       else
         invite.alert_refused = true; // TS 24.282 clause 6.3.7.1.10 step 3a
@@ -758,6 +859,7 @@ void DataServer::media_invite_transfer(const User &user, const MediaInvite &invi
   for (const auto &recipient : invite.recipients) transfer.recipients.insert(recipient);
   transfer.expires = monotonic_ms() + cfg_.at("mcdata").value("media", Json::object()).value("session_ms", 60000u) * 4;
   transfer.media_plane = true;
+  transfer.signalling = mcdata::encode(invite.file_signalling);
   transfers_[mcdata::uuid_text(invite.file_signalling.message)] = transfer;
 }
 

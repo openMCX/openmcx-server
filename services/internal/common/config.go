@@ -239,6 +239,9 @@ type MCDataPolicy struct {
 	MaxData1To1  int               `json:"max_data_1to1,omitempty"`
 	// <allow-takeover-functional-alias-other-user> in the MCData user profile.
 	FunctionalAliasTakeover bool `json:"functional_alias_takeover,omitempty"`
+	// <allow-functional-alias-binding-with-group> in the MCData user profile (TS 24.282 clauses 22.4.2.1.2,
+	// 22.4.2.1.3 and 22.4.2.2.2 step 4a).
+	FunctionalAliasBinding bool `json:"functional_alias_binding,omitempty"`
 	// Emergency alert (TS 24.282 clauses 6.3.7.2.1, 6.3.7.2.2 and 16.2.1.2): <allow-activate-emergency-alert>;
 	// <EmergencyAlert> "DedicatedGroup" entries (empty = "UseCurrentlySelectedGroup");
 	// <allow-cancel-emergency-alert> and <allow-cancel-emergency-alert-any-user>;
@@ -277,6 +280,16 @@ type MCDataPolicy struct {
 	// The affiliation rules of the user's MCData groups, by group ID (TS 24.484 clause 10.3.2.1 item 9 b vii; TS 24.282
 	// clause 8.2.6.2; affiliation_rules.go).
 	AffiliationRules map[string]*GroupAffiliationRules `json:"affiliation_rules,omitempty"`
+	// TS 24.484 clause 10.3.2.1 item 11 b xx H) (TS 24.282 clause 6.2.8.1.8 1)a), 1)b)): the <entry> of the
+	// <MCDataGroupInitiation> of <MCData-group-call>'s <EmergencyCall> and <ImminentPerilCall>: "" for
+	// "UseCurrentlySelectedGroup", a group ID for "DedicatedGroup" with that <uri-entry>, "none" for no
+	// <MCData-group-call> element.
+	EmergencyGroupEntry string `json:"emergency_group_entry,omitempty"`
+	ImminentGroupEntry  string `json:"imminent_group_entry,omitempty"`
+	// Item 11 b xx P), Q) (TS 24.282 clause 6.2.8.1.19): <allow-activate-adhoc-group-emergency-alert> and
+	// <allow-cancel-adhoc-group-emergency-alert>.
+	AdhocAlert       bool `json:"adhoc_alert,omitempty"`
+	AdhocAlertCancel bool `json:"adhoc_alert_cancel,omitempty"`
 }
 
 // GroupMCData mirrors the MCData group-document membership and elements of TS 24.282

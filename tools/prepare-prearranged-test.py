@@ -570,6 +570,13 @@ def service_configuration(fixture, documents_only=False):
                 mcdata['default_file_availability_s'] = max(1, fd['default_file_availability_ms'] // 1000)
             if 'max_file_availability_ms' in fd:
                 mcdata['max_file_availability_s'] = max(1, fd['max_file_availability_ms'] // 1000)
+            adhoc = cfg.get('mcdata', {}).get('adhoc', {})
+            if adhoc.get('allow'):
+                # <adhoc-group-data-comn> of the <anyExt> of <on-network> of the MCData service configuration (TS
+                # 24.484 clauses 10.4.2.1, 10.4.2.3): absent or "false", the MCData client does not set up an ad hoc
+                # group data communication (TS 24.282 clause 24.2.2.1.1, first paragraph). The same limit as the
+                # controlling server's mcdata.adhoc.
+                mcdata['adhoc_group_data_comn'] = dict(allow=True, max_participants=adhoc['max_participants'])
         if documents_only:
             for section in ('security', 'mcdata'):
                 for key in ('confidentiality_protection', 'integrity_protection'):

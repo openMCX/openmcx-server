@@ -295,8 +295,26 @@ type profileElements struct {
 // <anyExt>.
 type profileElement struct {
 	XMLName  xml.Name
+	Attrs    []xml.Attr       `xml:",any,attr"`
 	Text     string           `xml:",chardata"`
 	Children []profileElement `xml:",any"`
+}
+
+// ------------------------------------------------------------------------------
+// addExtension puts a structured element into the <anyExt> of the first rule's <actions> (created when missing).
+func (rs *profileRuleset) addExtension(space string, element profileElement) {
+	if len(rs.Rules) == 0 {
+		rs.Rules = []profileRule{{ID: "rights"}}
+	}
+	items := rs.Rules[0].Actions.Items
+	for i := range items {
+		if items[i].XMLName.Space == space && items[i].XMLName.Local == "anyExt" {
+			items[i].Children = append(items[i].Children, element)
+			return
+		}
+	}
+	rs.Rules[0].Actions.Items = append(items, profileElement{XMLName: xml.Name{Space: space, Local: "anyExt"},
+		Children: []profileElement{element}})
 }
 
 // ------------------------------------------------------------------------------

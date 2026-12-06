@@ -53,6 +53,15 @@ if(BUILD_TESTING)
     add_executable(test_media_rules tests/test_media_rules.cpp)
     target_include_directories(test_media_rules PRIVATE src/mcdata)
     add_test(NAME media_rules COMMAND test_media_rules)
+    # The MCData server's lab-only reactions (src/mcdata/lab_hooks.hpp, header only).
+    add_executable(test_lab_hooks tests/test_lab_hooks.cpp)
+    target_include_directories(test_lab_hooks PRIVATE src/mcdata)
+    add_test(NAME lab_hooks COMMAND test_lab_hooks)
+    # The decisions of the MCData server features of step 6 package D (src/mcdata/server_features.hpp, header only).
+    add_executable(test_mcdata_features tests/test_mcdata_features.cpp)
+    target_include_directories(test_mcdata_features PRIVATE src/mcdata)
+    target_link_libraries(test_mcdata_features PRIVATE mcx_dependencies)
+    add_test(NAME mcdata_features COMMAND test_mcdata_features)
 endif()
 
 add_library(mcx_keying src/security/keying.cpp src/security/key_documents.cpp src/security/eccsi.cpp
@@ -281,18 +290,27 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
     # The MCData server: one class, declared in src/mcdata/data_server.hpp, whose member functions
     # are defined one topic per file.
     add_executable(openmcx-mcdata-server
+        src/mcdata/adhoc_alert.cpp
+        src/mcdata/adhoc_determination.cpp
+        src/mcdata/adhoc_session.cpp
+        src/mcdata/affiliation_remote.cpp
         src/mcdata/authorisation.cpp
+        src/mcdata/conference_event.cpp
         src/mcdata/data_server.cpp
+        src/mcdata/deferred_list.cpp
         src/mcdata/delivery.cpp
         src/mcdata/emergency_alert.cpp
         src/mcdata/file_distribution.cpp
         src/mcdata/functional_alias.cpp
         src/mcdata/group_documents.cpp
+        src/mcdata/group_dynamic_data.cpp
         src/mcdata/ipconn.cpp
+        src/mcdata/lab_hooks.cpp
         src/mcdata/location.cpp
         src/mcdata/main.cpp
         src/mcdata/media_delivery.cpp
         src/mcdata/media_session.cpp
+        src/mcdata/regroup.cpp
         src/mcdata/message.cpp
         src/mcdata/message_store.cpp
         src/mcdata/pre_established.cpp

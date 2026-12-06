@@ -20,6 +20,7 @@
 #include <pthread.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
 #include <csignal>
@@ -422,7 +423,11 @@ struct Endpoint::State {
   std::string incoming, outgoing;
   // Reassembly of a chunked message (RFC 4975 section 5.1), by Message-ID.
   std::map<std::string, Message> partial;
-  std::set<std::string> outstanding; // SENDs of ours that are not answered yet
+  std::map<std::string, std::string> outstanding; // SENDs of ours that are not answered yet: transaction -> Message-ID
+  std::string binding;                            // the transaction of our binding SEND while it is unanswered
+  // TS 24.582 clauses 6.1.1.2.1 p4 2. and 7.1.2.1 (RFC 4975 section 5.1): the further chunks of a message wait for the
+  // 200 (OK) response to the chunk before; one SEND chunk of ours is in flight at a time.
+  std::deque<Message> waiting;
 
   ~State() {
     shutdown();
@@ -458,6 +463,8 @@ struct Endpoint::State {
     outgoing.clear();
     partial.clear();
     outstanding.clear();
+    binding.clear();
+    waiting.clear();
   }
 
   void fail(const std::string &reason) {
@@ -469,6 +476,16 @@ struct Endpoint::State {
   }
 
   void queue(const Message &message) { outgoing += encode(message); }
+
+  // Helper: the next waiting SEND chunk goes out once no chunk of ours is unanswered (TS 24.582 clause 6.1.1.2.1 p4 2.:
+  // "shall wait for a 200 (OK) response to each MSRP SEND request sent").
+  void advance() {
+    if (!outstanding.empty() || waiting.empty()) return;
+    const auto next = std::move(waiting.front());
+    waiting.pop_front();
+    outstanding.emplace(next.transaction, next.message_id);
+    queue(next);
+  }
 
   void flush() {
     if (session && !handshake()) return;
@@ -608,7 +625,41 @@ struct Endpoint::State {
       incoming.erase(0, used);
       if (message.method.empty()) {
         // A response to one of our SENDs; the last one completes the transfer.
-        if (outstanding.erase(message.transaction) && outstanding.empty() && callbacks.sent) callbacks.sent();
+        const auto answered = outstanding.find(message.transaction);
+        if (answered == outstanding.end()) continue;
+        if (answered->first == binding) {
+          // TS 24.582 clauses 6.1.1.2.1 p2, 7.1.2.1 p2: the content goes "on receiving MSRP 200 (OK) response to the
+          // first MSRP SEND request" (the binding one); a refused binding fails the connection
+          outstanding.erase(answered);
+          binding.clear();
+          if (message.status != 200) {
+            fail("MSRP binding SEND refused: " + std::to_string(message.status));
+            return;
+          }
+          advance();
+          flush();
+          continue;
+        }
+        if (message.status != 200 && callbacks.refused) {
+          // RFC 4975 section 7.1.1 with TS 24.582 clauses 6.1.1.2.1 p5, 6.1.2.5.1 p3, 7.1.2.1 p4: a non-200 response
+          // fails the message: its other chunks are no longer waited for and its further chunks are not sent
+          // (6.1.1.2.1 p5 1., 6.1.2.5.1 p3 1.: "shall abort transmission of these further MSRP chunks"), and the
+          // transfer is not complete
+          const auto id = answered->second;
+          std::erase_if(outstanding, [&id](const auto &entry) { return entry.second == id; });
+          std::erase_if(waiting, [&id](const Message &chunk) { return chunk.message_id == id; });
+          callbacks.refused(message.status, message.comment);
+          advance();
+          flush();
+          continue;
+        }
+        outstanding.erase(answered);
+        if (!waiting.empty()) {
+          advance(); // TS 24.582 clause 6.1.1.2.1 p4 1.-2.: the next chunk after the 200 to the one before
+          flush();
+        } else if (outstanding.empty() && callbacks.sent) {
+          callbacks.sent();
+        }
         continue;
       }
       // A listening endpoint learns the peer from the path of the first request,
@@ -686,21 +737,26 @@ void Endpoint::connect(const Uri &peer, const Uri &local, Callbacks callbacks, c
     state_->start_tls(false);
   }
 
-  // RFC 6135: the active endpoint binds the connection with an empty SEND.
+  // RFC 6135: the active endpoint binds the connection with an empty SEND. It asks for the transaction response (no
+  // "Failure-Report: no"), which the content waits for: TS 24.582 clauses 6.1.1.2.1 p2 and 7.1.2.1 p2 send the SDS /
+  // the file "on receiving MSRP 200 (OK) response to the first MSRP SEND request" (TS 37.579-1 table 5.3C.2.3-1
+  // steps 7-8); State::advance holds the SENDs queued meanwhile.
   Message bind;
   bind.transaction = random_ident();
   bind.method = "SEND";
   bind.message_id = random_ident();
   bind.to_path = std::vector<Uri>{peer};
   bind.from_path = std::vector<Uri>{state_->local};
-  bind.failure_report = "no";
+  state_->outstanding.emplace(bind.transaction, bind.message_id);
+  state_->binding = bind.transaction;
   state_->queue(bind);
 }
 
 //------------------------------------------------------------------------------
 // RFC 4975 sections 7.1.1 and 5.1: sends a body as one message in SEND chunks of 2048 bytes with Byte-Range; an
-// empty body is one empty chunk.
-void Endpoint::send(const std::string &content_type, const std::string &body) {
+// empty body is one empty chunk. TS 24.582 clauses 6.1.1.2.1 p4 and 7.1.2.1: each further chunk is sent once the
+// chunk before it is answered 200 (OK) (State::advance).
+void Endpoint::send(const std::string &content_type, const std::string &body, const SendForm &form) {
   if (state_->peer.host.empty()) throw std::runtime_error("MSRP peer is not known yet");
   const auto id = random_ident();
   const auto total = body.size();
@@ -717,23 +773,26 @@ void Endpoint::send(const std::string &content_type, const std::string &body) {
     message.range_end = at + message.body.size();
     message.total = total;
     message.complete = at + chunk_size >= total;
-    state_->outstanding.insert(message.transaction);
-    state_->queue(message);
+    if (form.success_report) message.success_report = "yes"; // RFC 4975 section 7.1.2
+    state_->waiting.push_back(std::move(message));
     if (total == 0) break;
   }
+  state_->advance();
   state_->flush();
 }
 
 //------------------------------------------------------------------------------
 // TS 24.582 clause 6.4.1: several MCData bodies travel in one multipart/mixed body.
-void Endpoint::send_parts(const std::vector<std::pair<std::string, std::string>> &parts) {
-  if (parts.size() == 1) return send(parts.front().first, parts.front().second);
+void Endpoint::send_parts(const std::vector<std::pair<std::string, std::string>> &parts, const SendForm &form) {
+  if (parts.size() == 1) return send(parts.front().first, parts.front().second, form);
   const auto boundary = "msrp-" + random_ident();
   std::string body;
-  for (const auto &[type, content] : parts)
+  auto ordered = parts;
+  if (form.reverse_parts) std::reverse(ordered.begin(), ordered.end());
+  for (const auto &[type, content] : ordered)
     body += "--" + boundary + "\r\nContent-Type: " + type + "\r\n\r\n" + content + "\r\n";
   body += "--" + boundary + "--\r\n";
-  send("multipart/mixed; boundary=" + boundary, body);
+  send("multipart/mixed; boundary=" + (form.quoted_boundary ? "\"" + boundary + "\"" : boundary), body, form);
 }
 
 //------------------------------------------------------------------------------

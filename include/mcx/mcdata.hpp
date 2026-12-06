@@ -176,8 +176,20 @@ enum class ContentType : std::uint8_t {
 };
 
 //------------------------------------------------------------------------------
+// TS 24.282 table 15.2.24-2: Extended application ID content type.
+enum class ExtendedApplicationType : std::uint8_t { Text = 1, Uri = 2 };
+//------------------------------------------------------------------------------
+// TS 24.282 table 15.2.24-1: the contents of an Extended application ID IE, its content type octet and the data; a
+// reserved content type is refused (clause 15.2.1).
+std::string extended_application_id(ExtendedApplicationType type, std::string_view data);
+//------------------------------------------------------------------------------
+// TS 24.282 table 15.2.24-3: the data of Extended application ID contents (after the content type octet).
+std::string extended_application_data(std::string_view contents);
+
+//------------------------------------------------------------------------------
 // TS 24.282 clause 15.1.2.1: SDS SIGNALLING PAYLOAD. Optional TLV-E IEs this implementation does
-// not interpret are kept as their value octets.
+// not interpret are kept as their value octets; an Extended application ID is kept as its contents (content type octet
+// and data, table 15.2.24-1), which encoding and decoding check.
 struct SdsSignalling {
   std::uint64_t date_time = 0; // seconds since 1970-01-01 UTC, 40 bits
   Uuid conversation{}, message{};
@@ -247,6 +259,7 @@ struct FdNetworkNotification {
   std::uint64_t date_time = 0;
   Uuid conversation{}, message{};
   std::optional<std::uint8_t> application_id;
+  std::optional<std::string> extended_application_id; // IEI 7D of table 15.1.9.1-1
 };
 
 //------------------------------------------------------------------------------
@@ -324,7 +337,7 @@ struct SdsNotification {
 //------------------------------------------------------------------------------
 // TS 24.282 clause 15.2.2: the Message type of a message. Here and below, the binary encodings of TS 24.282
 // clause 15.1.1 and TS 24.379 annex I (std::string used as a byte container). Decoders reject truncated, reserved,
-// protected, duplicated and unknown content.
+// protected and duplicated content; an IE the message does not define is skipped (TS 24.379 annex I.2.2.7, I.2.2.8).
 MessageType message_type(std::string_view bytes);
 //------------------------------------------------------------------------------
 // TS 24.282 clause 15.1.2.1: encodes a SDS SIGNALLING PAYLOAD message.
@@ -380,11 +393,12 @@ FdHttpTermination decode_fd_http_termination(std::string_view bytes);
 // TS 24.282 clause 15.1.10.1: decodes a COMMUNICATION RELEASE message.
 CommunicationRelease decode_communication_release(std::string_view bytes);
 //------------------------------------------------------------------------------
-// TS 24.282 clause 15.2.17: Metadata IE attributes: the RFC 5547 file-selector plus the
-// file-description and file-availability attributes.
+// TS 24.282 clause 15.2.17: Metadata IE attributes: the RFC 5547 file-selector, the RFC 5547 file-date (the
+// modification date, seconds since 1970, when not 0), the file-availability and the file-description, each part on its
+// own line (CRLF-separated, as TS 37.579-1 shows them); a part without a value is left out.
 std::string file_metadata(const std::string &name, std::uint64_t size, const std::string &type,
                           const std::string &description, std::uint64_t available_until,
-                          const std::string &sha256_hex = {});
+                          const std::string &sha256_hex = {}, std::uint64_t modified = 0);
 //------------------------------------------------------------------------------
 // TS 24.282 clause 15.2.17: the file-availability of the metadata, in seconds since 1970.
 std::optional<std::uint64_t> metadata_availability(std::string_view metadata);

@@ -169,6 +169,7 @@ SipResponse DataServer::fd(const SipMessage &received, const User &sender, mcdat
   transfer.application_id = request.application_id;
   info.calling_user = sender.id;
   std::vector<BodyPart> binary{{mcdata::signalling_mime, mcdata::encode(request)}};
+  transfer.signalling = binary.front().body;
 
   // TS 33.180 clause 8.3: the PCK of a one-to-one FD request travels to the recipient unchanged.
   if (const auto *key = part(received, "application/mikey"); key && info.request_type == "one-to-one-fd")
@@ -183,6 +184,7 @@ SipResponse DataServer::fd(const SipMessage &received, const User &sender, mcdat
                         request.file_url);
   }
   transfers_[message_id] = transfer;
+  last_transfer_ = message_id; // lab_hooks.hpp file-unavailable latest
   count("fd_requests");
   event("mcdata_fd_relayed", {{"user_id", sender.id},
                               {"request", info.request_type},
@@ -307,6 +309,7 @@ SipResponse DataServer::fd_notification(const SipMessage &request, const User &s
     return reject(403, "216 unable to correlate the disposition notification", sender.id, "fd-notification");
   auto &transfer = found->second;
   if (!transfer.recipients.contains(sender.id)) return reject(403, "", sender.id, "fd-notification");
+  record_deferral(sender.id, message_id, transfer, notice.type); // TS 24.282 clause 11.3.3.2
   switch (notice.type) {
   case mcdata::FdNotificationType::Completed:
     transfer.downloaded.insert(sender.id);
@@ -471,6 +474,23 @@ SipResponse DataServer::fd_termination(const User &sender, const BodyPart &signa
   }
   const bool by_other = request.type == mcdata::TerminationType::AuthorisedUserRequest;
   const auto originator = transfer.originator;
+
+  // Lab only (lab_hooks.hpp release-failed): the release fails; the TERMINATION RESPONSE says so (step 17b with the
+  // Release response type RELEASE FAILED, table 15.2.23-1) and the distribution goes on.
+  if (lab_.take("release-failed")) {
+    mcdata::FdHttpTermination failed;
+    failed.conversation = request.conversation;
+    failed.message = request.message;
+    failed.type = mcdata::TerminationType::Response;
+    failed.release = mcdata::ReleaseResponse::Failed;
+    failed.application_id = request.application_id;
+    failed.file_url = request.file_url;
+    send_termination(sender.id, failed);
+    event("mcdata_lab_reaction", {{"reaction", "release-failed"}, {"user_id", sender.id}, {"message_id", message_id}});
+    response.status_code = 202;
+    response.reason = "Accepted";
+    return response;
+  }
 
   // TS 24.282 clause 10.2.4.4.2 step 17a (clause 12.4.2.1): the recipients are told the file was deleted, and it is removed.
   file_expired(message_id, transfer, mcdata::FdNetworkNotificationType::Deleted);

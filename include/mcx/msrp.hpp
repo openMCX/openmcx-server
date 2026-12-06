@@ -77,6 +77,16 @@ struct TlsConfig {
 };
 
 //------------------------------------------------------------------------------
+// Other conformant forms of a SEND than the default: RFC 4975 section 7.1.2 "Success-Report: yes"; TS 24.582 clause
+// 6.4.1 (RFC 2046 section 5.1.1) the bodies of a multipart/mixed body in reverse order and its boundary parameter as
+// a quoted string.
+struct SendForm {
+  bool success_report = false;
+  bool reverse_parts = false;
+  bool quoted_boundary = false;
+};
+
+//------------------------------------------------------------------------------
 // RFC 6135 and TS 24.582 clause 6.1.1.2.1: one MSRP connection over TCP. The endpoint either listens (the "passive"
 // side of the SDP setup attribute) or connects (the "active" side), and drives its socket from the application's own
 // poll loop.
@@ -92,6 +102,10 @@ public:
     // chunk of a complete SEND (an intermediate chunk is answered 200), decided before the message is delivered: a
     // status other than 200 refuses it (no success report, no message callback). Unset: 200 OK.
     std::function<std::pair<unsigned, std::string>(const Message &)> accept;
+    // RFC 4975 section 7.1.1 with TS 24.582 clauses 6.1.1.2.1 5., 6.1.2.5.1 3. and 7.1.2.1 4.: a non-200 response to a
+    // SEND this endpoint issued (its status and comment): the message failed and `sent` does not follow for it. Unset:
+    // every response counts as an answer for `sent`.
+    std::function<void(unsigned, std::string_view)> refused;
   };
 
   Endpoint();
@@ -105,9 +119,9 @@ public:
   // the connection with an empty SEND. A peer with an "msrps" URI is connected over TLS, which needs tls.
   void connect(const Uri &peer, const Uri &local, Callbacks callbacks, const TlsConfig *tls = nullptr);
   // RFC 4975 sections 7.1.1 and 5.1: sends one message to the peer, chunked when it is larger than the chunk size.
-  void send(const std::string &content_type, const std::string &body);
+  void send(const std::string &content_type, const std::string &body, const SendForm &form = {});
   // TS 24.582 clauses 6.1.1.2.4 and 6.4.1: sends the two MCData bodies as one multipart/mixed body.
-  void send_parts(const std::vector<std::pair<std::string, std::string>> &parts);
+  void send_parts(const std::vector<std::pair<std::string, std::string>> &parts, const SendForm &form = {});
   void poll(); // accepts, reads and writes without blocking
   void close();
   // TS 24.582 clause 12: a listening endpoint that keeps listening when its connection ends (the peer closed it or it

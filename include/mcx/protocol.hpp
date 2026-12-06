@@ -345,6 +345,18 @@ struct McdataProfile {
   // TS 24.484 clause 10.3.2.1 (EntryType of clause 9.3.2.3): the <entry> of <Common>/<GroupEmergencyAlert>: its
   // "entry-info" ("DedicatedGroup", "UseCurrentlySelectedGroup") and <uri-entry> (TS 24.282 clause 6.2.8.1.6).
   std::string group_alert_entry_info, group_alert_uri;
+  // TS 24.484 clause 10.3.2.1 item 11 b xx H) (schema MCDataGroupCallType of clause 10.3.2.3): the <entry> of
+  // <MCDataGroupInitiation> of the <EmergencyCall> and of the <ImminentPerilCall> of the <MCData-group-call> in the
+  // <anyExt> of the ruleset's <actions>: "entry-info" and <uri-entry> (TS 24.282 clause 6.2.8.1.8 1)a), 1)b));
+  // "" when absent.
+  // TS 24.484 clause 10.3.2.1 item 9 h: the <entry> of <OnNetwork>/<One-To-One-EmergencyAlert> (TS 24.282 clause
+  // 6.2.8.3.1.3 2)): "entry-info" ("UsePreConfigured", "LocallyDetermined") and <uri-entry>; "" when absent.
+  std::string one_to_one_alert_entry_info, one_to_one_alert_uri;
+  std::string emergency_group_entry_info, emergency_group_uri;
+  std::string imminent_group_entry_info, imminent_group_uri;
+  // TS 24.484 clause 10.3.2.1 item 9 i: <MCDataContentServerURI> of <OnNetwork> (its <anyExt>), the absolute URI of the
+  // media storage function of the MCData content server (TS 24.282 clause 10.2.2.1); "" when absent.
+  std::string content_server_uri;
 };
 
 //------------------------------------------------------------------------------
@@ -376,7 +388,8 @@ ServiceProtection parse_service_protection(std::string_view xml);
 //------------------------------------------------------------------------------
 // TS 24.484 clauses 8.4.2.1 (MCPTT) and 9.4.2.1 item c (MCVideo): the <adhoc-group-call> of the <anyExt> of
 // <on-network>: whether the system supports ad hoc group calls (<allow-adhoc-group-call-support>; the element absent,
-// it does not, clause 9.4.2.6) and <max-no-participants>.
+// it does not, clause 9.4.2.6) and <max-no-participants>; for MCData clause 10.4.2.1, <adhoc-group-data-comn> with
+// <allow-adhoc-group-data-comn-support> (TS 24.282 clause 24.2.2.1.1).
 struct ServiceAdhoc {
   bool supported = false;
   unsigned max_participants = 0;
@@ -392,6 +405,9 @@ ServiceAdhoc parse_service_adhoc(std::string_view xml);
 struct McDataTxRxLimits {
   std::optional<std::uint64_t> max_data_size_sds, max_payload_size_sds_cplane, max_data_size_fd,
       max_data_size_auto_recv;
+  // TS 24.484 clause 10.4.2.1: <file-availability> of <on-network>: <default-file-availability> and
+  // <max-file-availability>, in seconds (TS 24.282 clause 10.2.4.4.2 step 9); absent when the document has none.
+  std::optional<std::uint64_t> default_file_availability, max_file_availability;
 };
 
 McDataTxRxLimits parse_mcdata_tx_limits(std::string_view xml);

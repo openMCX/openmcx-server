@@ -177,6 +177,7 @@ func mcdataProfileRights(user User) []profileRight {
 	add(policy.StoreComms, "allow-store-comms-in-msgstore")
 	add(policy.StorePrivateComms, "allow-store-private-comms-in-msgstore")
 	add(policy.FunctionalAliasTakeover, "allow-takeover-functional-alias-other-user")
+	add(policy.FunctionalAliasBinding, "allow-functional-alias-binding-with-group")
 	add(policy.IncomingAny, "allow-one-to-one-communication-from-any-user")
 	add(policy.EmergencyGroup, "allow-emergency-group-call")
 	add(policy.ImminentPeril, "allow-imminent-peril-call")
@@ -185,7 +186,41 @@ func mcdataProfileRights(user User) []profileRight {
 	add(policy.EmergencyPrivateCancel, "allow-cancel-private-emergency-call")
 	add(policy.Adhoc, "allow-adhoc-group-data-comn")
 	add(policy.AdhocParticipation, "allow-adhoc-group-data-comn-participation")
+	add(policy.AdhocAlert, "allow-activate-adhoc-group-emergency-alert")
+	add(policy.AdhocAlertCancel, "allow-cancel-adhoc-group-emergency-alert")
 	return out
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clause 10.3.2.1 item 11 b xx H) and the MCDataGroupCallType of clause 10.3.2.3: the <MCData-group-call>
+// element of the actions' <anyExt>, with the <EmergencyCall> (its <MCDataGroupInitiation> and the
+// <MCDataPrivateRecipient> the schema's sequence requires; this system has no off-network ProSe user, a zero
+// <User-Info-ID> stands for none) and the <ImminentPerilCall> (TS 24.282 clause 6.2.8.1.8). Nil for "none".
+func mcdataGroupCallElement(policy *MCDataPolicy) *profileElement {
+	if policy.EmergencyGroupEntry == "none" {
+		return nil
+	}
+	name := func(local string) xml.Name { return xml.Name{Space: mcdataProfileNS, Local: local} }
+	entry := func(group string) profileElement {
+		e := groupInitiationEntry(group)
+		return profileElement{XMLName: name("entry"), Attrs: []xml.Attr{{Name: xml.Name{Local: "entry-info"}, Value: e.EntryInfo}},
+			Children: []profileElement{{XMLName: name("uri-entry"), Text: e.URI}}}
+	}
+	initiation := func(group string) profileElement {
+		return profileElement{XMLName: name("MCDataGroupInitiation"), Children: []profileElement{entry(group)}}
+	}
+	recipient := profileElement{XMLName: name("MCDataPrivateRecipient"), Children: []profileElement{
+		{XMLName: name("entry"), Attrs: []xml.Attr{{Name: xml.Name{Local: "entry-info"}, Value: "LocallyDetermined"}},
+			Children: []profileElement{{XMLName: name("uri-entry")}}},
+		{XMLName: name("ProSeUserID-entry"), Attrs: []xml.Attr{{Name: xml.Name{Local: "index"}, Value: "0"}},
+			Children: []profileElement{{XMLName: name("User-Info-ID"), Text: "00"}}}}}
+	imminent := policy.ImminentGroupEntry
+	if imminent == "none" {
+		imminent = ""
+	}
+	return &profileElement{XMLName: name("MCData-group-call"), Children: []profileElement{
+		{XMLName: name("EmergencyCall"), Children: []profileElement{initiation(policy.EmergencyGroupEntry), recipient}},
+		{XMLName: name("ImminentPerilCall"), Children: []profileElement{initiation(imminent)}}}}
 }
 
 // ------------------------------------------------------------------------------
@@ -206,6 +241,9 @@ func (svc *service) mcdataProfileXML(user User) mcdataProfileXML {
 			OneToOneAlert: profileAlert{Entry: profileEntry{EntryInfo: "LocallyDetermined"}},
 			AnyExt:        mcdataOnNetworkExt{ContentServer: svc.cfg.Endpoints.Content, MessageStore: hostOf(svc.cfg.Endpoints.MsgStore)}},
 		Ruleset: rulesetOf(mcdataProfileRights(user), mcdataProfileNS, mcdataDirectActions)}
+	if group := mcdataGroupCallElement(policy); group != nil {
+		doc.Ruleset.addExtension(mcdataProfileNS, *group)
+	}
 	// The functional aliases whose <mcdata-user-list> names the user (TS 24.282 clause 22.2.2.3.3 step 4a).
 	doc.OnNetwork.AnyExt.FunctionalAliasList = svc.cfg.functionalAliasList(user.MCDataID,
 		func(alias FunctionalAlias) []string { return alias.MCDataUsers })

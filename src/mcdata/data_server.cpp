@@ -46,6 +46,8 @@ void DataServer::tick() {
   refresh_service_config(now);
   location_.tick(now);
   settings_subscription_tick(now);
+  gdd_tick(now);     // TS 24.282 clause 8.3.3.10
+  conference_tick(); // TS 24.282 clause 25.4.2
   for (auto &[group, sub] : group_subscriptions_)
     if (sub.active && now >= sub.refresh) {
       sub.refresh = now + 3000000;
@@ -149,6 +151,7 @@ void DataServer::save_status() {
                                       {"refused", signalling_refused_}};
   status_["pending_dispositions"] = dispatched_.size();
   status_["pre_sessions"] = pre_session_status(); // TS 24.282 clause 18.3
+  status_["lab_hooks"] = {{"enabled", lab_.enabled()}, {"armed", lab_.armed_count()}};
   status_communications();
   status_procedures();
   write_status(cfg_, status_);
@@ -262,6 +265,9 @@ DataServer::DataServer(Json cfg, bool disable_tls)
   service_uri_ = cfg_.at("mcdata").at("service_uri").get<std::string>();
   session_service_ = service_uri_;
   status_ = {{"sip_transport", disable_tls ? "tcp" : "tls"}, {"instance_id", random_id()}, {"role", "mcdata-server"}};
+  // Lab-only reactions (lab_hooks.hpp): off unless the configuration of a conformance lab enables them.
+  lab_ = LabHooks(cfg_.at("mcdata").value("lab_hooks", false));
+  if (lab_.enabled()) event("mcdata_lab_hooks_enabled");
 }
 
 //------------------------------------------------------------------------------
@@ -322,6 +328,10 @@ void DataServer::run() {
         } else if (!intent) {
           release_communication(key, reason, "releases_server");
         }
+      }
+      // Lab-only reactions and actions (lab_hooks.hpp): refused unless mcdata.lab_hooks is set.
+      else if (command.starts_with("lab ")) {
+        lab_command(command.substr(4));
       }
       // TS 24.282 clauses 18.3.3.2.2 and 18.3.4: an operator releases or modifies pre-established sessions.
       else if (command.starts_with("pre-session-")) {

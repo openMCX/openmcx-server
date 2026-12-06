@@ -27,15 +27,30 @@ SipResponse DataServer::message(const SipMessage &sip_request) {
   // The mcdata-info body, parsed once.
   std::optional<mcdata::Info> parsed_info;
   if (const auto *info_part = part(sip_request, mcdata::info_mime)) parsed_info = mcdata::parse_info(info_part->body);
+  // TS 24.282 clauses 23.2.2.2, 23.2.2.3, 23.3.2.2 and 23.3.2.3: a regroup using a preconfigured group.
+  if (const auto *regroup = part(sip_request, features::regroup_mime)) return regroup_message(sip_request, user, *regroup);
   if (parsed_info) {
     // TS 24.282 clause 16.2.2.1: a "SIP MESSAGE request for emergency notification".
     const auto &alert_info = *parsed_info;
+    // Lab only (lab_hooks.hpp group-cancel): TS 24.282 clause 6.2.7.5's cancellation of a group's emergency state.
+    if (auto handled = lab_group_cancel(user, alert_info)) return *handled;
+    // TS 24.282 clause 8.3.2.8: an affiliation status change request in negotiated mode (clause 8.2.4).
+    if (part(sip_request, features::affiliation_command_mime))
+      return negotiated_affiliation(sip_request, user, alert_info);
+    // TS 24.282 clauses 16.2A.2.1 and 16.2A.3: an ad hoc group emergency alert, its cancellation or the change of its
+    // criteria (before <alert-ind>, which only the controlling function sets on it, clause 6.3.7.1.3).
+    if (alert_info.adhoc_alert) return adhoc_alert(sip_request, user, alert_info);
     if (alert_info.alert) {
       if (!alert_info.calling_user.empty() && alert_info.calling_user != user.id)
         return reject(403, "", user.id, "emergency-alert");
       return emergency_alert(sip_request, user, alert_info);
     }
   }
+  // TS 24.282 clause 11.3.3.1: a request for the list of deferred group communications (DEFERRED DATA REQUEST).
+  if (const auto *request = part(sip_request, mcdata::signalling_mime);
+      request && !request->body.empty() &&
+      mcdata::message_type(request->body) == mcdata::MessageType::DeferredListRequest)
+    return deferred_list(user);
   const bool file = accepts(sip_request, mcdata::fd_icsi);
   if (parsed_info) {
     // TS 24.282 clause 10.2.1.3.4: "SIP MESSAGE request for absolute URI discovery request".
@@ -44,6 +59,11 @@ SipResponse DataServer::message(const SipMessage &sip_request) {
     // TS 24.282 clause 21.3.3.2: control of the storage of communications.
     if (discovery.request_type == "store-comms-in-msgstore-ctrl-req")
       return msgstore_control(sip_request, user, discovery);
+    // TS 24.282 clauses 24.3.7.2 and 24.4.7.2: ad hoc group determination.
+    if (discovery.request_type == "ad-hoc-group-determination")
+      return adhoc_determination(sip_request, user, discovery);
+    // TS 24.282 clauses 22.4.2.2.2 and 22.4.2.3.2: binding (unbinding) of a functional alias with MCData groups.
+    if (discovery.request_type == "fa-group-binding-req") return alias_binding(sip_request, user, discovery);
   }
   if (!file && !accepts(sip_request, mcdata::sds_icsi)) return reject(403, "", user.id, "message");
   const auto *signalling = part(sip_request, mcdata::signalling_mime);

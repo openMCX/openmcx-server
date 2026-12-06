@@ -283,3 +283,60 @@ func TestServiceConfigurationAdhocGroupCall(test *testing.T) {
 		}
 	}
 }
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clause 10.4.2.1 with TS 24.282 clause 24.2.2.1.1 (first paragraph): the MCData service configuration carries
+// <adhoc-group-data-comn> (<allow-adhoc-group-data-comn-support>, <max-no-participants>, the optional <hang-time> and
+// <max-duration-of-data-comn>) in the <anyExt> of <on-network>, in the mcdataServiceConfig namespace, when the site
+// sets it, valid against the schema; without it the element is absent (ad hoc group data communications not
+// supported).
+func TestServiceConfigurationAdhocGroupDataComn(test *testing.T) {
+	key := testKey(test)
+	for _, adhoc := range []*AdhocGroupCallConfiguration{{Allow: true, MaxParticipants: 8, HangTimeS: 30},
+		{Allow: false, MaxParticipants: 4}, {Allow: true, MaxParticipants: 3, MaxCallDurationS: 60}, nil} {
+		cfg := testConfig()
+		cfg.ServiceConfig = ServiceConfiguration{MCData: &MCDataServiceConfiguration{AdhocGroupDataComn: adhoc}}
+		cms := roleHandler(test, RoleCMS, cfg, key, test.TempDir())
+		alice := tokenFor(test, cfg, key, "alice", testNow, cfg.ServerClientID)
+		rr := httptest.NewRecorder()
+		cms.ServeHTTP(rr, bearerRequest("GET", "/xcap-root/org.3gpp.mcdata.service-config/global/service-config.xml",
+			alice, nil))
+		if rr.Code != http.StatusOK {
+			test.Fatalf("status %d", rr.Code)
+		}
+		if err := mcdataServiceConfigSchema.validate(rr.Body.Bytes()); err != nil {
+			test.Fatalf("schema: %v\n%s", err, rr.Body.String())
+		}
+		body := rr.Body.String()
+		if adhoc == nil {
+			if strings.Contains(body, "adhoc-group-data-comn") {
+				test.Fatalf("<adhoc-group-data-comn> written without configuration:\n%s", body)
+			}
+			continue
+		}
+		var parsed struct {
+			Params struct {
+				OnNetwork struct {
+					AnyExt struct {
+						Adhoc []struct {
+							XMLName     xml.Name
+							Allow       string `xml:"allow-adhoc-group-data-comn-support"`
+							Max         int    `xml:"max-no-participants"`
+							HangTime    string `xml:"hang-time"`
+							MaxDuration string `xml:"max-duration-of-data-comn"`
+						} `xml:"adhoc-group-data-comn"`
+					} `xml:"anyExt"`
+				} `xml:"on-network"`
+			} `xml:"service-configuration-params"`
+		}
+		if err := xml.Unmarshal(rr.Body.Bytes(), &parsed); err != nil {
+			test.Fatal(err)
+		}
+		got := parsed.Params.OnNetwork.AnyExt.Adhoc
+		if len(got) != 1 || got[0].XMLName.Space != mcdataServiceConfigNS ||
+			got[0].Allow != strconv.FormatBool(adhoc.Allow) || got[0].Max != adhoc.MaxParticipants ||
+			(adhoc.HangTimeS > 0) != (got[0].HangTime != "") || (adhoc.MaxCallDurationS > 0) != (got[0].MaxDuration != "") {
+			test.Fatalf("<adhoc-group-data-comn> %+v for %+v:\n%s", got, *adhoc, body)
+		}
+	}
+}

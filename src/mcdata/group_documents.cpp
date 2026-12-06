@@ -16,6 +16,18 @@ namespace mcx {
 // mcdata.group_subscription_uri, the documents read are kept and subscribed to
 // (TS 24.481 clause 6.3.13.2.2), and a notified change drops the kept copy.
 std::optional<Json> DataServer::group_document(const std::string &group) {
+  // TS 24.282 clause 23 (regroup.cpp): an ongoing regroup's document; a constituent group of a group regroup is
+  // "regrouped" (clause 23.2.4.1 step 3 d)) while it lasts.
+  if (const auto regroup = regroups_.find(group); regroup != regroups_.end())
+    return regroup_document(group, regroup->second);
+  auto document = fetch_group_document(group);
+  if (document && regrouped_by_.contains(group)) (*document)["regrouped"] = true;
+  return document;
+}
+
+//------------------------------------------------------------------------------
+// The group document of the GMS (cached while subscribed), or none for a group the GMS does not know.
+std::optional<Json> DataServer::fetch_group_document(const std::string &group) {
   const bool subscribing = !cfg_.at("mcdata").value("group_subscription_uri", std::string{}).empty();
   const auto subscription = group_subscriptions_.find(group);
   const bool subscribed = subscription != group_subscriptions_.end() && subscription->second.active;

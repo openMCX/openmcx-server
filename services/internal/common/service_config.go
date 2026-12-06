@@ -174,6 +174,31 @@ type MCDataServiceConfiguration struct {
 	// value is an absent element (no limit, TS 24.282 clause 9.2.1.1: with no <max-payload-size-sds-cplane-bytes> the
 	// client uses the signalling plane).
 	TxRxControl *MCDataTxRxControl `json:"tx_and_rx_control,omitempty"`
+	// <adhoc-group-data-comn> of the <anyExt> of <on-network> (TS 24.484 clause 10.4.2.1, global element of the
+	// clause 10.4.2.3 schema): absent, the MCData client does not set up an ad hoc group data communication (TS 24.282
+	// clause 24.2.2.1.1, first paragraph: "does not exist, or is set to a value of "false""). max_duration is
+	// <max-duration-of-data-comn>.
+	AdhocGroupDataComn *AdhocGroupCallConfiguration `json:"adhoc_group_data_comn,omitempty"`
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clause 10.4.2.3: the adhoc-group-comnType of the MCData service configuration.
+type adhocGroupDataComnXML struct {
+	Allow           bool   `xml:"allow-adhoc-group-data-comn-support"`
+	MaxParticipants int    `xml:"max-no-participants"`
+	HangTime        string `xml:"hang-time,omitempty"`
+	MaxDuration     string `xml:"max-duration-of-data-comn,omitempty"`
+}
+
+// ------------------------------------------------------------------------------
+// Helper: the <adhoc-group-data-comn> element of the site's values, nil (not written) when none is set.
+func adhocGroupDataComnElement(adhoc *AdhocGroupCallConfiguration) *adhocGroupDataComnXML {
+	call := adhocGroupCallElement(adhoc)
+	if call == nil {
+		return nil
+	}
+	return &adhocGroupDataComnXML{Allow: call.Allow, MaxParticipants: call.MaxParticipants, HangTime: call.HangTime,
+		MaxDuration: call.MaxDuration}
 }
 
 // MCDataTxRxControl: <max-data-size-sds-bytes>, <max-payload-size-sds-cplane-bytes>, <max-data-size-fd-bytes> and
@@ -480,7 +505,8 @@ type mcdataServiceConfigXML struct {
 				Imminent  resourcePriorityXML `xml:"imminent-peril-resource-priority"`
 				Normal    resourcePriorityXML `xml:"normal-resource-priority"`
 				// <max-simultaneous-authorizations> (item d).
-				MaxAuthorizations int `xml:"max-simultaneous-authorizations"`
+				MaxAuthorizations  int                    `xml:"max-simultaneous-authorizations"`
+				AdhocGroupDataComn *adhocGroupDataComnXML `xml:"adhoc-group-data-comn,omitempty"`
 			} `xml:"anyExt"`
 		} `xml:"on-network"`
 	} `xml:"service-configuration-params"`
@@ -557,6 +583,7 @@ func (svc *service) serviceConfigDocument(auid string) ([]byte, string, *documen
 		rp := conf.ResourcePriority
 		on.AnyExt.Emergency, on.AnyExt.Imminent, on.AnyExt.Normal = resourcePriorityElement(rp.Emergency), resourcePriorityElement(rp.Imminent), resourcePriorityElement(rp.Normal)
 		on.AnyExt.MaxAuthorizations = maxSimultaneousAuthorizations
+		on.AnyExt.AdhocGroupDataComn = adhocGroupDataComnElement(conf.AdhocGroupDataComn)
 		on.SignallingProtection = signallingProtectionElement(conf.SignallingProtection)
 		if between := conf.ProtectionBetweenServers; between != nil {
 			on.BetweenServers = serverProtectionElement(serverProtectionXML{AllowSignalling: between.AllowSignalling})

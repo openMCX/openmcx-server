@@ -323,8 +323,14 @@ std::string SipEngine::Impl::create_invite(std::string_view request_uri, const M
     request.headers.push_back({"Accept-Contact", std::string("*;+g.3gpp.icsi-ref=\"") + config.service->icsi_encoded +
                                                      "\";require;explicit"});
   }
-  for (const auto &header : headers)
-    if (!ascii_equal(header.name, "Route") && !ascii_equal(header.name, "Contact")) request.headers.push_back(header);
+  for (const auto &header : headers) {
+    if (ascii_equal(header.name, "Route") || ascii_equal(header.name, "Contact")) continue;
+    // RFC 4028 section 7.1: the application may ask its own session interval for this INVITE (at least the Min-SE
+    // sent); it replaces the configured one.
+    if (ascii_equal(header.name, "Session-Expires"))
+      std::erase_if(request.headers, [](const SipHeader &known) { return ascii_equal(known.name, "Session-Expires"); });
+    request.headers.push_back(header);
+  }
   merge_headers(request.headers, config.invite_request_headers);
   std::tie(request.content_type, request.body) = sdp_body(dialog->local_sdp, parts);
 

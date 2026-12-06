@@ -34,7 +34,8 @@
 // 18.3.2.2 steps 9 e and 12), resource sharing by the SIP core (clause 18.2 with TS 24.229 clause 7.2.13: with
 // mcdata.resource_sharing "rx" the session is allowed and its resources left to the PCC deployment, "sip-core" is
 // refused like "none"), the SIP INFO correction of a priority re-INVITE within the session (it goes as on demand), FD
-// and ad hoc groups over the session, and separate participating and controlling MCData functions.
+// over the session, and separate participating and controlling MCData functions. Ad hoc group data communications
+// over the session (TS 24.282 clauses 24.3.2.2.1, 24.3.3.2.1, 24.3.4.2.1): adhoc_session.cpp.
 //
 // Specifications: TS 24.282 V19.7.0 (Rel-19), TS 24.582 V19.0.0 (Rel-19), TS 37.579-1 V18.1.0 (Rel-18), RFC 3261,
 // RFC 3264, RFC 3515, RFC 4488, RFC 4538, RFC 2392, RFC 5366, RFC 4975, RFC 6135, RFC 8839.
@@ -280,11 +281,17 @@ SipResponse DataServer::pre_session_refer(const SipMessage &request) {
     return response;
   }
   PreEstablishedReferRequest refer;
+  // TS 24.282 clause 24.3.2.2.1 condition 2 (24.3.4.2.1): the REFER's own MCData-Info names an ad hoc group data
+  // communication (adhoc_session.cpp); its Refer-To a resource list (condition 1 a)), the MCData-Info itself (criteria,
+  // condition 1 b)) or the MCData session identity to rejoin.
+  std::optional<mcdata::Info> adhoc;
   try {
     refer = parse_pre_established_refer(request.headers, request.parts);
-    // The ad hoc group call forms of the REFER (TS 24.379 clauses 17.3.2.2.1 1) b) and 17.3.4.2.1) are MCPTT's (and
-    // MCVideo's): an MCData REFER names its communication in a resource list.
-    if (refer.criteria || refer.rejoin) throw std::invalid_argument("REFER names no resource list");
+    if (const auto *own = part(request, mcdata::info_mime); own && !refer.leave)
+      if (auto top = mcdata::parse_info(own->body); features::pre_refer_adhoc(top.request_type)) adhoc = std::move(top);
+    // Without an ad hoc request type, the criteria and rejoin forms of the REFER (TS 24.379 clauses 17.3.2.2.1 1) b)
+    // and 17.3.4.2.1) name no MCData communication: clause 9.2.5 names its communication in a resource list.
+    if (!adhoc && (refer.criteria || refer.rejoin)) throw std::invalid_argument("REFER names no resource list");
   } catch (const std::exception &error) {
     event("mcdata_pre_refer_refused", {{"user_id", user.id}, {"reason", error.what()}});
     return reject(403, "145 unable to determine called party", user.id, "pre-established-refer");
@@ -298,6 +305,19 @@ SipResponse DataServer::pre_session_refer(const SipMessage &request) {
     if (pre->communication.empty()) {
       response = SipResponse{};
       response.status_code = 481;
+      return response;
+    }
+    if (pre->communication == "adhoc") {
+      // TS 24.282 clause 24.3.3.2.1: steps 4)-5) the 200 (OK), then 6)-7) the BYE to the controlling function with
+      // the REFER's Reason (clause 24.2.3.2.1 8A) for a release, none for a leave, clause 24.2.4.2.1).
+      count("pre_session_leaves");
+      event("mcdata_pre_leave_requested", {{"user_id", user.id},
+                                           {"session_identity", refer.session_identity},
+                                           {"dialog", pre->dialog},
+                                           {"adhoc", true}});
+      pending_.push_back([this, dialog = pre->dialog, reason = std::string(get_header(request.headers, "Reason"))] {
+        pre_session_adhoc_leave(dialog, reason);
+      });
       return response;
     }
     count("pre_session_leaves");
@@ -314,6 +334,7 @@ SipResponse DataServer::pre_session_refer(const SipMessage &request) {
   }
   if (!profile(user.id).value("mcdata", Json::object()).value("transmit_data", false))
     return reject(403, "200 user not authorised to transmit data", user.id, "pre-established-refer");
+  if (adhoc) return pre_session_adhoc(request, user, pre, refer, std::move(*adhoc), std::move(response));
   // The entry's bodies, opened as the client protected them (TS 24.282 clause 6.5.2: the bodies under its CSK, the
   // XML encrypted with it); its MCData-Info is what the INVITE of clause 9.2.5.1.1 step 9 a) carries.
   SipMessage entry_bodies;
@@ -351,6 +372,12 @@ SipResponse DataServer::pre_session_refer(const SipMessage &request) {
     if (body.content_type == mcdata::location_mime) location.push_back(body);
   pre->communication = "originating";
   count("pre_session_refers");
+  // Lab only (lab_hooks.hpp pre-hold): the communication stays being established; no re-INVITE "establish-success" or
+  // "establish-fail" follows until the client leaves it (REFER "BYE": pre_session_leave, "terminated").
+  if (lab_.take("pre-hold")) {
+    event("mcdata_lab_reaction", {{"reaction", "pre-hold"}, {"user_id", user.id}, {"dialog", pre->dialog}});
+    return response;
+  }
   event("mcdata_pre_refer", {{"user_id", user.id},
                              {"target", refer.entry.target},
                              {"dialog", pre->dialog},
@@ -377,6 +404,9 @@ std::optional<SipResponse> DataServer::pre_session_priority_refused(const User &
   if (!info.emergency && !info.imminent_peril && info.alert != true) return std::nullopt;
   if (!valid_priority_combination(info))
     return reject(403, "150 invalid combinations of data received in MIME body", user.id, "pre-established-priority");
+  // Lab only (lab_hooks.hpp refuse-priority): the priority request over the session is refused.
+  if (info.emergency == true || info.imminent_peril == true)
+    if (auto refused = lab_priority_refusal(user.id, info.emergency == true, info.request_type)) return refused;
   if (info.request_type.starts_with("group-")) {
     const auto group = info.request_uri.empty() ? target : info.request_uri;
     if (info.emergency == true && !priority_authorised(user.id, group, true, true))
@@ -439,6 +469,12 @@ void DataServer::pre_session_originate(const std::string &dialog, ReferEntry ent
     }
   }
   if (!pre_session_request_type(request_type)) return fail("not an SDS communication: " + request_type, 403);
+  // Lab only (lab_hooks.hpp pre-fail): the controlling function's answer taken as an error response (clause 9.2.5.1.2
+  // 2)b)): the re-INVITE "establish-fail".
+  if (const auto args = lab_.take("pre-fail")) {
+    event("mcdata_lab_reaction", {{"reaction", "pre-fail"}, {"user_id", pre->owner}, {"dialog", dialog}});
+    return fail("lab pre-fail", static_cast<int>(LabHooks::status_of(*args, 480)));
+  }
   // The one-to-one communication's called user, as the client's own INVITE names it (TS 24.282 clause 9.2.3.2.3).
   if (request_type.starts_with("one-to-one-"))
     invite.parts.push_back({resource_lists_mime, private_call_resource_list(entry.target)});

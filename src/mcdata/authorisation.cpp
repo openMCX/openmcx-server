@@ -273,6 +273,7 @@ void DataServer::remove_binding(std::map<std::string, User>::iterator found, con
   auto &user = found->second;
   user.groups.clear();
   notify_affiliation(user, {}, true);
+  end_watches(user); // TS 23.280 clause 10.8: the subscriptions it held to other users' status end too
   end_settings_subscriptions(user.id, reason); // TS 24.282 clause 7.3.6 with RFC 6665 section 4.2.2
   deactivate_aliases(user.id);
   pre_sessions_end(user.id, reason); // TS 24.282 clause 18.3.3.2.2: the sessions go with the binding
@@ -324,17 +325,26 @@ std::optional<SipResponse> DataServer::authorise_csk(const SipMessage &request, 
 
 //------------------------------------------------------------------------------
 // TS 24.282 clause 8.3.2.3: the MCData server receives an affiliation status change from the MCData client
-// (a SIP PUBLISH for presence with an MCData PIDF) and affiliates the served user to the listed groups.
-SipResponse DataServer::affiliate(const SipMessage &request, User &user) {
+// (a SIP PUBLISH for presence with an MCData PIDF) and affiliates the served user to the listed groups. The served
+// user is that of <mcdata-request-uri> (step 1); another user than the originating one (step 2, the asserted
+// identity's) only for an originating user authorised to change it (step 4, mandatory mode, else 403).
+SipResponse DataServer::affiliate(const SipMessage &request, User &originator) {
   SipResponse response;
   const auto *info_part = part(request, mcdata::info_mime);
   const auto *pidf = part(request, "application/pidf+xml");
   const bool removing = get_header(request.headers, "Expires") == "0";
 
   // TS 24.282 clause 8.2.2 NOTE 1: de-affiliation from every group needs no PIDF body.
-  if (!info_part || (!pidf && !removing)) return reject(403, "", user.id, "affiliation");
+  if (!info_part || (!pidf && !removing)) return reject(403, "", originator.id, "affiliation");
   const auto info = mcdata::parse_info(info_part->body);
-  if (info.request_uri != user.id) return reject(403, "", user.id, "affiliation");
+  User *served = &originator;
+  if (info.request_uri != originator.id) {
+    served = info.request_uri.empty() ? nullptr : by_id(info.request_uri);
+    if (!served || !profile_grants(originator.id, features::may_affiliate_others))
+      return reject(served ? 403 : 404, "", originator.id, "affiliation-other");
+    event("mcdata_affiliation_other_change", {{"user_id", originator.id}, {"target", served->id}});
+  }
+  auto &user = *served;
   Affiliation affiliation;
   if (pidf) {
     affiliation = parse_affiliation(pidf->body);
@@ -391,6 +401,7 @@ SipResponse DataServer::affiliate(const SipMessage &request, User &user) {
 // TS 24.282 clause 8.3.2.5: NOTIFY the subscriber with the per-user affiliation information, with
 // the p-id of the PUBLISH that caused the change (step 3d).
 void DataServer::notify_affiliation(const User &user, const std::string &publication, bool terminated) {
+  notify_watchers(user, publication, terminated); // the subscriptions of authorised other users (clause 8.3.2.4)
   if (user.subscription.empty()) return;
   const auto affiliation = affiliation_status(mcdata_service, user, publication);
   const std::vector<BodyPart> clear{{"application/pidf+xml", affiliation_xml(affiliation, true)}};
@@ -416,17 +427,19 @@ void DataServer::schedule_notify(const User &served, const std::string &publicat
 }
 
 //------------------------------------------------------------------------------
-// TS 24.282 clause 8.3.2.4: subscription to the affiliation status of the served MCData ID. Only the
-// user's own status: no user is authorised to modify another user's affiliation.
+// TS 24.282 clause 8.3.2.4: subscription to the affiliation status of the served MCData ID: the user's own here;
+// another user's for an authorised originating user (step 4, affiliation_watch in affiliation_remote.cpp).
 SipResponse DataServer::affiliation_subscribe(const SipMessage &request, User &subscriber) {
   SipResponse response;
+  if (affiliation_watches_.contains(request.dialog_id)) return affiliation_rewatch(request);
   const bool in_dialog = !subscriber.subscription.empty() && subscriber.subscription == request.dialog_id;
   if (!in_dialog) {
-    // Steps 1 to 4: the served MCData ID, and no authorisation for another user's status.
+    // Steps 1 to 4: the served MCData ID.
     const auto *info_part = part(request, mcdata::info_mime);
     if (!info_part) return reject(403, "", subscriber.id, "affiliation-subscription");
     const auto info = mcdata::parse_info(info_part->body);
-    if (info.request_uri != subscriber.id) return reject(403, "", subscriber.id, "affiliation-subscription");
+    if (info.request_uri.empty()) return reject(403, "", subscriber.id, "affiliation-subscription");
+    if (info.request_uri != subscriber.id) return affiliation_watch(request, subscriber, info.request_uri);
   }
   if (get_header(request.headers, "Expires") == "0") {
     // A de-subscription (in dialog) or a fetch of the current state (TS 24.282 clause 8.2.3 step 5):
@@ -481,6 +494,9 @@ void DataServer::implicit_affiliations(User &user) {
 //------------------------------------------------------------------------------
 // TS 24.282 clause 6.3.5: affiliation check of a user at its MCData client.
 bool DataServer::affiliated(const std::string &id, const std::string &group) {
+  // TS 24.282 clause 23.2.2.4 step 3 h) (23.3.2.4): a user told of a regroup is affiliated with it until its removal.
+  if (const auto regroup = regroups_.find(group); regroup != regroups_.end())
+    return regroup->second.affiliated.contains(id) && by_id(id);
   const auto *user = by_id(id);
   return user && user->groups.contains(group);
 }
@@ -492,7 +508,7 @@ const DataServer::User *DataServer::affiliated_member(const Json &member, const 
                                                       const std::string &except) {
   if (!member.is_string() || member.get<std::string>() == except) return nullptr;
   const auto *user = by_id(member.get<std::string>());
-  return user && user->groups.contains(group) ? user : nullptr;
+  return user && affiliated(user->id, group) ? user : nullptr;
 }
 
 } // namespace mcx

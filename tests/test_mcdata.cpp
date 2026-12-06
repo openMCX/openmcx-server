@@ -99,7 +99,32 @@ int main() {
   rejects([&] { decode_sds_signalling(bytes({0x81}) + expected.substr(1)); }, "authenticated message (bit 8)");
   rejects([&] { decode_sds_signalling(encode(minimal) + bytes({0x84})); }, "reserved disposition request");
   rejects([&] { decode_sds_signalling(encode(minimal) + bytes({0x22, 1, 0x22, 2})); }, "duplicate IE");
-  rejects([&] { decode_sds_signalling(encode(minimal) + bytes({0x99, 0})); }, "unknown IE");
+  // TS 24.379 annex I.2.2.7, I.2.2.8 (TS 24.282 clause 15.1.1): an IE the message does not define is skipped by its
+  // format: '9x' one octet (bit 8), '7F' TLV-E (bits 7 to 4), '40' TLV (one length octet), '52' TLV-E as MCData defines
+  // it; the IEs around it are still read.
+  {
+    const auto unknown = decode_sds_signalling(encode(minimal) + bytes({0x99, 0x7f, 0x00, 0x02, 'a', 'b', 0x40, 0x01,
+                                                                        'c', 0x52, 0x00, 0x01, 'd', 0x22, 0x05}));
+    check(unknown.application_id == 5 && unknown.disposition == DispositionRequest::None,
+          "unknown IEs of every format skipped (TS 24.379 annex I.2.2.7)");
+  }
+  rejects([&] { decode_sds_signalling(encode(minimal) + bytes({0x40, 0x05, 'x'})); }, "unknown TLV beyond message");
+  // TS 24.282 table 15.2.24-1 and table 15.2.24-2: Extended application ID contents start with TEXT (1) or URI (2);
+  // clause 15.2.1: a reserved content type is not sent and the message carrying one is discarded.
+  {
+    SdsSignalling app = minimal;
+    app.extended_application_id = extended_application_id(ExtendedApplicationType::Uri, "urn:x:app");
+    const auto app_bytes = encode(app);
+    check(app_bytes.substr(38) == bytes({0x7d, 0x00, 0x0a, 0x02}) + "urn:x:app" &&
+              extended_application_data(*decode_sds_signalling(app_bytes).extended_application_id) == "urn:x:app",
+          "Extended application ID: content type URI and its data");
+    app.extended_application_id = "urn:x:app";
+    rejects([&] { (void)encode(app); }, "Extended application ID without a content type octet");
+    rejects([&] { decode_sds_signalling(encode(minimal) + bytes({0x7d, 0x00, 0x02, 0x03, 'a'})); },
+            "reserved Extended application ID content type");
+    rejects([&] { decode_sds_signalling(encode(minimal) + bytes({0x7d, 0x00, 0x00})); },
+            "empty Extended application ID");
+  }
   rejects([&] { decode_sds_signalling(encode(minimal) + bytes({0x51, 0x00, 0x09, 'x'})); }, "TLV-E beyond message");
   rejects([&] { message_type(bytes({0x04})); }, "reserved message type");
   SdsSignalling late = minimal;
@@ -123,6 +148,9 @@ int main() {
   rejects([&] { decode_data_payload(bytes({0x03, 0x01, 0x78, 0x00, 0x03, 0x05, 1, 2})); }, "short location");
   rejects([&] { decode_data_payload(bytes({0x03, 0x00})); }, "zero payloads");
   rejects([&] { (void)encode(DataPayload{}); }, "encoding zero payloads");
+  rejects([&] { (void)encode(DataPayload{{{ContentType::Location, "12345"}}}); }, "encoding a 5-octet LOCATION");
+  check(decode_data_payload(bytes({0x03, 0x01, 0x7e, 0x00, 0x00, 0x78, 0x00, 0x02, 0x01, 'x'})).payloads.size() == 1,
+        "an unknown DATA PAYLOAD IE skipped (TS 24.379 annex I.2.2.7)");
 
   // TS 24.282 clause 15.1.5.1, table 15.1.5.1-1: SDS NOTIFICATION: type 05, notification type, time, IDs, sender.
   SdsNotification sds_notification;
@@ -174,6 +202,17 @@ int main() {
   check(metadata_availability(file_metadata("a", 1, "", "", 0)) == std::nullopt &&
             metadata_sha256(file_metadata("a", 1, "", "", 0)).empty(),
         "Metadata IE without availability or hash");
+  // TS 24.282 clause 15.2.17 with clause 6.2.2.2 11): the four parts file-selector, file-date (RFC 5547 section 6
+  // file-date-attr), file-availability and file-description, CRLF-separated.
+  check(file_metadata("a", 1, "text/plain", "d e", 1790000000, {}, 0) ==
+                "file-selector:name:\"a\" type:text/plain size:1\r\nfile-availability:Mon, 21 Sep 2026 14:13:20 +0000"
+                "\r\nfile-description:d e" &&
+            file_metadata("a", 1, "text/plain", "d", 1790000000, {}, 0).find("file-date") == std::string::npos &&
+            file_metadata("a", 1, "text/plain", "d", 1790000000, {}, 1790000000) ==
+                "file-selector:name:\"a\" type:text/plain size:1\r\nfile-date:modification:\"Mon, 21 Sep 2026 14:13:20 "
+                "+0000\"\r\nfile-availability:Mon, 21 Sep 2026 14:13:20 +0000\r\nfile-description:d" &&
+            metadata_availability(file_metadata("a", 1, "", "d", 1790000000, {}, 1)) == 1790000000,
+        "Metadata IE file-selector, file-date, file-availability and file-description parts");
   // FD using the media plane carries no Payload IE, which TS 24.282 table 15.1.3.1-1 makes optional:
   // the file travels over MSRP instead of being named by a URL (TS 24.282 clause 6.2.2.3).
   {
@@ -220,6 +259,11 @@ int main() {
         "FD NETWORK NOTIFICATION encoding");
   check(decode_fd_network_notification(encode(expiry)).type == FdNetworkNotificationType::Expired,
         "FD NETWORK NOTIFICATION decoding");
+  // TS 24.282 table 15.1.9.1-1: the Extended application ID (7D) of an FD NETWORK NOTIFICATION.
+  expiry.extended_application_id = extended_application_id(ExtendedApplicationType::Text, "app");
+  check(encode(expiry).substr(39) == bytes({0x7d, 0x00, 0x04, 0x01}) + "app" &&
+            decode_fd_network_notification(encode(expiry)).extended_application_id == expiry.extended_application_id,
+        "FD NETWORK NOTIFICATION Extended application ID");
   check(message_type(encode(fd)) == MessageType::FdSignalling && message_type(fd_note) == MessageType::FdNotification,
         "FD message types 02 and 06");
 
@@ -298,7 +342,9 @@ int main() {
   check(encode(listed).substr(0, 5) == bytes({0x0c, 0x01, 0x78, 0x00, 0x0f}) && listed_copy.count == 1 &&
             listed_copy.file_urls == listed.file_urls && listed_copy.groups == listed.groups,
         "DEFERRED DATA RESPONSE with a FILEURL payload and a group ID");
-  rejects([&] { decode_deferred_list_response(bytes({0x0c, 0x01, 0x21})); }, "unknown deferred response IE");
+  rejects([&] { decode_deferred_list_response(bytes({0x0c, 0x01, 0x21})); }, "a truncated deferred response IE");
+  check(decode_deferred_list_response(encode(listed) + bytes({0x40, 0x00})).file_urls == listed.file_urls,
+        "an unknown DEFERRED DATA RESPONSE IE skipped (TS 24.379 annex I.2.2.7)");
 
   // TS 24.282 clause 15.1.10.1, table 15.1.10.1-1: COMMUNICATION RELEASE: the message type 0a, the Comm
   // release Information type octet (clause 15.2.20), and the half-octet Data query type (IEI B, clause 15.2.19)
@@ -325,7 +371,8 @@ int main() {
   rejects([&] { decode_communication_release(bytes({0x0a, 0x01, 0xb2})); }, "reserved data query type");
   rejects([&] { decode_communication_release(bytes({0x0a, 0x03, 0xc3})); }, "reserved extension response type");
   rejects([&] { decode_communication_release(bytes({0x0a, 0x01, 0xb1, 0xb1})); }, "a repeated data query type");
-  rejects([&] { decode_communication_release(bytes({0x0a, 0x01, 0xe1})); }, "an unknown IE");
+  check(decode_communication_release(bytes({0x0a, 0x01, 0xe1, 0xb1})).remaining_data_query,
+        "an unknown COMMUNICATION RELEASE IE skipped (TS 24.379 annex I.2.2.7)");
   rejects([&] { decode_communication_release(bytes({0x0a})); }, "a truncated COMMUNICATION RELEASE");
 
   // UUIDs (RFC 4122 section 4.1).

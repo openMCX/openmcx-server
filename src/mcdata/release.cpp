@@ -118,16 +118,19 @@ bool DataServer::release_intent_media(const std::string &key, const std::string 
   auto &process = releases_[key];
   process.initiator = initiator;
   process.reason = reason;
+  // Lab only (lab_hooks.hpp tdc3): the TDC3 value of this release process.
+  if (const auto armed = lab_.take("tdc3")) process.tdc3_ms = LabHooks::seconds(armed->front()) * 1000u;
   mcdata::CommunicationRelease intent;
   intent.type = mcdata::CommReleaseType::IntentToRelease;
   intent.remaining_data_query = query;
-  send_com_release(origin->dialog, {{mcdata::signalling_mime, mcdata::encode(intent)}}, reason,
-                   [this, key](const SipResponse &response) {
-                     if (response.status_code >= 200 && response.status_code < 300)
-                       if (auto found = releases_.find(key);
-                           found != releases_.end() && !found->second.extension_requested)
-                         found->second.tdc3 = monotonic_ms() + release_config().value("tdc3_ms", 15000u);
-                   });
+  send_com_release(
+      origin->dialog, {{mcdata::signalling_mime, mcdata::encode(intent)}}, reason,
+      [this, key](const SipResponse &response) {
+        if (response.status_code >= 200 && response.status_code < 300)
+          if (auto found = releases_.find(key); found != releases_.end() && !found->second.extension_requested)
+            found->second.tdc3 = monotonic_ms() + (found->second.tdc3_ms ? found->second.tdc3_ms
+                                                                         : release_config().value("tdc3_ms", 15000u));
+      });
   count("release_intents");
   event("mcdata_release_intent",
         {{"key", key}, {"originator", origin->owner}, {"initiator", initiator}, {"reason", reason}, {"query", query}});
@@ -212,6 +215,9 @@ SipResponse DataServer::com_release_info(const SipMessage &sip_request) {
   case mcdata::CommReleaseType::AuthUserReleaseRequest:
     // TS 24.282 clause 13.2.5.2.4.1: an authorised participant releases the communication at once.
     if (!authorised_user()) return reject(403, "", leg->owner, "com-release");
+    // Lab only (lab_hooks.hpp refuse-release): the request is refused (step 2b).
+    if (const auto refused = lab_.take("refuse-release"))
+      return reject(static_cast<int>(LabHooks::status_of(*refused)), "", leg->owner, "com-release");
     pending_.push_back([this, key, reason] {
       release_communication(key, reason.empty() ? "released by an authorised MCData user" : reason,
                             "releases_authorised");
@@ -303,7 +309,9 @@ std::optional<SipResponse> DataServer::com_release_extension_request(const Media
   found->second.extension_requested = true;
   found->second.tdc3 = 0;
   if (found->second.initiator.empty()) {
-    pending_.push_back([this, key] { extension_response(key, release_config().value("accept_extension", true)); });
+    // Lab only (lab_hooks.hpp refuse-extension): the server's policy rejects this request.
+    const bool accept = !lab_.take("refuse-extension") && release_config().value("accept_extension", true);
+    pending_.push_back([this, key, accept] { extension_response(key, accept); });
   } else if (const auto initiator = leg_of(key, found->second.initiator)) {
     mcdata::Info info;
     info.request_uri = initiator->owner;

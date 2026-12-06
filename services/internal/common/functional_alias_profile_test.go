@@ -80,3 +80,30 @@ func TestFunctionalAliasListInProfiles(test *testing.T) {
 		test.Fatalf("bob's MCVideo profile lists an alias:\n%s", raw)
 	}
 }
+
+// ------------------------------------------------------------------------------
+// TestMCDataGroupCallInProfile: <MCData-group-call> in the anyExt of the MCData profile's actions (TS 24.484 clause
+// 10.3.2.1 item 11 b xx H)), with the <MCDataGroupInitiation> entries of TS 24.282 clause 6.2.8.1.8 and the ad hoc
+// alert rights of clause 6.2.8.1.19; schema-valid; "none" leaves the element out.
+func TestMCDataGroupCallInProfile(test *testing.T) {
+	cfg := mcvideoConfig(testConfig())
+	cfg.Users[0].MCDataID = "sip:alice.mcdata@mcx.test"
+	cfg.Users[0].MCData = &MCDataPolicy{EmergencyGroup: true, EmergencyGroupEntry: "sip:ops@mcx.test", AdhocAlert: true,
+		AdhocAlertCancel: true}
+	svc := &service{cfg: cfg}
+	data, _ := xml.Marshal(svc.mcdataProfileXML(cfg.Users[0]))
+	if err := mcdataProfileSchema.validate(data); err != nil {
+		test.Fatalf("MCData profile fails its schema: %v\n%s", err, data)
+	}
+	for _, want := range []string{`<MCData-group-call><EmergencyCall><MCDataGroupInitiation><entry entry-info="DedicatedGroup"><uri-entry>sip:ops@mcx.test</uri-entry>`,
+		`<ImminentPerilCall><MCDataGroupInitiation><entry entry-info="UseCurrentlySelectedGroup">`,
+		`allow-activate-adhoc-group-emergency-alert>true<`, `allow-cancel-adhoc-group-emergency-alert>true<`} {
+		if !strings.Contains(strings.ReplaceAll(string(data), ` xmlns="`+mcdataProfileNS+`"`, ""), want) {
+			test.Fatalf("MCData profile lacks %s:\n%s", want, data)
+		}
+	}
+	cfg.Users[0].MCData.EmergencyGroupEntry = "none"
+	if data, _ := xml.Marshal(svc.mcdataProfileXML(cfg.Users[0])); strings.Contains(string(data), "MCData-group-call") {
+		test.Fatalf("MCData-group-call despite none:\n%s", data)
+	}
+}

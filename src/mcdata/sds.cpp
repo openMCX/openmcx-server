@@ -250,6 +250,18 @@ std::optional<SipResponse> DataServer::adhoc_recipients(const SipMessage &sip_re
     }
   } else if (!info.participant_criteria.empty()) {
     if (auto rejected = adhoc_criteria_members(sender, info, requested)) return *rejected;
+  } else if (info.adhoc_alert_group == true) {
+    // TS 24.282 clause 24.4.2.2 step 9A: following an ad hoc group emergency alert, the ad hoc group of the
+    // <mcdata-request-uri> must be an alert's (403 with warning 240 otherwise); step 9B a): its participants are the
+    // alert's (clause 16.2A.3: the initiators and the users meeting its criteria).
+    const auto alert = adhoc_alerts_.find(info.request_uri);
+    if (info.request_uri.empty() || alert == adhoc_alerts_.end())
+      return reject(403, "240 Can't determine the adhoc group participants", sender.id, request);
+    group = alert->first;
+    requested = features::adhoc_alert_group_members(alert->second.initiators, alert->second.members, sender.id);
+    auto &known = adhoc_groups_[group];
+    known.members.insert(sender.id);
+    known.members.insert(requested.begin(), requested.end());
   } else {
     // A follow-up to an existing ad hoc group of which the sender is a member.
     const auto found = adhoc_groups_.find(info.request_uri);

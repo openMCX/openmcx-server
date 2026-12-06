@@ -195,4 +195,56 @@ void DataServer::deactivate_aliases(const std::string &id) {
   std::erase_if(alias_subscriptions_, [&](const auto &entry) { return entry.second == id; });
 }
 
+//------------------------------------------------------------------------------
+// TS 24.282 clause 22.4.2.2.2 (participating MCData function) and clause 22.4.2.3.2 (controlling MCData function, the
+// same server): a "SIP MESSAGE request for binding of a functional alias with the MCData group(s) for the MCData user".
+// Step 4a (22.4.2.2.2): without <allow-functional-alias-binding-with-group> in the user profile ("functional_alias_binding"
+// of its "mcdata" object) 403, warning 176; steps 4b, 4c (and 22.4.2.3.2 steps 3, 4): without a resource-lists body,
+// <binding-ind> and <binding-fa-uri> (<unbinding-fa-uri>) 403, warning 177; 22.4.2.3.2 step 2: the MCData ICSI in an
+// Accept-Contact, else 403; step 5: a group bound to another alias of the same user 403, warning 178; step 6: the
+// binding stored (removed); step 7: 200 (OK).
+SipResponse DataServer::alias_binding(const SipMessage &request, const User &user, const mcdata::Info &info) {
+  static const std::string unauthorised = "176 user not authorized to request for binding/unbinding of a functional "
+                                          "alias with the MCData group(s) for the MCData user";
+  static const std::string no_target = "177 unable to determine target functional alias or group for "
+                                       "creating/removing a binding information for the MCData user";
+  static const std::string exists = "178 MCData group binding already exists with other functional alias";
+  bool allowed = false;
+  try {
+    allowed = profile(user.id).value("mcdata", Json::object()).value("functional_alias_binding", false);
+  } catch (const std::exception &) {
+    allowed = false;
+  }
+  if (!allowed) return reject(403, unauthorised, user.id, "fa-group-binding");
+  const auto *lists = part(request, resource_lists_mime);
+  const bool binding = info.binding == true;
+  const auto &alias = binding ? info.binding_fa_uri : info.unbinding_fa_uri;
+  if (!lists || !info.binding || alias.empty()) return reject(403, no_target, user.id, "fa-group-binding");
+  std::vector<std::string> groups;
+  try {
+    groups = parse_resource_list_targets(lists->body);
+  } catch (const std::exception &) {
+    groups.clear();
+  }
+  if (groups.empty()) return reject(403, no_target, user.id, "fa-group-binding");
+  if (!accepts(request, mcdata::icsi)) return reject(403, "", user.id, "fa-group-binding");
+  auto &bound = alias_bindings_[user.id];
+  if (binding) {
+    for (const auto &group : groups)
+      if (const auto found = bound.find(group); found != bound.end() && found->second != alias)
+        return reject(403, exists, user.id, "fa-group-binding");
+    for (const auto &group : groups) bound[group] = alias;
+  } else {
+    for (const auto &group : groups)
+      if (const auto found = bound.find(group); found != bound.end() && found->second == alias) bound.erase(found);
+  }
+  event("mcdata_functional_alias_binding",
+        {{"user_id", user.id}, {"alias", alias}, {"binding", binding}, {"groups", groups}});
+  SipResponse response;
+  response.status_code = 200;
+  response.headers = {{"P-Asserted-Identity", "<" + service_uri_ + ">"}};
+  return response;
+}
+
 } // namespace mcx
+
