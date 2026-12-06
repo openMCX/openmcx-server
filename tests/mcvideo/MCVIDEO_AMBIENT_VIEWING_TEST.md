@@ -40,7 +40,7 @@ mcx-client --config FILE --command 'mcvideo-hangup'   # refused without the rele
 tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =mcvideo-ambient
 ```
 
-The scenario makes 32 checks. Over TLS the wire checks (MV-AV-05) are skipped. `test_protocol` checks that MCVideo writes `<ambient-viewing-type>` and the viewed-to release reasons, and that MCPTT still writes `<ambient-listening-type>`.
+The scenario makes 33 checks. Over TLS the wire checks (MV-AV-05) are skipped. `test_protocol` checks that MCVideo writes `<ambient-viewing-type>` and the viewed-to release reasons, and that MCPTT still writes `<ambient-listening-type>`.
 
 ## Tests
 
@@ -48,7 +48,7 @@ The scenario makes 32 checks. Over TLS the wire checks (MV-AV-05) are skipped. `
 |---|---|
 | MV-AV-01 | Remote-init: client-a views client-b. client-b transmits without asking, and client-a decodes its pictures, all equal, and does not transmit. client-a may release the call and client-b may not: its client refuses client-b's release and the call stays up. client-a releases and both are idle |
 | MV-AV-02 | Local-init: client-a asks client-b to view it. client-a transmits without asking, and client-b decodes its pictures, all equal. Both may release; client-b releases and both are idle |
-| MV-AV-03 | client-b, not authorised, is refused with 403 `154 user not authorised to make ambient viewing call` |
+| MV-AV-03 | client-b, without `<allow-request-remote-initiated-ambient-viewing>`, is refused by its own client: no INVITE is sent (TS 24.281 clause 15.2.1.1 p1). The same INVITE sent raw as client-b (`refusal_probe.py --video-ambient`) is refused by the server with 403 `154 user not authorised to make ambient viewing call` (clause 15.4.2 step 3) |
 | MV-AV-04 | While client-a views client-b, client-c calls client-b. The ambient call ends, and client-a's BYE carries `call-request-for-viewed-to-client`. client-c's private call to client-b goes through |
 | MV-AV-05 | Captured at `mcvideo-server`: INVITEs with `<session-type>ambient-viewing</session-type>` and each `<ambient-viewing-type>`; `Priv-Answer-Mode: Auto` on every one; the null alert to the viewed-to user of a remote-init call; `Feature-Caps` with `g.3gpp.mcvideo.ambient-viewing-call-release` to the viewing user of a local-init call and in a 200 (OK); the BYE with the release reason |
 

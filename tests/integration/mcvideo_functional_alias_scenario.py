@@ -10,7 +10,8 @@ refusals of a user outside the alias's user list and beyond its activation limit
 20.2.2.3.3), the "take-over-possible" offer and the take-over after it (clause 20.2.1.2 step 6
 d)), the alias presented in a group call and left out when no longer held (clause 10.2.2.3.1.1
 step 17a), the binding of an alias to a group (clause 20.4) with refusals
-176 (clause 20.4.2.2.2) and 178 (clause 20.4.2.3.2), a private call to an alias redirected with
+176 (clause 20.4.2.2.2, the request sent raw by refusal_probe.py: the client itself does not send it
+without the right, clause 20.4.2.1.3 p1) and 178 (clause 20.4.2.3.2), a private call to an alias redirected with
 300 (clause 10.2.2.2.1), deactivation, and the wire format (clause 20.3.1, annex F.1).
 
 Run against a fixture prepared with --mcvideo (add_mcvideo_policy in
@@ -30,6 +31,7 @@ import subprocess
 import time
 
 import capture
+import refusal_probe
 
 
 def req_type(value):
@@ -391,8 +393,9 @@ def main():
         # control-room to the MCVideo group, and the conference event lists it for client-b
         # in a group call where client-b presents no alias (clause 6.3.3.4 step 2b-iii). A second
         # alias cannot be bound to the same group (178, clause 20.4.2.3.2), and client-c, without
-        # <allow-functional-alias-binding-with-group>, may not bind or unbind (176, clause
-        # 20.4.2.2.2).
+        # <allow-functional-alias-binding-with-group>, may not bind or unbind: its client informs the user and exits
+        # (clause 20.4.2.1.3 p1, nothing sent), and the server refuses the request sent raw as client-c with 403 and
+        # warning 176 (clause 20.4.2.2.2, refusal_probe.py).
         group = json.loads((generated / 'client-a.json').read_text())['mcvideo']['group_id']
 
         # ------------------------------------------------------------------------------
@@ -430,13 +433,27 @@ def main():
             'MV-FA-07 binding patrol-car-12-camera to the same group is refused with 403 and warning 178',
         )
         fa('client-b', 'deactivate', patrol_camera, 200, 'MV-FA-07 client-b deactivates patrol-car-12-camera with 200')
-        binding(
-            'client-c',
-            f'unbind {patrol_camera} {group}',
-            403,
-            '176',
-            'MV-FA-07 client-c, without the binding right, is refused with 403 and warning 176',
+        earlier = json.dumps(status('client-c').get('mcvideo_functional_alias_binding_result'))
+        command('client-c', f'mcvideo-fa-unbind {patrol_camera} {group}')
+        wait(
+            'MV-FA-07 client-c, without <allow-functional-alias-binding-with-group>, does not send the unbinding',
+            lambda: (
+                'not authorised by the MCVideo user profile: functional alias unbinding'
+                in (status('client-c').get('last_error') or '')
+                and (status('client-c').get('mcvideo_not_authorised') or {}).get('action')
+                == 'allow-functional-alias-binding-with-group'
+                and json.dumps(status('client-c').get('mcvideo_functional_alias_binding_result')) == earlier
+            ),
         )
+        if refusal_probe.usable(args.compose, 'client-c', 'mcvideo'):
+            answer = refusal_probe.run_in(cli, args.compose, 'client-c', ['--video-fa-unbind', patrol_camera, group])
+            answer = answer['video_fa_unbind'][0]
+            observations['MV-FA-07 client-c, without the binding right, is refused with 403 and warning 176'] = answer
+            check(
+                'MV-FA-07 client-c, without the binding right, is refused with 403 and warning 176',
+                answer['status'] == 403 and '176' in answer['warning'],
+                answer,
+            )
         command('client-b', 'mcvideo-fa use none')
         command('client-b', 'mcvideo-call')
         wait(

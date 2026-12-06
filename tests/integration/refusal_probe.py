@@ -6,7 +6,9 @@
 """Requests the lab client would refuse to send itself, sent raw as the client of --config; run inside its container.
 
 The clients check the documents they hold before they send (TS 24.282 clause 11.1 for MCData, TS 24.379 clauses
-10.1.1.2.1.1 and 10.1.2.2.1.1 for MCPTT group calls), so a request the server must refuse never reaches it from them.
+10.1.1.2.1.1 and 10.1.2.2.1.1 for MCPTT group calls, TS 24.281 clauses 12.1A.1.1, 15.2.1.1 and 20.4.2.1.3 for MCVideo
+alerts, ambient viewing and functional alias binding), so a request the server must refuse never reaches it from
+them.
 This probe is a raw SIP user agent, digest-authenticated as the client (as sip_negative.py and nomux_probe.py), that
 sends such requests anyway, for the scenarios to check the server's own refusal:
   --sds GROUP SIZE   a group standalone SDS over the signalling control plane (TS 24.282 clause 9.2.2.2.1) to GROUP
@@ -23,10 +25,18 @@ sends such requests anyway, for the scenarios to check the server's own refusal:
                      MCVideo PSI with the client's location;
   --mcdata-alert GROUP
                      an MCData emergency alert (TS 24.282 clause 16.2.1.1) on GROUP: a SIP MESSAGE to the MCData PSI
-                     with <alert-ind> "true" and the client's location.
+                     with <alert-ind> "true" and the client's location;
+  --video-ambient TARGET TYPE
+                     an MCVideo ambient viewing call (TS 24.281 clause 15.2.1.1) of TYPE ("remote-init" or
+                     "local-init") to the MCVideo ID TARGET: an INVITE to the MCVideo PSI; one that is accepted after
+                     all is acknowledged and ended with BYE;
+  --video-fa-unbind ALIAS GROUP
+                     an MCVideo functional alias to group unbinding (TS 24.281 clause 20.4.2.1.3) of ALIAS from GROUP:
+                     a SIP MESSAGE to the MCVideo PSI with <binding-ind> "false".
 Each option may be repeated. Prints one JSON line: {"sds": [{group, size, status, warning}], "media_sds": [{target,
 size, status, warning, msrp_status}], "chat": [{group, status, warning}], "video_adhoc_alert": [{criteria, status,
-warning}], "mcdata_alert": [{group, status, warning, alert_ind}]}, in the order given (alert_ind: the <alert-ind> of
+warning}], "mcdata_alert": [{group, status, warning, alert_ind}], "video_ambient": [{target, type, status, warning}],
+"video_fa_unbind": [{alias, group, status, warning}]}, in the order given (alert_ind: the <alert-ind> of
 the response's MCData info, true, false or null; msrp_status: the MSRP status of the SEND, null without a 2xx to the
 INVITE or over MSRP over TLS, which the probe does not speak).
 
@@ -408,6 +418,106 @@ def mcdata_alert(sip, cfg, group):
 
 
 # ------------------------------------------------------------------------------
+def video_ambient(sip, cfg, target, kind):
+    """An MCVideo ambient viewing call INVITE (TS 24.281 clause 15.2.1.1 steps 1 to 15) to the MCVideo PSI: an SDP
+    offer of its own ports (audio and video receive-only for a remote-init call, send-only for a local-init one), the
+    MCVideo info with <session-type> "ambient-viewing" and <ambient-viewing-type>, the target in resource-lists and
+    Priv-Answer-Mode "Auto"; the final status and Warning. A 2xx is acknowledged and the call ended."""
+    address = sip.sock.getsockname()[0]
+    ports = []
+    for _ in range(3):
+        held = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        held.bind((address, 0))
+        ports.append(held)
+    audio, video, control = (held.getsockname()[1] for held in ports)
+    direction = 'recvonly' if kind == 'remote-init' else 'sendonly'
+    sdp = (
+        f'v=0\r\no=- 1 1 IN IP4 {address}\r\ns=MCVideo\r\nc=IN IP4 {address}\r\nt=0 0\r\n'
+        f'm=audio {audio} RTP/AVP 96\r\na=rtpmap:96 AMR-WB/16000/1\r\n'
+        'a=fmtp:96 octet-align=0;mode-change-capability=2;max-red=0\r\na=ptime:20\r\na=maxptime:240\r\n'
+        f'a={direction}\r\na=rtcp:{audio + 1}\r\n'
+        f'm=video {video} RTP/AVP 97\r\na=rtpmap:97 H264/90000\r\n'
+        f'a=fmtp:97 profile-level-id=42e01f;packetization-mode=1\r\na={direction}\r\na=rtcp:{video + 1}\r\n'
+        f'm=application {control} udp MCVideo\r\na=fmtp:MCVideo mc_queueing\r\n'
+    )
+    info = (
+        '<?xml version="1.0"?><mcvideoinfo xmlns="urn:3gpp:ns:mcvideoInfo:1.0"><mcvideo-Params>'
+        '<session-type>ambient-viewing</session-type>'
+        f'<mcvideo-client-id type="Normal"><mcvideoString>{escape(cfg["mcptt"]["client_id"])}</mcvideoString>'
+        f'</mcvideo-client-id><anyExt><ambient-viewing-type>{escape(kind)}</ambient-viewing-type></anyExt>'
+        '</mcvideo-Params></mcvideoinfo>'
+    )
+    resources = (
+        '<?xml version="1.0" encoding="UTF-8"?><resource-lists xmlns="urn:ietf:params:xml:ns:resource-lists"><list>'
+        f'<entry uri="{escape(target)}"/></list></resource-lists>'
+    )
+    boundary = 'refusal-' + secrets.token_hex(12)
+    body = ''.join(
+        f'--{boundary}\r\nContent-Type: {mime}\r\n\r\n{part}\r\n'
+        for mime, part in [
+            ('application/sdp', sdp),
+            ('application/vnd.3gpp.mcvideo-info+xml', info),
+            ('application/resource-lists+xml', resources),
+        ]
+    )
+    body += f'--{boundary}--\r\n'
+    fields = [
+        ('Accept-Contact', f'*;+g.3gpp.icsi-ref="{MCVIDEO_ICSI.replace(":", "%3A")}";require;explicit'),
+        ('Accept-Contact', '*;+g.3gpp.mcvideo;require;explicit'),
+        ('Priv-Answer-Mode', 'Auto'),
+        ('P-Preferred-Service', MCVIDEO_ICSI),
+        ('Content-Type', 'multipart/mixed; boundary=' + boundary),
+    ]
+    dialog = Dialog(sip, cfg)
+    try:
+        code, headers, _ = dialog.request('INVITE', cfg['mcvideo']['service_uri'], fields, body)
+        if 200 <= code < 300:
+            dialog.established(headers)
+            dialog.send('ACK', dialog.target, [], cseq=dialog.cseq)
+            dialog.request('BYE', dialog.target, [])
+        return {'target': target, 'type': kind, 'status': code, 'warning': warning_of(headers)}
+    finally:
+        for held in ports:
+            held.close()
+
+
+# ------------------------------------------------------------------------------
+def video_fa_unbind(sip, cfg, alias, group):
+    """An MCVideo functional alias to group unbinding MESSAGE (TS 24.281 clause 20.4.2.1.3 steps 1 to 7): the
+    MCVideo ICSI in Accept-Contact and P-Preferred-Service, <request-type> "fa-group-binding-req", <binding-ind>
+    "false" and <unbinding-fa-uri> ALIAS in the <anyExt> of the MCVideo info (annex F.1), the client's MCVideo client
+    ID, and GROUP in a resource-lists body; the final status and Warning."""
+    info = (
+        '<?xml version="1.0"?><mcvideoinfo xmlns="urn:3gpp:ns:mcvideoInfo:1.0"><mcvideo-Params>'
+        f'<mcvideo-client-id type="Normal"><mcvideoString>{escape(cfg["mcptt"]["client_id"])}</mcvideoString>'
+        '</mcvideo-client-id><anyExt><request-type>fa-group-binding-req</request-type>'
+        f'<binding-ind>false</binding-ind><unbinding-fa-uri>{escape(alias)}</unbinding-fa-uri></anyExt>'
+        '</mcvideo-Params></mcvideoinfo>'
+    )
+    resources = (
+        '<?xml version="1.0" encoding="UTF-8"?><resource-lists xmlns="urn:ietf:params:xml:ns:resource-lists"><list>'
+        f'<entry uri="{escape(group)}"/></list></resource-lists>'
+    )
+    boundary = 'refusal-' + secrets.token_hex(12)
+    body = ''.join(
+        f'--{boundary}\r\nContent-Type: {mime}\r\n\r\n{part}\r\n'
+        for mime, part in [
+            ('application/vnd.3gpp.mcvideo-info+xml', info),
+            ('application/resource-lists+xml', resources),
+        ]
+    )
+    body += f'--{boundary}--\r\n'
+    fields = [
+        ('Accept-Contact', f'*;+g.3gpp.icsi-ref="{MCVIDEO_ICSI.replace(":", "%3A")}";require;explicit'),
+        ('Accept-Contact', '*;+g.3gpp.mcvideo;require;explicit'),
+        ('P-Preferred-Service', MCVIDEO_ICSI),
+        ('Content-Type', 'multipart/mixed; boundary=' + boundary),
+    ]
+    code, headers, _ = Dialog(sip, cfg).request('MESSAGE', cfg['mcvideo']['service_uri'], fields, body)
+    return {'alias': alias, 'group': group, 'status': code, 'warning': warning_of(headers)}
+
+
+# ------------------------------------------------------------------------------
 def main():
     """Send the requests and print their outcomes."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -418,15 +528,27 @@ def main():
     parser.add_argument('--chat', action='append', default=[], metavar='GROUP')
     parser.add_argument('--video-adhoc-alert', action='append', default=[], metavar='CRITERIA')
     parser.add_argument('--mcdata-alert', action='append', default=[], metavar='GROUP')
+    parser.add_argument('--video-ambient', nargs=2, action='append', default=[], metavar=('TARGET', 'TYPE'))
+    parser.add_argument('--video-fa-unbind', nargs=2, action='append', default=[], metavar=('ALIAS', 'GROUP'))
     args = parser.parse_args()
     cfg = json.loads(pathlib.Path(args.config).read_text())
-    outcomes = {'sds': [], 'media_sds': [], 'chat': [], 'video_adhoc_alert': [], 'mcdata_alert': []}
+    outcomes = {
+        'sds': [],
+        'media_sds': [],
+        'chat': [],
+        'video_adhoc_alert': [],
+        'mcdata_alert': [],
+        'video_ambient': [],
+        'video_fa_unbind': [],
+    }
     requests = (
         [('sds', group_sds, (group, int(size))) for group, size in args.sds]
         + [('media_sds', media_sds, (target, int(size))) for target, size in args.media_sds]
         + [('chat', chat, (group,)) for group in args.chat]
         + [('video_adhoc_alert', video_adhoc_alert, (criteria,)) for criteria in args.video_adhoc_alert]
         + [('mcdata_alert', mcdata_alert, (group,)) for group in args.mcdata_alert]
+        + [('video_ambient', video_ambient, (target, kind)) for target, kind in args.video_ambient]
+        + [('video_fa_unbind', video_fa_unbind, (alias, group)) for alias, group in args.video_fa_unbind]
     )
     for kind, send, values in requests:
         sip = SipProbe(cfg, args.disable_tls)

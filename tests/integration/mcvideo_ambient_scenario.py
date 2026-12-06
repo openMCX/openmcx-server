@@ -6,8 +6,9 @@
 """MCVideo ambient viewing calls on demand (TS 24.281 clause 15, without the pre-established
 session of clause 15.2.2), remotely and locally initiated (clause 15.2.1.1), with H.264 video
 checked picture by picture; the release capability (clause 15.2.1.3, annex D.3), the refusal of
-an unauthorised user (clause 15.4.2 step 3) and the server-initiated release when the viewed-to
-user is called (clause 15.4.3).
+an unauthorised user by its own client (clause 15.2.1.1 p1) and by the server (clause 15.4.2 step 3,
+the INVITE sent raw by refusal_probe.py) and the server-initiated release when the viewed-to user
+is called (clause 15.4.3).
 
 Run against a fixture prepared with --mcvideo (add_mcvideo_policy in
 tools/prepare-prearranged-test.py): client-a may make remotely and locally initiated
@@ -24,6 +25,7 @@ import subprocess
 import time
 
 import capture
+import refusal_probe
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLES = ['client-a', 'client-b', 'client-c', 'client-d']
@@ -126,18 +128,6 @@ def main():
     def idle(*roles):
         """Whether every given client has no MCVideo call."""
         return all(status(role).get('mcvideo_call_state') == 'idle' for role in roles)
-
-    # ------------------------------------------------------------------------------
-    def refused(role, text, code, reason, label):
-        """Send the command and check that the call it starts is answered with the status code and, when given, the
-        warning code.
-        """
-        before = json.dumps(status(role).get('mcvideo_last_call'))
-        command(role, text)
-        wait(f'{label} answered', lambda: json.dumps(status(role).get('mcvideo_last_call')) != before and idle(role))
-        outcome = status(role).get('mcvideo_last_call') or {}
-        observations[label] = outcome
-        check(label, outcome.get('status') == code and (not reason or reason in outcome.get('warning', '')), outcome)
 
     # ------------------------------------------------------------------------------
     def start_capture():
@@ -291,14 +281,33 @@ def main():
         command('client-b', 'mcvideo-hangup')
         wait('MV-AV-02 the viewing user releases the call; both idle', lambda: idle('client-a', 'client-b'))
 
-        # MV-AV-03 TS 24.281 clause 15.4.2 step 3: client-b is not authorised; 403 with warning 154.
-        refused(
-            'client-b',
-            f"mcvideo-ambient {ids['client-a']} remote",
-            403,
-            '154',
-            'MV-AV-03 client-b\'s ambient viewing call is refused with 403 and warning 154',
+        # MV-AV-03 TS 24.281 clause 15.2.1.1 p1: client-b's profile has no
+        # <allow-request-remote-initiated-ambient-viewing>, so its client informs the user and exits the procedure:
+        # no INVITE is sent. The server's own refusal, 403 with warning 154 (clause 15.4.2 step 3), is checked with
+        # the same INVITE sent raw as client-b (refusal_probe.py).
+        check(
+            'MV-AV-03 client-b, without <allow-request-remote-initiated-ambient-viewing>, does not send the call',
+            refused_command(
+                'client-b',
+                f"mcvideo-ambient {ids['client-a']} remote",
+                'not authorised by the MCVideo user profile: remotely initiated ambient viewing call',
+            )
+            and (status('client-b').get('mcvideo_not_authorised') or {}).get('action')
+            == 'allow-request-remote-initiated-ambient-viewing'
+            and idle('client-a', 'client-b'),
+            status('client-b').get('mcvideo_not_authorised'),
         )
+        if refusal_probe.usable(args.compose, 'client-b', 'mcvideo'):
+            answer = refusal_probe.run_in(
+                cli, args.compose, 'client-b', ['--video-ambient', ids['client-a'], 'remote-init']
+            )['video_ambient'][0]
+            observations['unauthorised_ambient_probe'] = answer
+            check(
+                'MV-AV-03 client-b\'s ambient viewing call is refused with 403 and warning 154',
+                answer['status'] == 403 and '154' in answer['warning'],
+                answer,
+            )
+            check('MV-AV-03 the refused call reached nobody', idle('client-a', 'client-b'))
 
         # MV-AV-04 TS 24.281 clause 15.4.3: a call to the viewed-to user ends the ambient viewing
         # call; the viewing user's BYE says why (step 3c), and the new call goes through.
