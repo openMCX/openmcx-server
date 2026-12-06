@@ -438,7 +438,9 @@ def video_ambient(sip, cfg, target, kind):
         f'a={direction}\r\na=rtcp:{audio + 1}\r\n'
         f'm=video {video} RTP/AVP 97\r\na=rtpmap:97 H264/90000\r\n'
         f'a=fmtp:97 profile-level-id=42e01f;packetization-mode=1\r\na={direction}\r\na=rtcp:{video + 1}\r\n'
-        f'm=application {control} udp MCVideo\r\na=fmtp:MCVideo mc_queueing\r\n'
+        f'm=application {control} udp MCVideo\r\n'
+        # TS 24.581 clause 14.2.7: an MCVideo offer always has "mc_transmission_ssrc".
+        f'a=fmtp:MCVideo mc_transmission_ssrc={secrets.randbits(31) | 1};mc_queueing\r\n'
     )
     info = (
         '<?xml version="1.0"?><mcvideoinfo xmlns="urn:3gpp:ns:mcvideoInfo:1.0"><mcvideo-Params>'
