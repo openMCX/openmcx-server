@@ -263,6 +263,33 @@ static void participant_timers() {
     assert(timers.reception_state() == ReceptionState::HasPermission);
   }
 
+  // TS 24.281 clause 12.2.3.2.5 step 2: the server's own transmission of a one-from-server video pull is notified
+  // with the server as the transmitting user, the recording's video SSRC, no audio SSRC and Permission to Request
+  // '0'; automatic, it lets the participant receive at once (TS 24.581 clause 6.2.5.3.2 step 5), manual, once its
+  // Receive Media Request is answered (clause 6.2.5.4.5). Without either it discards the video (clause 6.2.5.1).
+  {
+    const auto automatic = server_stream_notification(9, "sip:mcvideo@mcx.test", 0x1234, true);
+    assert(automatic.type == Type::MediaTransmissionNotification && automatic.ssrc == 9);
+    assert(read_transmitting_user(*find(automatic, Field::TransmittingUserId)) == "sip:mcvideo@mcx.test");
+    assert(read_video_ssrc(*find(automatic, Field::VideoSsrc)) == 0x1234);
+    const auto &audio = find(automatic, Field::AudioSsrc)->value;
+    assert(std::all_of(audio.begin(), audio.end(), [](std::uint8_t byte) { return byte == 0; }));
+    assert(find(automatic, Field::PermissionToRequest)->value[1] == 0);
+    assert(read_reception_mode(*find(automatic, Field::ReceptionMode)));
+    ParticipantTimers pulling;
+    pulling.receive(automatic, 0);
+    assert(pulling.reception_state() == ReceptionState::HasPermission);
+
+    const auto manual = server_stream_notification(9, "sip:mcvideo@mcx.test", 0x1234, false);
+    assert(!read_reception_mode(*find(manual, Field::ReceptionMode)));
+    ParticipantTimers asking;
+    asking.receive(manual, 0);
+    assert(asking.reception_state() == ReceptionState::Idle);
+    asking.send(receive, 0);
+    asking.receive(server(Type::ReceiveMediaResponse, {result_field(true)}), 100);
+    assert(asking.reception_state() == ReceptionState::HasPermission);
+  }
+
   // Clause 6.2.5.3.3 step 2: the user's Receive Media Request for a new transmission while the instance of an earlier
   // one has permission to receive: a new instance with T103 (one basic instance kept); none while one is pending.
   {

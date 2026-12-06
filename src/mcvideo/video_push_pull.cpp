@@ -138,6 +138,8 @@ SipResponse McvideoServer::server_video_invite(const SipMessage &message, const 
   // The pushing client asks to transmit in its offer (TS 24.581 clause 6.2.1), granted once
   // the call is up; for a pull only the server sends video.
   leg->local.implicit_request = push && message.remote_media->implicit_request;
+  // The pulling participant receives once told of the server's transmission (initial_service_state).
+  if (!push && !session->no_media_control) leg->receiving = false;
   leg->local.direction = push ? "recvonly" : "sendonly";
   response.status_code = 200;
   response.local_media = leg->local;
@@ -176,6 +178,10 @@ void McvideoServer::stream_tick(const std::shared_ptr<Session> &session, std::ui
   for (auto &candidate : session_legs(*session))
     if (candidate->active && eligible(*candidate)) leg = candidate.get();
   if (!leg || !leg->video || !leg->remote || !leg->remote->video) return;
+  // TS 24.581 clauses 6.3.7.3.3 and 6.3.7.3.4: with transmission control, media goes to a participant permitted to
+  // receive (automatic reception, or its Receive Media Request accepted); it would discard any sent earlier
+  // (clause 6.2.5.1), the first picture with it.
+  if (!session->no_media_control && !leg->receiving) return;
   if (!session->playback_start) session->playback_start = now;
   while (session->playback_next < session->playback.size() &&
          session->playback[session->playback_next].first <= now - session->playback_start) {

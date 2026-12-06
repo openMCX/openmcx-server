@@ -53,7 +53,7 @@ mcx-client --config FILE --command 'mcvideo-remote-transmit <MCVideo ID>'   # or
 tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =mcvideo-pull-push
 ```
 
-The scenario makes 61 checks. Over TLS the wire checks (MV-PP-06) are skipped. The unit tests cover the Remote Transmission messages and their Result field (`test_transmission`) and the two URL elements (`test_protocol`).
+The scenario makes 61 checks. Over TLS the wire checks (MV-PP-06) are skipped. The unit tests cover the Remote Transmission messages and their Result field and the Media Transmission Notification of the server's own transmission (`test_transmission`) and the two URL elements (`test_protocol`).
 
 ## Tests
 
@@ -62,7 +62,7 @@ The scenario makes 61 checks. Over TLS the wire checks (MV-PP-06) are skipped. T
 | MV-PP-01 | client-a pushes its video to client-b. Both are in a `one-to-one video push` call, and client-a transmits without asking. client-b decodes its pictures, all equal to client-a's, and does not transmit |
 | MV-PP-02 | client-a pulls client-b's video. client-b transmits without asking (the implicit request in its answer). client-a decodes its pictures, all equal, and does not transmit |
 | MV-PP-03 | client-a pushes to the server and transmits without asking. It receives the `<video-push-url>` in a SIP INFO. The server records its video; nobody else is in the call |
-| MV-PP-04 | client-b pulls that URL from the server. The server streams the whole recording, and client-b decodes every picture, **all equal to the ones client-a pushed**. client-b does not transmit |
+| MV-PP-04 | client-b pulls that URL from the server. The server tells client-b of its transmission with a Media Transmission Notification (TS 24.581 clause 6.3.6.3.3) and streams the whole recording once client-b may receive (clause 6.2.5.1), and client-b decodes every picture, **all equal to the ones client-a pushed**. client-b does not transmit |
 | MV-PP-05 | Refusals: client-c's pull from and push to the server get 403 with warning `100`; a pull of an unknown recording gets 404; client-d's video push call is refused 403 by the private-call rules |
 | MV-RT-01 | In a group call of four, client-a's Remote Transmission request for client-b is answered with Result 1. client-b transmits, and client-c decodes its pictures, all equal |
 | MV-RT-02 | client-c's cancel request for client-b is answered with Result 0 (not authorised); client-b still transmits |

@@ -154,6 +154,15 @@ Packet media_transmission_notification(std::uint32_t ssrc, std::string_view tran
                                        std::optional<std::uint16_t> indicator, bool automatic);
 
 //------------------------------------------------------------------------------
+// TS 24.281 clause 12.2.3.2.5 step 2 with TS 24.581 clauses 6.3.6.3.3 and 9.2.13: the Media Transmission Notification
+// of a one-from-server video pull, in which the server itself transmits the recording to the participant whose RTCP
+// SSRC is ssrc: the server's identity as the transmitting user, no audio SSRC, the recording's video SSRC, and
+// Permission to Request '0' (the pulling participant only receives). Without it the participant stays out of 'U: has
+// permission to receive' and discards the video (TS 24.581 clause 6.2.5.1).
+Packet server_stream_notification(std::uint32_t ssrc, std::string_view server, std::uint32_t video_ssrc,
+                                  bool automatic);
+
+//------------------------------------------------------------------------------
 // Helper: the first field of the packet with this field ID, or null.
 const FloorField *find(const Packet &packet, Field id);
 

@@ -259,6 +259,13 @@ Packet media_transmission_notification(std::uint32_t ssrc, std::string_view tran
 }
 
 //------------------------------------------------------------------------------
+// TS 24.281 clause 12.2.3.2.5 step 2: the server transmits the recording; it is the transmitting user.
+Packet server_stream_notification(std::uint32_t ssrc, std::string_view server, std::uint32_t video_ssrc,
+                                  bool automatic) {
+  return media_transmission_notification(ssrc, server, 0, video_ssrc, false, std::nullopt, automatic);
+}
+
+//------------------------------------------------------------------------------
 // TS 24.581 clause 9.2.3.6: reads the User Id of the Transmitting User field.
 std::string read_transmitting_user(const FloorField &field) {
   if (field.id != static_cast<std::uint8_t>(Field::TransmittingUserId) || field.value.empty())

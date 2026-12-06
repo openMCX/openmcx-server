@@ -35,6 +35,23 @@ void McvideoServer::check_service_media(const MediaDescription &media, bool /*un
 bool McvideoServer::initial_service_state(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session) {
   if (session->server_video == "record" && leg->origin) send_push_url(session, *leg);
   if (session->no_media_control) return false; // nothing to arbitrate (TS 24.281 clause 10.2.3)
+  // TS 24.281 clause 12.2.3.2.5 step 2 with TS 24.581 clause 6.3.6.3.3 step 1: in a one-from-server video pull the
+  // server transmits; the participant is told so with a Media Transmission Notification, and receives at once
+  // (automatic reception) or once it asks (manual, Receive Media Request). The recording is streamed only to a
+  // participant permitted to receive (stream_tick): TS 24.581 clause 6.2.5.1 has it discard any other video.
+  if (session->server_video == "stream") {
+    const auto fields = transmitter_fields(session);
+    if (fields.empty() || !leg->remote) return false;
+    const bool automatic = mcx::transmission::automatic_reception(reception_control(), false, false, false);
+    const auto ssrc = session->playback.front().second.ssrc;
+    leg->floor_granted = false;
+    leg->receiving = automatic;
+    notified_[leg->dialog] = {session_service_, 0, ssrc};
+    send_transmission(
+        mcx::transmission::server_stream_notification(leg->remote->floor_ssrc, session_service_, ssrc, automatic),
+        *leg);
+    return true;
+  }
   const auto owner = session->arbitrator->owner();
   leg->implicit_floor = false; // the answer's part of the implicit request (accept_implicit_floor_request) is done
   // Granted before the SIP 200 (OK) (lab-only tc-early, early_grant): already told.

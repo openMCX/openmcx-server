@@ -202,6 +202,13 @@ McvideoServer::Leg *McvideoServer::transmitter_leg(const std::shared_ptr<Session
 // TS 24.581 table 9.2.3.1-1: the User ID and SSRC fields naming the session's transmitter (none when idle).
 std::vector<FloorField> McvideoServer::transmitter_fields(const std::shared_ptr<Session> &session) {
   using namespace mcx::transmission;
+  // TS 24.281 clause 12.2.3.2.5 step 2: in a one-from-server video pull the server transmits the recording (until
+  // it has all been sent): it is the transmitter a Receive Media Request accepts (TS 24.581 clause 6.3.7.3.4).
+  if (session->server_video == "stream") {
+    if (session->playback.empty()) return {};
+    return {transmitting_user_field(session_service_), audio_ssrc_field(0),
+            video_ssrc_field(session->playback.front().second.ssrc)};
+  }
   const auto *transmitter = transmitter_leg(session);
   if (!transmitter) return {};
   return {transmitting_user_field(transmitter->user), audio_ssrc_field(transmitter->audio_ssrc),
