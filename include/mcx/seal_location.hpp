@@ -16,6 +16,15 @@
 
 namespace mcx::seal {
 
+// TS 24.545 clause 6.2.7.2 c): an MC service server without an HTTP listener takes its location notifications from
+// the location management server's long-poll channel (services/internal/common/seal_location.go), which holds a poll
+// up to wait seconds (at most 10) and hands over the queued notifications once, removing them. The poll's HTTP
+// timeout must outlast that wait: a request given up earlier can still be answered with notifications that are then
+// lost (seen as a missing history notification, SL-05 of the location lab).
+inline constexpr unsigned notification_wait_s = 8;
+inline constexpr long notification_poll_total_ms = (notification_wait_s + 4) * 1000L;
+static_assert(notification_wait_s <= 10 && notification_poll_total_ms > notification_wait_s * 1000L);
+
 //------------------------------------------------------------------------------
 // TS 24.545 clause 7: the content type of a location-info document.
 inline constexpr const char *location_mime = "application/vnd.3gpp.seal-location-info+xml";

@@ -81,10 +81,12 @@ void McServer::seal_subscribe(const std::string &users, unsigned interval, unsig
   if (!seal_channel_) {
     seal_channel_ = std::make_shared<SealChannel>();
     const auto &common = cfg_.at("common");
-    const auto url = seal_root() + "/notifications?val=" + url_encode(own_service_uri()) + "&wait=8";
+    const auto url = seal_root() + "/notifications?val=" + url_encode(own_service_uri()) +
+                     "&wait=" + std::to_string(seal::notification_wait_s);
     std::thread([channel = seal_channel_, url, ca = cfg_.at("tls").at("ca_file").get<std::string>(),
                  user = common.at("client_id").get<std::string>(), secret = common.at("secret").get<std::string>()] {
-      HttpClient client(ca);
+      // The HTTP timeout outlasts the poll's wait, so that no answer is given up (seal::notification_wait_s).
+      HttpClient client(ca, HttpTimeouts{.connect_ms = 2000, .total_ms = seal::notification_poll_total_ms});
       while (channel->running) {
         try {
           const auto response = client.request("POST", url, {}, {}, user, secret);

@@ -31,6 +31,11 @@ void check_at(bool condition, int line) {
 // TS 24.545 location management client and server documents: parsing, building and refusing
 // malformed input.
 static void run_tests() {
+  // TS 24.545 clause 6.2.7.2 c): the notification channel's long poll is waited for whole, with room for the answer
+  // (the location management server holds it at most 10 s and removes what it hands over).
+  check(notification_wait_s > 0 && notification_wait_s <= 10);
+  check(notification_poll_total_ms >= notification_wait_s * 1000L + 2000L);
+
   // TS 24.545 clause 6.2.2.3.1: the configuration a client reads.
   const auto config = parse_configuration(
       "<?xml version=\"1.0\"?><location-info xmlns=\"urn:3gpp:ns:sealLocationInfo:1.0\"><identity><VAL-user-id>"
