@@ -263,6 +263,8 @@ protected:
     // clause 17.2.3.2.1 1)) carried the Reason "User requested release": an ad hoc group call ends for all when the user
     // is authorised (adhoc_release_authorised).
     bool release_requested = false;
+    // TS 24.281 clause 6.2.4.1 4): the participant's BYE had the Reason "User migration" (clause 22.4.3.2 step 2).
+    bool leaving_migration = false;
     SipResponse answer;
     std::optional<McpttInfo> pending_priority_info;
 
@@ -391,8 +393,12 @@ protected:
     ended_here_.insert(std::string(dialog));
     // TS 24.380 clause 9.3.2.4.5: the call of a leg over a pre-established session ends with Disconnect; the
     // session stays.
-    if (const auto found = legs_.find(std::string(dialog)); found != legs_.end() && !found->second->pre_session.empty())
+    if (const auto found = legs_.find(std::string(dialog)); found != legs_.end() && !found->second->pre_session.empty()) {
+      // MCVideo, TS 24.281 clause 15.3.2.3: the controlling function's BYE of an ambient viewing call with an
+      // mcvideo-info body becomes a SIP INFO in the session's dialog (pre_session_release_info).
+      if (pre_session_no_media_control() && !parts.empty()) return pre_session_release_info(found->second, parts);
       return pre_session_end_call(found->second);
+    }
     sip_.bye(dialog, std::move(handler), headers, parts);
   }
 
@@ -961,6 +967,8 @@ protected:
     MediaDescription local;
     std::optional<MediaDescription> remote;
     std::unique_ptr<UdpSocket> audio, rtcp, floor;
+    // MCVideo: the session's video socket (service_media), lent to the call's leg as the others are.
+    std::unique_ptr<UdpSocket> video;
     std::unique_ptr<IceAgent> ice;
     std::unique_ptr<PreEstablishedServer> control;
     bool implicit_floor = false; // TS 24.379 clause 6.4: established with an implicit floor request
@@ -978,6 +986,11 @@ protected:
     // The call over the session is an ad hoc group call (clause 17.3.2.2.1): the re-INVITE of a priority call is the
     // one of clause 6.3.2.1.8.10.
     bool adhoc_call = false;
+    // MCVideo: the call over the session is an ambient viewing call (its REFER's final 2xx carries the release
+    // capability, TS 24.281 clause 15.2.2.3 step 1) b), annex D.3).
+    bool ambient_call = false;
+    // MCVideo: the call's release was sent as a SIP INFO in the session's dialog (TS 24.281 clause 15.3.2.3).
+    bool release_info_sent = false;
     // The Call-ID of the client's REGISTER the session was established under (CoreRegistration::call_id; empty when
     // no third-party REGISTER was received): a later registration of the user with another Call-ID is another
     // registration of the UE, whose sessions these are not (pre_sessions_end).
@@ -1021,7 +1034,10 @@ protected:
   void pre_session_dispatch(const std::shared_ptr<PreSession> &session, User &user, SipMessage invite,
                             const std::string &target);
   // TS 24.379 clause 17.3.2.2.1: the final response to the REFER waiting for the controlling function's answer.
-  void pre_session_refer_answered(PreSession &session, const SipResponse &answer);
+  void pre_session_refer_answered(PreSession &session, const SipResponse &answer, const std::string &contact = {});
+  // MCVideo (TS 24.281 clause 22.2.2.2, TS 24.581 clause 15.2.2.1 Editor's Note): no media plane call control over the
+  // session; the REFER's final response tells the client the call's outcome.
+  [[nodiscard]] bool pre_session_no_media_control() const { return svc_.service == Service::mcvideo; }
   // TS 24.379 clauses 6.3.2.1.8.5 and 6.3.2.1.8.10: the re-INVITE in the session after a priority call's 2xx.
   void pre_session_priority_reinvite(PreSession &session, const SipResponse &response);
   void pre_session_bind(const std::shared_ptr<PreSession> &session, const std::shared_ptr<Leg> &leg);
@@ -1044,6 +1060,10 @@ protected:
   // its free pre-established session; false when it has none (or the call needs what is not implemented here).
   bool pre_session_invite_member(const std::shared_ptr<Session> &session, const std::shared_ptr<Leg> &leg,
                                  const User &user, const McpttInfo &info);
+  // TS 24.281 clause 6.3.2.2.6.1 1) with TS 24.379 clause 6.3.2.2.6.3: an ad hoc group call's invitation as a re-INVITE
+  // in the member's free pre-established session (mcvideo.pre_session_adhoc_reinvite); false when it has none.
+  bool pre_session_adhoc_reinvite(const std::shared_ptr<Session> &call, const std::shared_ptr<Leg> &leg,
+                                  const User &user, const McpttInfo &info);
 
   // ---- Group calls (group_call.cpp): TS 24.379 clause 10.1 ----
 
@@ -1341,6 +1361,12 @@ protected:
   void update_adhoc_alert(const std::string &group);
 
   void adhoc_alert_left(const std::string &group, const std::string &id);
+  // TS 24.281 clause 22.4.3.2 step 2 with clause 6.3.3.1.25: the remaining participants told of a member's
+  // migration (the MESSAGE for notification of ad hoc group call redirection).
+  void adhoc_redirection_notify(const Session &session, const std::string &leaving, const std::string &partner);
+  // The operator's "adhoc-migrating <ID> [<partner ID>]": users whose next leave is due to migration, with their ID in
+  // the partner system.
+  std::map<std::string, std::string> adhoc_migrating_;
 
   void adhoc_alert_joined(const std::string &group, const std::string &id);
 

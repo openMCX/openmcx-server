@@ -45,7 +45,8 @@ tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =mc
 
 The lab (`--mcvideo`) adds:
 - `video-field`, a second prearranged group of the four users, to which none is affiliated at the start. It carries the MCVideo group's priority policy, which the call on it needs.
-- client-a may change the selected group of client-b and client-d.
+- client-a may change the selected group of client-b and client-d; client-c that of client-d only.
+- client-c's configuration has `"mcvideo": {"enforce_profile_ruleset": false}`. Its client then leaves the checks of 9.2.4.2.1 steps 1) (`<RemoteGroupSelectionURIList>`) and 1A) (`<preconfigured-group-use-only>`) to the server, so MV-SG-04 and MV-SG-06 reach the server's refusals. A client that applies them, as the procedure says, sends no request.
 
 The scenario makes 28 checks over debug TCP and 25 over TLS, where the wire checks (MV-SG-07) are skipped.
 
@@ -58,7 +59,7 @@ The scenario makes 28 checks over debug TCP and 25 over TLS, where the wire chec
 | MV-SG-03 | A change back to the first group, to which client-b is affiliated, is accepted without asking it to affiliate, and client-b selects it |
 | MV-SG-04 | client-c, whose list does not name client-b, is refused with 403 `155` |
 | MV-SG-05 | Changing client-d's selected group to video-closed, of which client-d is no member, is refused with 403 `120` |
-| MV-SG-06 | Changing client-b's selected group to the preconfigured-use-only video-regroup is refused with 403 `167`. client-b's selected group is unchanged |
+| MV-SG-06 | client-c's request to change client-d's selected group to the preconfigured-use-only video-regroup is refused with 403 `167`. The selected groups of client-b and client-d are unchanged |
 | MV-SG-07 | Captured at `mcvideo-server` over debug TCP. The request carries `group-selection-change-request`, the group in `<mcvideo-request-uri>` and client-b listed. The server's request to client-b has the group in `<mcvideo-calling-group-id>` and `<affiliation-required>true`. The response carries `group-selection-change-response` and `<selected-group-change-outcome>success` |
 
 ## Coverage gaps

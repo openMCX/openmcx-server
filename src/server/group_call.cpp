@@ -20,7 +20,10 @@ namespace mcx {
 // SIP core routes it to this server.
 std::string McServer::pre_established_uri() const {
   const auto &mcptt = cfg_.at(svc_.name);
-  return mcptt.value("pre_established_uri", mcptt.at("service_uri").get<std::string>() + ";mcptt-pre-established");
+  // TS 24.281 clause 6.3.1.1 (MCVideo): the PSI "that identif[ies] the pre-established session set-up" is the
+  // service's own: <service_uri>;mcvideo-pre-established (MCPTT: ;mcptt-pre-established).
+  return mcptt.value("pre_established_uri",
+                     mcptt.at("service_uri").get<std::string>() + ";" + svc_.name + "-pre-established");
 }
 
 //------------------------------------------------------------------------------

@@ -417,7 +417,17 @@ bool McServer::validate_priority(const SipMessage &message, const User &user, co
   }
   if (info.alert == false && info.emergency != true &&
       state.alerts.contains(info.originated_by.empty() ? user.id : info.originated_by) && !alert_cancel_right) {
-    if (alert_only)
+    // TS 24.281 clause 11.2.3.2 1) b): an unauthorised MCVideo emergency alert cancellation carrying an authorised
+    // emergency call cancellation (checked above) while the group is in the in-progress emergency state cancels that
+    // state; the alert stays (the receipt's <alert-ind> "true", 1) b) viii)). Otherwise 1) a): SIP 403 (Forbidden).
+    // TS 24.379 clause 12.1.3.2 1) b), the same for MCPTT, reached only with a call ongoing on the group (clause
+    // 12.1.3.1 step 3); without one, step 3a) leads to clause 12.1.3.3, which has no such case).
+    const auto ongoing = sessions_.find(info.request_uri);
+    const bool call_ongoing =
+        ongoing != sessions_.end() && ongoing->second && !session_legs(*ongoing->second).empty();
+    const bool emergency_cancel = info.emergency == false && state.emergency &&
+                                  (svc_.service == Service::mcvideo || call_ongoing);
+    if (alert_only && !emergency_cancel)
       return reject(warn(Warning::function_not_allowed, "user authorisation: alert cancellation not authorized"));
     correction = McpttInfo{};
     correction->alert = true;
@@ -429,7 +439,8 @@ bool McServer::validate_priority(const SipMessage &message, const User &user, co
     correction->emergency = true;
     info.imminent_peril.reset();
   }
-  if (correction) response.headers.push_back({"Warning", warning_value(warn(Warning::info_pending))});
+  // A SIP MESSAGE's 200 (OK) has no such warning (TS 24.281 clause 11.2.3.2 1) b) v), vi)).
+  if (correction && !alert_only) response.headers.push_back({"Warning", warning_value(warn(Warning::info_pending))});
   if (info.emergency == false) {
     const auto session = sessions_.find(info.request_uri);
     if (session != sessions_.end()) {

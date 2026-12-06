@@ -7,11 +7,12 @@
 //     of an <MCPTTGroupInfo> <entry>: <RulesForAffiliation>, <RulesForDeaffiliation> and
 //     <manual-deaffiliation-not-allowed-if-affiliation-rules-are-met>; TS 24.379 clauses 9.2.1.7.2 and 9.2.1.2), and
 //     those of the MCData user profile (TS 24.484 clause 10.3.2.1 item 9 b vii, the <anyExt> of an <MCDataGroupInfo>;
-//     TS 24.282 clauses 8.2.6.2 and 8.2.2);
+//     TS 24.282 clauses 8.2.6.2 and 8.2.2), and those of the MCVideo user profile (TS 24.484 clause 9.3.2.1 item 9 b vi,
+//     the <anyExt> of an <MCVideoGroupInfo>; TS 24.281 clauses 8.2.1.7.2 and 8.2.1.2);
 //   - the group document's <permitted-geographic-area> and <mandatory-geographic-area> (TS 24.481 clauses 7.2.4.2 and
 //     7.2.8; TS 24.379 clause 9.2.1.7.3).
 //
-// Specifications: TS 24.484 V19.6.0, TS 24.481 V19.3.0, TS 24.282 V19.7.0 (Rel-19), TS 23.032.
+// Specifications: TS 24.484 V19.6.0, TS 24.481 V19.3.0, TS 24.282 V19.7.0, TS 24.281 V19.6.0 (Rel-19), TS 23.032.
 
 package common
 
@@ -96,6 +97,18 @@ func (rules *GroupAffiliationRules) mcdataGroupInfoExt(ext *mcdataGroupInfoExt) 
 	ext.RulesForDeaffiliation = rendered.RulesForDeaffiliation
 	ext.ManualDeaffiliationLocked = rendered.ManualDeaffiliationLocked
 	return ext
+}
+
+// ------------------------------------------------------------------------------
+// Helper: TS 24.484 clause 9.3.2.1 item 9 b vi: the <anyExt> of the user's <MCVideoGroupInfo> for a group: its
+// affiliation rules; nil without any.
+func (rules *GroupAffiliationRules) mcvideoGroupInfoExt() *mcvideoGroupInfoExt {
+	rendered := rules.profileEntryExt()
+	if rendered == nil {
+		return nil
+	}
+	return &mcvideoGroupInfoExt{RulesForAffiliation: rendered.RulesForAffiliation,
+		RulesForDeaffiliation: rendered.RulesForDeaffiliation, ManualDeaffiliationLocked: rendered.ManualDeaffiliationLocked}
 }
 
 // ------------------------------------------------------------------------------

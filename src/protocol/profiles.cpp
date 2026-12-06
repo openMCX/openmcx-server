@@ -433,6 +433,33 @@ McpttProfileRules parse_mcdata_profile_rules(std::string_view xml) {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.484 clause 9.3.2.1 items 9 b vi and 9 h i with TS 24.281 clauses 20.2.1.4, 8.2.1.7.2 and 8.2.1.2: the location
+// and affiliation rules of an MCVideo user profile: the functional aliases of <FunctionalAliasList> (in the <anyExt> of
+// <OnNetwork>) with their location criteria, and per <MCVideoGroupInfo> (its group the <uri-entry> of
+// <MCVideo-Group-ID>) the <RulesForAffiliation>, <RulesForDeaffiliation> and
+// <manual-deaffiliation-not-allowed-if-affiliation-rules-are-met> of its <anyExt>.
+McpttProfileRules parse_mcvideo_profile_rules(std::string_view xml) {
+  auto doc = document(xml);
+  const char *ns = nullptr;
+  auto root = profile_root(doc.get(), &ns);
+  if (ns != mcvideo_profile_ns) invalid("not an MCVideo user profile");
+  McpttProfileRules out;
+  for (auto on = root->children; on; on = on->next) {
+    if (!is(on, "OnNetwork", ns)) continue;
+    profile_functional_aliases(on, ns, out.functional_aliases);
+    for (auto info = on->children; info; info = info->next) {
+      if (!is(info, "MCVideoGroupInfo", ns)) continue;
+      auto ext = unique_child(info, "anyExt", ns, false);
+      if (!ext) continue;
+      const auto group = text(unique_child(unique_child(info, "MCVideo-Group-ID", ns), "uri-entry", ns));
+      if (group.empty()) invalid("an MCVideo group entry without its URI");
+      profile_group_rules(ext, ns, group, out);
+    }
+  }
+  return out;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.484 clauses 8.4.2.1, 9.4.2.1 and 10.4.2.1: the namespaces of the MCPTT, MCVideo and MCData service
 // configuration documents.
 static const char *const service_config_namespaces[] = {"urn:3gpp:ns:mcpttServiceConfig:1.0",

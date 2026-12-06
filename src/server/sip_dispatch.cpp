@@ -82,6 +82,8 @@ SipResponse McServer::incoming(const SipMessage &message) {
       // group call's participant, judged when its leg leaves the call (release_departed_leg).
       else if (adhoc_release_requested(get_header(message.headers, "Reason")))
         found->second->release_requested = true;
+      else if (leave_due_to_migration(get_header(message.headers, "Reason")))
+        found->second->leaving_migration = true; // TS 24.281 clause 22.4.3.2 step 2 (leg_disconnected)
       return response;
     }
     // TS 24.379 clause 13.2.4.1: a location information report from a local client.
@@ -977,10 +979,24 @@ void McServer::key_subscribe(const SipMessage &message, const User &user, SipRes
 
   // RFC 3261 section 20.19: a missing or malformed Expires is a bad request (400), as is one above the
   // subscription limit of this server.
+  // One client per user: a new initial subscription of the user to the group's GKTP replaces the earlier ones. A
+  // restarted client leaves its old subscriptions behind, and while the group key does not change no NOTIFY is sent
+  // whose failure would end them, so they would fill the table until their Expires. RFC 6665 section 4.2.2: the
+  // notifier ends each with a NOTIFY "terminated" (notify_key, its expiry set to now). They do not count toward the
+  // limit.
+  std::vector<std::string> replaced;
+  for (const auto &[dialog, sub] : key_subscriptions_)
+    if (dialog != message.dialog_id && sub.user == user.id && sub.group == info.request_uri) replaced.push_back(dialog);
   const auto expiry = parse_expires(get_header(message.headers, "Expires"));
-  if (!expiry || *expiry > max_subscription_s || key_subscriptions_.size() >= max_subscriptions) {
+  if (!expiry || *expiry > max_subscription_s || key_subscriptions_.size() - replaced.size() >= max_subscriptions) {
     response.status_code = 400;
     return;
+  }
+  for (const auto &dialog : replaced) {
+    auto &old = key_subscriptions_.at(dialog);
+    old.expires = std::time(nullptr);
+    old.next_poll = 0;
+    schedule([this, dialog] { notify_key(dialog); });
   }
   key_subscriptions_[message.dialog_id] = {user.id, info.request_uri, message.dialog_id,
                                            std::time(nullptr) + static_cast<std::int64_t>(*expiry)};
@@ -1335,8 +1351,12 @@ void McServer::group_alert_message(const SipMessage &message, User &user, McpttI
     response.status_code = 403;
     return;
   }
+  // The request as received: TS 24.281 clause 11.2.3.2 1) b) accepts an unauthorised MCVideo alert cancellation with
+  // an authorised emergency state cancellation; validate_priority then drops its <alert-ind> (a correction to "true").
+  const auto request = info;
   std::optional<McpttInfo> correction;
   if (!validate_priority(message, user, profile, info, response, correction, true)) return;
+  const bool alert_cancel_authorised = !(correction && correction->alert == true);
   // TS 24.379 clause 12.1.3.1 steps 3) and 3a): whether a call is ongoing on the group decides between clauses
   // 12.1.3.2 and 12.1.3.3, and so the receipt (priority_receipt_info).
   const auto session = sessions_.find(info.request_uri);
@@ -1346,16 +1366,24 @@ void McServer::group_alert_message(const SipMessage &message, User &user, McpttI
   // the call on the group.
   const bool tell_sender =
       priority_fanout_tells_sender(info, call_ongoing && has_leg(*session->second, user.id));
-  schedule([this, info, id = user.id, call_ongoing, tell_sender] {
+  schedule([this, info, request, id = user.id, call_ongoing, tell_sender, alert_cancel_authorised] {
     // An imminent peril state cancel (TS 24.379 clause 10.1.6.4.1.1 steps 4 to 6) is a state change, like an
     // emergency one: each affiliated member is told, a participant of a call on the group in its dialog.
     priority_fanout(info.request_uri, id, info, !info.emergency && !info.imminent_peril, EmergencyChange::none,
                     tell_sender);
     // TS 24.379 clauses 12.1.3.1 4) b) v), 12.1.3.2 2) g) to j), 12.1.3.3 2) g) to j) (clause 6.3.3.1.20), and the
-    // originator's own notification of clause 10.1.6.4.1.1 6).
+    // originator's own notification of clause 10.1.6.4.1.1 6); TS 24.281 clauses 11.2.3.1 4) b) v), vi) and 11.2.3.2
+    // 1) b) vii) to ix), 2) g) to k) (mcvideo_priority_receipt_info); TS 24.379 clause 12.1.3.2 1) b) vii) to ix)
+    // (kept_alert_receipt_info).
     if (auto *target = by_id(id)) {
-      const bool receipt = info.alert || info.emergency;
-      priority_message(*target, priority_receipt_info(info, info.request_uri, id, call_ongoing), receipt);
+      const bool receipt = request.alert || info.alert || info.emergency;
+      priority_message(*target,
+                       svc_.service == Service::mcvideo
+                           ? mcvideo_priority_receipt_info(request, info.request_uri, id, alert_cancel_authorised)
+                       : !alert_cancel_authorised && call_ongoing
+                           ? kept_alert_receipt_info(request, info.request_uri, id) // TS 24.379 12.1.3.2 1) b) vii)
+                           : priority_receipt_info(info, info.request_uri, id, call_ongoing),
+                       receipt);
     }
   });
 }

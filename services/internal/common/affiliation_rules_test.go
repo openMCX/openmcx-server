@@ -146,3 +146,65 @@ func TestMCDataAffiliationRulesInProfile(test *testing.T) {
 		test.Error("MCData affiliation rules for a group the user is not an MCData member of accepted")
 	}
 }
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clause 9.3.2.1 item 9 b vi (TS 24.281 clauses 8.2.1.7.2 and 8.2.1.2): a user's MCVideo affiliation rules
+// (the "affiliation_rules" of its "mcvideo" record) are in the <anyExt> of the <MCVideoGroupInfo> of their group, valid
+// against the MCVideo profile schema; a group without rules has no <anyExt>; validated against the user's MCVideo
+// groups and the known functional aliases.
+func TestMCVideoAffiliationRulesInProfile(test *testing.T) {
+	cfg := mcvideoConfig(testConfig())
+	area := GeoArea{Polygon: [][2]float64{{45.0005, 9.999}, {45.0005, 10.001}, {45.0013, 10.001}}}
+	cfg.FunctionalAliases = []FunctionalAlias{{ID: "sip:fa@mcx.test", MCVideoUsers: []string{"sip:alice.mcvideo@mcx.test"},
+		MaxSimultaneousActivations: 1}}
+	group := cfg.Groups[0].ID
+	cfg.Users[0].MCVideo["affiliation_rules"] = map[string]any{group: map[string]any{
+		"affiliate":                   map[string]any{"aliases": []any{"sip:fa@mcx.test"}},
+		"deaffiliate":                 map[string]any{"enter": []any{map[string]any{"polygon": area.Polygon}}},
+		"manual_deaffiliation_locked": true}}
+	if err := cfg.Validate(); err != nil {
+		test.Fatal(err)
+	}
+	svc := &service{cfg: cfg}
+	doc, err := svc.mcvideoProfileXML(cfg.Users[0])
+	if err != nil {
+		test.Fatal(err)
+	}
+	raw, _ := xml.Marshal(doc)
+	if err := mcvideoProfileSchema.validate(raw); err != nil {
+		test.Fatalf("MCVideo profile fails its schema: %v\n%s", err, raw)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		"<MCVideo-Group-ID><uri-entry>" + group + "</uri-entry></MCVideo-Group-ID><anyExt><RulesForAffiliation>" +
+			"<ListOfActiveFunctionalAliasCriteria><entry index=\"1\"><uri-entry>sip:fa@mcx.test</uri-entry></entry>" +
+			"</ListOfActiveFunctionalAliasCriteria></RulesForAffiliation>",
+		"<RulesForDeaffiliation><ListOfLocationCriteria><EnterSpecificArea><PolygonArea>",
+		"<manual-deaffiliation-not-allowed-if-affiliation-rules-are-met>true</manual-deaffiliation-not-allowed-if-affiliation-rules-are-met>",
+	} {
+		if !strings.Contains(text, want) {
+			test.Fatalf("missing %s in\n%s", want, text)
+		}
+	}
+	// Bob's profile (no rules): a bare <MCVideoGroupInfo>.
+	bob, err := svc.mcvideoProfileXML(cfg.Users[1])
+	if err != nil {
+		test.Fatal(err)
+	}
+	if raw, _ := xml.Marshal(bob); strings.Contains(string(raw), "RulesFor") || !strings.Contains(string(raw),
+		"<MCVideo-Group-ID><uri-entry>"+group+"</uri-entry></MCVideo-Group-ID></MCVideoGroupInfo>") {
+		test.Fatalf("a user without rules: %s", raw)
+	}
+	for name, rules := range map[string]map[string]any{
+		"group":    {"sip:other@mcx.test": map[string]any{"affiliate": map[string]any{"aliases": []any{"sip:fa@mcx.test"}}}},
+		"alias":    {group: map[string]any{"affiliate": map[string]any{"aliases": []any{"sip:nobody@mcx.test"}}}},
+		"criteria": {group: map[string]any{"affiliate": map[string]any{}}},
+	} {
+		bad := mcvideoConfig(testConfig())
+		bad.FunctionalAliases = cfg.FunctionalAliases
+		bad.Users[0].MCVideo["affiliation_rules"] = rules
+		if bad.Validate() == nil {
+			test.Errorf("%s: invalid MCVideo affiliation rules accepted", name)
+		}
+	}
+}

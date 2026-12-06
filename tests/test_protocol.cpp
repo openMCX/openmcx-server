@@ -2043,6 +2043,31 @@ int main() {
       check(data_rules.manual_deaffiliation_locked == std::set<std::string>{"sip:ga@x"},
             "MCData manual de-affiliation lock");
       rejects([&] { (void)parse_mcdata_profile_rules(mcptt_rules); }); // an MCPTT profile
+      // TS 24.484 clause 9.3.2.1 item 9 b vi with TS 24.281 clauses 8.2.1.7.2 and 8.2.1.2: the MCVideo profile's
+      // affiliation rules in the <anyExt> of an <MCVideoGroupInfo> (a functional alias criterion and an area).
+      const std::string mcvideo_rules =
+          "<mcvideo-user-profile xmlns=\"urn:3gpp:ns:mcvideo:user-profile:1.0\" XUI-URI=\"sip:a@x\" "
+          "user-profile-index=\"1\"><OnNetwork index=\"0\"><MCVideoGroupInfo><MCVideo-Group-ID><uri-entry>sip:ga@x"
+          "</uri-entry></MCVideo-Group-ID><anyExt><RulesForAffiliation><ListOfActiveFunctionalAliasCriteria>"
+          "<entry index=\"1\"><uri-entry>sip:fa1@x</uri-entry></entry></ListOfActiveFunctionalAliasCriteria>"
+          "</RulesForAffiliation><RulesForDeaffiliation><ListOfLocationCriteria><ExitSpecificArea>" +
+          polygon +
+          "</ExitSpecificArea></ListOfLocationCriteria></RulesForDeaffiliation>"
+          "<manual-deaffiliation-not-allowed-if-affiliation-rules-are-met>true"
+          "</manual-deaffiliation-not-allowed-if-affiliation-rules-are-met></anyExt></MCVideoGroupInfo>"
+          "<MCVideoGroupInfo><MCVideo-Group-ID><uri-entry>sip:gb@x</uri-entry></MCVideo-Group-ID></MCVideoGroupInfo>"
+          "</OnNetwork></mcvideo-user-profile>";
+      const auto video_rules = parse_mcvideo_profile_rules(mcvideo_rules);
+      check(video_rules.affiliation_rules.size() == 2 && video_rules.affiliation_rules.front().group == "sip:ga@x" &&
+                video_rules.affiliation_rules.front().affiliate &&
+                video_rules.affiliation_rules.front().aliases == std::vector<std::string>{"sip:fa1@x"} &&
+                video_rules.affiliation_rules.front().location.empty() &&
+                !video_rules.affiliation_rules.back().affiliate &&
+                video_rules.affiliation_rules.back().location.exit.size() == 1,
+            "MCVideo profile affiliation rules");
+      check(video_rules.manual_deaffiliation_locked == std::set<std::string>{"sip:ga@x"},
+            "MCVideo manual de-affiliation lock");
+      rejects([&] { (void)parse_mcvideo_profile_rules(mcdata_rules); }); // an MCData profile
       // TS 24.481 clause 7.2.4.2 with TS 24.379 clause 9.2.1.7.3: a group document's geographic areas.
       const auto group_doc = [](const std::string &list_service_extra) {
         return "<group xmlns=\"urn:oma:xml:poc:list-service\" xmlns:gi=\"urn:3gpp:ns:mcpttGroupInfo:1.0\">"

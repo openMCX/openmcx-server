@@ -316,6 +316,12 @@ McpttProfileRules parse_mcptt_profile_rules(std::string_view xml);
 McpttProfileRules parse_mcdata_profile_rules(std::string_view xml);
 
 //------------------------------------------------------------------------------
+// TS 24.484 clause 9.3.2.1 items 9 b vi and 9 h i with TS 24.281 clauses 20.2.1.4, 8.2.1.7.2 and 8.2.1.2: the same
+// rules of an MCVideo user profile (the functional aliases of its <FunctionalAliasList>, the affiliation rules of its
+// <MCVideoGroupInfo> elements).
+McpttProfileRules parse_mcvideo_profile_rules(std::string_view xml);
+
+//------------------------------------------------------------------------------
 // TS 24.481 clauses 7.2.4.2 and 7.2.8 with TS 24.379 clause 9.2.1.7.3: the <permitted-geographic-area> and the
 // <mandatory-geographic-area> of a group document's <list-service> (each a union of polygons and ellipsoid arcs; empty
 // when absent).

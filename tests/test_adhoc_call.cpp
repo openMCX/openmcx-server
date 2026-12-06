@@ -8,6 +8,7 @@
 // Specifications: TS 24.379 V19.7.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19).
 #include "mcx/adhoc_call.hpp"
 #include "mcx/protocol.hpp"
+#include "mcx/service.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -217,6 +218,41 @@ static void adhoc_release_for_all() {
 // 17.4.2.2 steps 4 to 7 and clause 17.3.2.1.1 step 9: the ad hoc group call admission checks and their warnings
 // (185, 186, 187, 189); clause 17.4.6.1: participant criteria (local policy); clause 17.2.6.1.1 step 2: the
 // "method" SIP URI parameter (INVITE or BYE) of participant list modification entries.
+//------------------------------------------------------------------------------
+// TS 24.281 clause 22.4.3.2 step 2 with clause 6.3.3.1.25 step 5: the notification of ad hoc group call redirection
+// goes to the remaining participants, with the targeted user, the ad hoc group and the migrating user's IDs.
+static void adhoc_redirection() {
+  const std::string alice = "sip:alice@example.org", bob = "sip:bob@example.org", carol = "sip:carol@example.org";
+  check(adhoc_redirection_recipients({alice, bob, carol, alice}, bob) == std::vector<std::string>({alice, carol}),
+        "redirection recipients: the remaining participants, each once");
+  check(adhoc_redirection_recipients({bob}, bob).empty(), "the migrating user is not told");
+  // TS 24.281 clause 6.2.4.1 4): the leave due to migration is the BYE's Reason SIP, cause 200, "User migration".
+  check(leave_due_to_migration("SIP;cause=200;text=\"User migration\""), "6.2.4.1 4): Reason User migration");
+  check(!leave_due_to_migration("SIP;cause=200;text=\"User requested release\""), "a release is no migration");
+  check(!leave_due_to_migration("Q.850;cause=200;text=\"User migration\""), "not the SIP protocol");
+  check(adhoc_release_requested("SIP;cause=200;text=\"User requested release\""), "release still recognised");
+  const auto info = adhoc_redirection_info(alice, "sip:adhoc-1@example.org", "sip:bob@partner.example.org", bob);
+  const auto xml = service_info_xml(info, mcvideo_service);
+  check(xml.find("<mcvideo-request-uri") != std::string::npos, "5) a) <mcvideo-request-uri> missing");
+  check(xml.find("<forwarding-reason>migrated</forwarding-reason>") != std::string::npos,
+        "5) c) i) <forwarding-reason> migrated missing");
+  const auto back = parse_service_info(xml, mcvideo_service);
+  check(back.request_uri == alice && back.calling_group == "sip:adhoc-1@example.org" &&
+            back.partner_mcvideo_id == "sip:bob@partner.example.org" && back.primary_mcvideo_id == bob &&
+            back.service.at("forwarding-reason") == "migrated",
+        "6.3.3.1.25 step 5 elements wrong");
+}
+
+//------------------------------------------------------------------------------
+// TS 24.281 clause 6.3.2.2.6.1 1) with TS 24.379 clause 6.3.2.2.6.3: the re-INVITE over the pre-established session
+// only when configured, and not for a priority call (an INVITE with Replaces, step 1).
+static void adhoc_pre_session_reinvite_choice() {
+  check(adhoc_pre_session_reinvite(true, false, false), "configured: an ad hoc call goes over the session");
+  check(!adhoc_pre_session_reinvite(false, false, false), "not configured: on demand");
+  check(!adhoc_pre_session_reinvite(true, true, false), "an emergency call: not a re-INVITE (step 1)");
+  check(!adhoc_pre_session_reinvite(true, false, true), "an imminent peril call: not a re-INVITE (step 1)");
+}
+
 int main() {
   const std::string caller = "sip:a@mcx.test", bob = "sip:b@mcx.test", carol = "sip:c@mcx.test",
                     dave = "sip:d@mcx.test";
@@ -492,5 +528,7 @@ int main() {
   }
   adhoc_refer_over_pre_established_session();
   adhoc_release_for_all();
+  adhoc_redirection();
+  adhoc_pre_session_reinvite_choice();
   std::cout << "ad hoc authorization and resource-list tests passed\n";
 }

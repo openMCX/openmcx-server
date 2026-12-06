@@ -5,7 +5,7 @@
 // The controlling function's SIP MESSAGE to the originator of an emergency alert, its cancellation, an in-progress
 // emergency group state cancellation or an in-progress imminent peril group state cancellation sent outside a call.
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19).
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19).
 
 #pragma once
 
@@ -61,6 +61,63 @@ inline McpttInfo priority_receipt_info(const McpttInfo &request, const std::stri
     if (request.emergency == false) receipt.emergency = false;
   } else {
     receipt.imminent_peril = request.imminent_peril;
+  }
+  return receipt;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 12.1.3.2 1) b) vii) to ix): the receipt of an unauthorised MCPTT emergency alert cancellation that
+// carried an authorised emergency call cancellation, accepted with a call ongoing on the group: <alert-ind> "true" (the
+// alert stays), <alert-ind-rcvd> "true", <emergency-ind> "false" and <mcptt-client-id>. (Step 1) b) vi) ends "and skip
+// the rest of the steps" before vii) to ix); the receipt is sent, as the clause's own steps vii) to ix) require.)
+inline McpttInfo kept_alert_receipt_info(const McpttInfo &request, const std::string &group, const std::string &id) {
+  McpttInfo receipt;
+  receipt.request_uri = id;
+  receipt.calling_group = group;
+  receipt.calling_user = id;
+  receipt.alert = true;
+  receipt.alert_received = true;
+  receipt.emergency = false;
+  receipt.client_id = request.client_id;
+  return receipt;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.281 clauses 11.2.3.1 and 11.2.3.2: the controlling MCVideo function's SIP MESSAGE "to indicate successful
+// receipt" to the originator of an accepted MCVideo emergency alert or its cancellation. TS 24.281 has no counterpart of
+// TS 24.379 clause 12.1.3.1 step 3a) and clause 12.1.3.3 (and no <emergency-ind-rcvd>, annex F.1.2): every request
+// with <alert-ind> "false" goes to clause 11.2.3.2 (step 3)), whether or not a call is ongoing, and its receipt carries
+// <alert-ind-rcvd>, on which the MCVideo client leaves its pending cancellation (clause 11.2.1.2):
+//   - <alert-ind> "true": clause 11.2.3.1 4) b) v): <alert-ind> "true", <alert-ind-rcvd> "true", <mcvideo-client-id>;
+//   - <alert-ind> "false", authorised (alert_cancel_authorised): clause 11.2.3.2 2) g) to j): <alert-ind> "false",
+//     <alert-ind-rcvd> "true", <mcvideo-client-id>, and, when the request carried <emergency-ind> "false" (accepted only
+//     as an authorised emergency call cancellation, 2) j) i)), <emergency-ind> "false";
+//   - <alert-ind> "false", unauthorised, with an authorised in-progress emergency state cancellation: clause 11.2.3.2
+//     1) b) vii) to ix): <alert-ind> "true", <alert-ind-rcvd> "true", <emergency-ind> "false", <mcvideo-client-id>;
+//   - no <alert-ind>: as priority_receipt_info (no clause of 11.2.3 handles it).
+// The unauthorised variants of clause 11.2.3.2 1) a) and 2) j) B) do not arise here: such a request is refused with a
+// SIP 403 (Forbidden) response. As in priority_receipt_info, <mcvideo-request-uri> is the originator's MCVideo ID, the
+// message names the group and the originator, and the receipt of an authorised cancellation keeps the request's
+// <originated-by>. (Clause 11.2.3.1 v) refers to "clause 6.3.3.1.20", which in TS 24.281 is the emergency alert area
+// notification; the message is the one of TS 24.379 clause 6.3.3.1.20, a MESSAGE to a served user.)
+inline McpttInfo mcvideo_priority_receipt_info(const McpttInfo &request, const std::string &group,
+                                               const std::string &id, bool alert_cancel_authorised) {
+  if (!request.alert.has_value()) return priority_receipt_info(request, group, id, false);
+  McpttInfo receipt;
+  receipt.request_uri = id;
+  receipt.calling_group = group;
+  receipt.calling_user = id;
+  receipt.alert_received = true;
+  receipt.client_id = request.client_id;
+  if (*request.alert) {
+    receipt.alert = true;
+  } else if (!alert_cancel_authorised) {
+    receipt.alert = true;
+    receipt.emergency = false;
+  } else {
+    receipt.alert = false;
+    receipt.originated_by = request.originated_by;
+    if (request.emergency == false) receipt.emergency = false;
   }
   return receipt;
 }

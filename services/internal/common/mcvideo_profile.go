@@ -28,7 +28,10 @@ import (
 //   - the identity: the "XUI-URI" attribute and <Common>/<MCVideoUserID>;
 //   - the private call targets: <Common>/<PrivateCall>/<PrivateCallList>, each
 //     <PrivateCallOnNetwork> with the target's KMS in <PrivateCallKMSURI>;
-//   - the groups of which the user is an MCVideo member: <OnNetwork>/<MCVideoGroupInfo>;
+//   - the groups of which the user is an MCVideo member: <OnNetwork>/<MCVideoGroupInfo>, with the affiliation rules
+//     of the group in its <anyExt> (<RulesForAffiliation>, <RulesForDeaffiliation>,
+//     <manual-deaffiliation-not-allowed-if-affiliation-rules-are-met>; TS 24.484 clause 9.3.2.1 item 9 b vi;
+//     TS 24.281 clauses 8.2.1.7.2 and 8.2.1.2; affiliation_rules.go);
 //     the N2 limit: <MaxAffiliationsN2>; <RemoteGroupSelectionURIList>;
 //   - <IncomingPrivateCallList> in the <anyExt> of <OnNetwork> (TS 24.484 clause 9.3.2.1 item 9 h);
 //   - the granted rights: boolean elements of the <cp:ruleset> actions, the ones
@@ -124,6 +127,16 @@ type mcvideoOnNetwork struct {
 // TS 24.484 clause 9.3.2.1 item 9 b: one <MCVideoGroupInfo> element.
 type mcvideoGroupInfo struct {
 	GroupID profileEntry `xml:"MCVideo-Group-ID"`
+	// Item 9 b vi: the <anyExt> with the affiliation rules of the group (affiliation_rules.go).
+	AnyExt *mcvideoGroupInfoExt `xml:"anyExt,omitempty"`
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clause 9.3.2.1 item 9 b vi A)-C): the <anyExt> of <MCVideoGroupInfo>.
+type mcvideoGroupInfoExt struct {
+	RulesForAffiliation       *profileAffiliationRule `xml:"RulesForAffiliation,omitempty"`
+	RulesForDeaffiliation     *profileAffiliationRule `xml:"RulesForDeaffiliation,omitempty"`
+	ManualDeaffiliationLocked *bool                   `xml:"manual-deaffiliation-not-allowed-if-affiliation-rules-are-met,omitempty"`
 }
 
 // ------------------------------------------------------------------------------
@@ -160,6 +173,9 @@ type mcvideoRights struct {
 	// <allow-request-affiliated-groups> and <allow-request-to-affiliate-other-users> (TS 24.484 clause 9.3.2.7).
 	RequestAffiliatedGroups bool `json:"request_affiliated_groups,omitempty"`
 	AffiliateOthers         bool `json:"affiliate_others,omitempty"`
+	// The affiliation rules of the user's MCVideo groups, by group ID, in the form of the MCPTT and MCData ones
+	// (TS 24.484 clause 9.3.2.1 item 9 b vi; TS 24.281 clause 8.2.1.7.2; affiliation_rules.go).
+	AffiliationRules map[string]*GroupAffiliationRules `json:"affiliation_rules,omitempty"`
 }
 
 // ------------------------------------------------------------------------------
@@ -278,12 +294,14 @@ func (svc *service) mcvideoProfileXML(user User) (mcvideoProfileXML, error) {
 	if svc.cfg.AdminAccounts != nil {
 		// Admin mode: MCX Admin, which writes the GMS's groups, names them (slice D4).
 		for _, id := range user.MCVideoGroups {
-			on.GroupInfo = append(on.GroupInfo, mcvideoGroupInfo{GroupID: profileEntry{URI: id}})
+			on.GroupInfo = append(on.GroupInfo, mcvideoGroupInfo{GroupID: profileEntry{URI: id},
+				AnyExt: rights.AffiliationRules[id].mcvideoGroupInfoExt()})
 		}
 	} else {
 		for _, group := range svc.cfg.Groups {
 			if group.MCVideo != nil && slices.Contains(group.MCVideo.Members, user.MCVideoID) {
-				on.GroupInfo = append(on.GroupInfo, mcvideoGroupInfo{GroupID: profileEntry{URI: group.ID}})
+				on.GroupInfo = append(on.GroupInfo, mcvideoGroupInfo{GroupID: profileEntry{URI: group.ID},
+					AnyExt: rights.AffiliationRules[group.ID].mcvideoGroupInfoExt()})
 			}
 		}
 	}

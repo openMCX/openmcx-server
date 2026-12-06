@@ -822,6 +822,14 @@ func (cfg Config) Validate() error {
 				return err
 			}
 		}
+		// The MCVideo user profile's (TS 24.281 clause 8.2.1.7.2), for the user's MCVideo groups.
+		// (A record that cannot be read is the profile's error, mcvideoProfileXML.)
+		if rights, err := mcvideoRightsOf(user); err == nil && len(rights.AffiliationRules) > 0 {
+			if err := checkGroupAffiliationRules(user.MCVideoID, cfg.mcvideoGroupsOf(user), rights.AffiliationRules,
+				aliases); err != nil {
+				return err
+			}
+		}
 	}
 	for _, group := range cfg.Groups {
 		for _, area := range append(append([]GeoArea{}, group.PermittedArea...), group.MandatoryArea...) {
@@ -917,6 +925,19 @@ func (cfg Config) mcdataGroupsOf(user User) []string {
 	groups := append([]string{}, user.MCDataGroups...)
 	for _, group := range cfg.Groups {
 		if group.MCData != nil && slices.Contains(group.MCData.Members, user.MCDataID) {
+			groups = append(groups, group.ID)
+		}
+	}
+	return groups
+}
+
+// ------------------------------------------------------------------------------
+// Helper: the groups of which a user is an MCVideo member: those MCX Admin names (user.MCVideoGroups) and, in file
+// mode, the groups whose MCVideo members list the user's MCVideo ID.
+func (cfg Config) mcvideoGroupsOf(user User) []string {
+	groups := append([]string{}, user.MCVideoGroups...)
+	for _, group := range cfg.Groups {
+		if group.MCVideo != nil && slices.Contains(group.MCVideo.Members, user.MCVideoID) {
 			groups = append(groups, group.ID)
 		}
 	}

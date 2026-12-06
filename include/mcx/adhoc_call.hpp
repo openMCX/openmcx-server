@@ -439,7 +439,7 @@ inline bool adhoc_locally_authorised(const nlohmann::json &service, const std::s
 // section 2: reason-value *("," reason-value), reason-value = protocol *(SEMI reason-params)) with the protocol "SIP",
 // the cause 200 and the reason-text "User requested release" asks the controlling function to release an ad hoc group
 // call for every participant. The protocol and parameter names are matched without case, the reason-text exactly.
-inline bool adhoc_release_requested(std::string_view reason) {
+inline bool sip_reason_text_is(std::string_view reason, std::string_view wanted) {
   const auto lower = [](std::string_view text) {
     std::string out(text);
     for (auto &c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -491,10 +491,18 @@ inline bool adhoc_release_requested(std::string_view reason) {
         text = unquoted;
       }
     }
-    if (cause == "200" && text == "User requested release") return true;
+    if (cause == "200" && text == wanted) return true;
   }
   return false;
 }
+
+inline bool adhoc_release_requested(std::string_view reason) { return sip_reason_text_is(reason, "User requested release"); }
+
+//------------------------------------------------------------------------------
+// TS 24.281 clause 6.2.4.1 4) (TS 24.379 clause 6.2.4.1 4)): a client leaving "due to migration" sets the Reason with
+// the protocol SIP, the cause 200 and the reason-text "User migration"; the controlling function then may tell the
+// remaining participants of an ad hoc group call (clause 22.4.3.2 step 2).
+inline bool leave_due_to_migration(std::string_view reason) { return sip_reason_text_is(reason, "User migration"); }
 
 //------------------------------------------------------------------------------
 // TS 24.379 clause 6.3.3.2.4 3A): the user releasing an ad hoc group call for all is "an authorized user, determined
@@ -578,6 +586,52 @@ inline SipResponse adhoc_refer_final_response(const SipResponse &answer, std::st
   if (response.parts.empty() && answer.content_type == info_mime && !answer.body.empty())
     response.parts.push_back({answer.content_type, answer.body});
   return response;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.281 clause 22.4.3.2 step 2 (TS 24.379 clause 17.4.3.2 step 2): "if the MCVideo user leaves the adhoc group call
+// due to migration, may inform the remaining participants by generating a SIP MESSAGE request for notification of
+// redirection according to clause 6.3.3.1.25": the participants told, every one of `participants` but the one leaving
+// (each once, in the given order).
+inline std::vector<std::string> adhoc_redirection_recipients(const std::vector<std::string> &participants,
+                                                             const std::string &leaving) {
+  std::vector<std::string> out;
+  for (const auto &id : participants)
+    if (id != leaving && std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.281 clause 6.3.3.1.25 step 5 (TS 24.379 clause 6.3.3.1.26 step 5): the MC service information of the SIP
+// MESSAGE request for notification of ad hoc group call redirection to `target`: a) <mcvideo-request-uri> the targeted
+// user's MCVideo ID; b) <mcvideo-calling-group-id> the ad hoc group identity; c) <anyExt> with i) <forwarding-reason>
+// "migrated", ii) <partner-mcvideo-id> the MCVideo ID the partner MCVideo system provides and iii)
+// <primary-mcvideo-id> the one the primary MCVideo system provides (the migrating user's).
+inline McpttInfo adhoc_redirection_info(const std::string &target, const std::string &group,
+                                        const std::string &partner_id, const std::string &primary_id) {
+  McpttInfo info;
+  info.request_uri = target;
+  info.calling_group = group;
+  info.service["forwarding-reason"] = "migrated";
+  info.partner_mcvideo_id = partner_id;
+  info.primary_mcvideo_id = primary_id;
+  return info;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.281 clause 6.3.2.2.6.1 1) (and 6.3.2.2.5.1 1)): an invited client with a pre-established session without an
+// associated MCVideo session is invited over it, by the actions of "clause 6.3.2.2.6.3" (6.3.2.2.5.3), which TS 24.281
+// does not have; as TS 24.379 clause 6.3.2.2.6.3 (MCVideo has no media plane Connect for the automatic commencement
+// form of clause 6.3.2.2.5.3, TS 24.581 clause 15.2.2.1 Editor's Note) the invitation is a SIP re-INVITE in the
+// session's dialog with the call's MCVideo-Info and the session's media (step 1 of that clause: an emergency or
+// imminent peril call takes an INVITE with Replaces instead). The client takes it as clause 22.2.2.2.2 says (the
+// procedures of clause 22.2.2.1.2 for a re-INVITE without an associated MCVideo session). This server does so for an
+// ad hoc group call's invitation when its MCVideo configuration has "pre_session_adhoc_reinvite" true (off by
+// default, so the on-demand invitation stays testable), not for a priority call. An end-to-end protected ad hoc group
+// call goes so too: its media are under the GMK of the preconfigured group the MCVideo-Info names (TS 24.281 clause
+// 22.2.2.1.2 step 8), no key material in the SDP offer, which is the session's (protected) media.
+inline bool adhoc_pre_session_reinvite(bool enabled, bool emergency, bool imminent_peril) {
+  return enabled && !emergency && !imminent_peril;
 }
 
 } // namespace mcx

@@ -478,6 +478,15 @@ void McServer::invite_adhoc_member(const std::shared_ptr<Session> &session, cons
       !mode.empty())
     headers.push_back({"Answer-Mode", mode});
   headers.push_back({"Contact", focus_contact(*session)});
+  // TS 24.281 clause 6.3.2.2.6.1 1) (the terminating participating function, this server's role too): over the
+  // invitee's free pre-established session as a re-INVITE (adhoc_pre_session_reinvite, pre_session_adhoc_reinvite).
+  if (pre_session_no_media_control() &&
+      adhoc_pre_session_reinvite(cfg_.at(svc_.name).value("pre_session_adhoc_reinvite", false),
+                                 session->priority.emergency, session->priority.imminent) &&
+      pre_session_adhoc_reinvite(session, leg, *user, info)) {
+    event("adhoc_call_invite", {{"user_id", id}, {"group_id", session->group}, {"pre_established", true}});
+    return;
+  }
   leg->dialog = sip_.invite(user->sip, offer_media(*leg), service_parts(info), {}, user_route(*user, headers));
   add_leg(leg);
   event("adhoc_call_invite", {{"user_id", id}, {"group_id", session->group}});
@@ -1002,6 +1011,37 @@ std::optional<SipResponse> McServer::adhoc_joined_security(const SipMessage &mes
 // Helper: a timeout of the configured ad hoc call policy (configuration "adhoc_call"), or the fallback.
 unsigned McServer::session_policy_timeout(const char *key, unsigned fallback) const {
   return cfg_.at(svc_.name).value("adhoc_call", Json::object()).value(key, fallback);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.281 clause 22.4.3.2 step 2 (TS 24.379 clause 17.4.3.2 step 2): "if the MCVideo user leaves the adhoc group call
+// due to migration, may inform the remaining participants by generating a SIP MESSAGE request for notification of
+// redirection according to clause 6.3.3.1.25, and sending the SIP MESSAGE request in accordance with 3GPP TS 24.229
+// and IETF RFC 3428". Clause 6.3.3.1.25 (TS 24.379 clause 6.3.3.1.26): 1) a SIP MESSAGE; 2) and 3) Accept-Contact with
+// the service's media feature tag and with g.3gpp.icsi-ref, each "require" and "explicit"; 4) towards the terminating
+// participating function of the targeted user (this server has that role: clause 22.3.7 steps 3 to 8 make the MESSAGE
+// to the user with the same Accept-Contact, the MC service information copied and the P-Asserted-Identity copied; its
+// step 5 "the public user identity associated with the MCVideo ID of the calling MCVideo user" is read as the targeted
+// user's, the only user the MESSAGE is for); 5) the MC service information of adhoc_redirection_info (the migrating
+// user's ID in the primary system as <primary-mcvideo-id>, the operator's partner ID as <partner-mcvideo-id>); 6)
+// P-Asserted-Identity the controlling function's public service identity.
+void McServer::adhoc_redirection_notify(const Session &session, const std::string &leaving, const std::string &partner) {
+  std::vector<std::string> participants;
+  for (const auto &other : session_legs(session))
+    if (other->active) participants.push_back(other->user);
+  for (const auto &target : adhoc_redirection_recipients(participants, leaving)) {
+    auto *user = by_id(target);
+    if (!user || user->expires <= std::time(nullptr)) continue;
+    const auto info = adhoc_redirection_info(target, session.group, partner, leaving);
+    const auto [type, body] = message_body(service_parts(info), "mcx-" + random_id());
+    sip_.request("MESSAGE", user->sip, type, body,
+                 user_route(*user, {{"P-Asserted-Service", svc_.icsi},
+                                    {"P-Asserted-Identity", "<" + own_service_uri() + ">"},
+                                    {"Accept-Contact", feature_accept()},
+                                    {"Accept-Contact", icsi_accept()}}));
+    event("adhoc_redirection_notified",
+          {{"user_id", target}, {"group_id", session.group}, {"migrating", leaving}, {"partner_id", partner}});
+  }
 }
 
 } // namespace mcx

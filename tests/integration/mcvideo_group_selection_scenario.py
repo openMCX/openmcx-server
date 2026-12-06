@@ -14,9 +14,12 @@ client), clause 9.2.4.3.1 step 3a (warning 155), clause 9.2.4.4 steps 2A (warnin
 
 Run against a fixture prepared with --mcvideo (add_mcvideo_policy in
 tools/prepare-prearranged-test.py): client-a may change the selected group of client-b
-and client-d; video-field is a second prearranged group none is affiliated to at the
-start, video-closed has client-a as its only member, and video-regroup is
-preconfigured-use-only. Check IDs match tests/mcvideo/MCVIDEO_GROUP_SELECTION_TEST.md.
+and client-d, client-c that of client-d only; video-field is a second prearranged group none
+is affiliated to at the start, video-closed has client-a as its only member, and video-regroup
+is preconfigured-use-only. client-c's configuration has "mcvideo": {"enforce_profile_ruleset":
+false}: its client leaves the checks of clause 9.2.4.2.1 steps 1) and 1A) to the server, whose
+refusals MV-SG-04 and MV-SG-06 test (a client that applies them sends no request). Check IDs match
+tests/mcvideo/MCVIDEO_GROUP_SELECTION_TEST.md.
 
 Specifications: TS 24.281 V19.6.0 (Rel-19).
 """
@@ -286,7 +289,8 @@ def main():
             ),
         )
 
-        # MV-SG-04 TS 24.281 clause 9.2.4.3.1 step 3a: client-b is not in client-c's <RemoteGroupSelectionURIList>.
+        # MV-SG-04 TS 24.281 clause 9.2.4.3.1 step 3a: client-b is not in client-c's <RemoteGroupSelectionURIList>
+        # (client-c's client does not refuse it itself: mcvideo.enforce_profile_ruleset false).
         select(
             'client-c',
             'client-b',
@@ -304,18 +308,21 @@ def main():
             '120',
             'MV-SG-05 a group client-d may not affiliate to is refused with 403 and warning 120',
         )
-        # MV-SG-06 TS 24.281 clause 9.2.4.4 step 2A: video-regroup is preconfigured-use-only.
+        # MV-SG-06 TS 24.281 clause 9.2.4.4 step 2A: video-regroup is preconfigured-use-only. The request comes from
+        # client-c, whose client leaves the check of clause 9.2.4.2.1 1A) to the server, for client-d, in its list.
         select(
-            'client-a',
-            'client-b',
+            'client-c',
+            'client-d',
             preconf,
             403,
             '167',
             'MV-SG-06 a preconfigured-use-only group is refused with 403 and warning 167',
         )
         check(
-            'MV-SG-06 client-b\'s selected group is unchanged by the refusals',
-            status('client-b').get('mcvideo_selected_group') == group,
+            'MV-SG-06 the selected groups of client-b and client-d are unchanged by the refusals',
+            status('client-b').get('mcvideo_selected_group') == group
+            and status('client-d').get('mcvideo_selected_group') == group,
+            {role: status(role).get('mcvideo_selected_group') for role in ('client-b', 'client-d')},
         )
 
         # MV-SG-07 on the wire (TS 24.281 annex F.1).

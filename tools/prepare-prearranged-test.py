@@ -940,7 +940,9 @@ def add_mcvideo_policy(fixture):
     site['groups'].append(preconf)
     # V8d (TS 24.281 clause 9.2.4): a second prearranged group, video-field, of which all four
     # are MCVideo members but none is affiliated at the start; client-a may change the
-    # selected group of client-b and client-d (<RemoteGroupSelectionURIList>).
+    # selected group of client-b and client-d (<RemoteGroupSelectionURIList>), client-c that of
+    # client-d only (mcvideo_group_selection MV-SG-04: client-b is not in its list; MV-SG-06: client-d
+    # on a preconfigured-use-only group).
     field = copy.deepcopy(group)
     field['id'] = f'sip:video-field@{domain}'
     site['groups'].append(field)
@@ -948,6 +950,7 @@ def add_mcvideo_policy(fixture):
         video_ids['client-b'],
         video_ids['client-d'],
     ]
+    by_mcptt[configs['client-c']['mcptt']['user_id']]['mcvideo']['remote_group_selection'] = [video_ids['client-d']]
     for user in site['users']:
         if 'mcvideo' in user:
             user['mcvideo']['regroup'] = user['mcptt_id'] == configs['client-a']['mcptt']['user_id']
@@ -1010,6 +1013,12 @@ def add_mcvideo_policy(fixture):
             auto_receive=role != 'client-d',
             resource_priority=resources,
         )
+        # client-c leaves the checks of TS 24.281 clause 9.2.4.2.1 1) (<RemoteGroupSelectionURIList>) and 1A)
+        # (<preconfigured-group-use-only>) to the server, so that mcvideo_group_selection MV-SG-04 and MV-SG-06 reach
+        # the server's refusals (403 with warning 155, 167); the switch governs the remote group selection only. The
+        # other clients, client-a (the DUT of the conformance lab) among them, apply them as the client procedure says.
+        if role == 'client-c':
+            configs[role]['mcvideo']['enforce_profile_ruleset'] = False
         # Synthetic TS 23.032 encoded fields for the isolated simulator only.
         configs[role]['mcptt'].setdefault('emergency_location', dict(latitude=1, longitude=2))
         (fixture / f'generated/{role}.json').write_text(json.dumps(configs[role], indent=2) + '\n')

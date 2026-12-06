@@ -6,7 +6,7 @@
 // emergency group state cancellation, both cancellations at once, or an imminent peril group state cancellation
 // (include/mcx/priority_receipt.hpp), and its <mcpttinfo> document.
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19).
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19).
 
 #include "mcx/priority_receipt.hpp"
 
@@ -44,6 +44,12 @@ McpttInfo request(std::optional<bool> alert, std::optional<bool> emergency, std:
 //------------------------------------------------------------------------------
 // Helper: the receipt as sent (written and read back).
 McpttInfo sent(const McpttInfo &receipt) { return parse_mcptt_info(mcptt_info_xml(receipt)); }
+
+//------------------------------------------------------------------------------
+// Helper: the MCVideo receipt as sent, in an application/vnd.3gpp.mcvideo-info+xml body (written and read back).
+McpttInfo sent_video(const McpttInfo &receipt) {
+  return parse_service_info(service_info_xml(receipt, mcvideo_service), mcvideo_service);
+}
 
 //------------------------------------------------------------------------------
 // The elements every message names: the originator (request URI, calling user) and the group.
@@ -152,6 +158,65 @@ int main() {
   // No <alert-ind>: nothing to notify on its own.
   check(!separate_alert_notification(request({}, false)), "alert-only MESSAGE without <alert-ind>");
   check(!separate_alert_notification(request({}, {}, false)), "alert-only MESSAGE for an imminent peril cancel");
+
+  // TS 24.281 clause 11.2.3.1 4) b) v): <alert-ind> "true", <alert-ind-rcvd> "true", <mcvideo-client-id>.
+  auto video_alert = sent_video(mcvideo_priority_receipt_info(request(true, {}), group, alice, true));
+  common(video_alert, "MCVideo alert");
+  check(video_alert.alert == true && video_alert.alert_received == true && video_alert.client_id == client &&
+            !video_alert.emergency,
+        "MCVideo alert receipt");
+
+  // TS 24.281 clause 11.2.3.2 2) g) to i): <alert-ind> "false", <alert-ind-rcvd> "true", <mcvideo-client-id>; no
+  // <emergency-ind> (2) j) needs one in the request).
+  auto video_cancel = sent_video(mcvideo_priority_receipt_info(request(false, {}), group, alice, true));
+  common(video_cancel, "MCVideo alert cancel");
+  check(video_cancel.alert == false && video_cancel.alert_received == true && video_cancel.client_id == client &&
+            !video_cancel.emergency,
+        "MCVideo alert cancellation receipt");
+
+  // Clause 11.2.3.2 2) j) i): with an authorised emergency call cancellation, also <emergency-ind> "false". Unlike
+  // TS 24.379 clause 12.1.3.3, still <alert-ind-rcvd> "true", which the client waits for (clause 11.2.1.2): the
+  // receipt the MCVideo client in "MVEA 4" did not get before.
+  auto video_both = sent_video(mcvideo_priority_receipt_info(request(false, false), group, alice, true));
+  common(video_both, "MCVideo both");
+  check(video_both.alert == false && video_both.alert_received == true && video_both.emergency == false &&
+            video_both.client_id == client,
+        "MCVideo receipt of both cancellations");
+  const auto both_xml = service_info_xml(mcvideo_priority_receipt_info(request(false, false), group, alice, true),
+                                         mcvideo_service);
+  check(both_xml.find("<alert-ind-rcvd type=\"Normal\"><mcvideoBoolean>true</mcvideoBoolean></alert-ind-rcvd>") !=
+                std::string::npos &&
+            both_xml.find("<mcvideo-client-id type=\"Normal\"><mcvideoString>" + client) != std::string::npos &&
+            both_xml.find("emergency-ind-rcvd") == std::string::npos,
+        "MCVideo receipt body: " + both_xml);
+
+  // A third party's cancellation keeps <originated-by>, as for MCPTT.
+  auto video_third = request(false, {});
+  video_third.originated_by = bob;
+  check(sent_video(mcvideo_priority_receipt_info(video_third, group, alice, true)).originated_by == bob,
+        "third-party MCVideo alert cancellation receipt lacks <originated-by>");
+
+  // Clause 11.2.3.2 1) b) vii) to ix): an unauthorised alert cancellation with an authorised emergency call
+  // cancellation: <alert-ind> "true", <alert-ind-rcvd> "true", <emergency-ind> "false", <mcvideo-client-id>.
+  auto video_refused = sent_video(mcvideo_priority_receipt_info(request(false, false), group, alice, false));
+  common(video_refused, "MCVideo unauthorised alert cancel");
+  check(video_refused.alert == true && video_refused.alert_received == true && video_refused.emergency == false &&
+            video_refused.client_id == client && video_refused.originated_by.empty(),
+        "MCVideo receipt of an unauthorised alert cancellation with the emergency state cancellation");
+
+  // TS 24.379 clause 12.1.3.2 1) b) vii) to ix): an unauthorised MCPTT alert cancellation with an authorised emergency
+  // call cancellation, a call ongoing: <alert-ind> "true", <alert-ind-rcvd> "true", <emergency-ind> "false",
+  // <mcptt-client-id>; no <emergency-ind-rcvd>.
+  auto kept = sent(kept_alert_receipt_info(request(false, false), group, alice));
+  common(kept, "MCPTT unauthorised alert cancel");
+  check(kept.alert == true && kept.alert_received == true && kept.emergency == false && !kept.emergency_received &&
+            kept.client_id == client,
+        "MCPTT receipt of an unauthorised alert cancellation with the emergency call cancellation");
+
+  // Without <alert-ind> (no clause of TS 24.281 11.2.3): as priority_receipt_info, never <alert-ind-rcvd>.
+  auto video_imminent = sent_video(mcvideo_priority_receipt_info(request({}, {}, false), group, alice, true));
+  check(video_imminent.imminent_peril == false && !video_imminent.alert && !video_imminent.alert_received,
+        "MCVideo imminent peril state cancellation notification");
 
   if (failures) {
     std::fprintf(stderr, "%d check(s) failed\n", failures);

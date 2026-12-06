@@ -10,6 +10,8 @@
 
 #include "server.hpp"
 
+#include <sstream>
+
 namespace mcx {
 
 //------------------------------------------------------------------------------
@@ -151,6 +153,18 @@ void McServer::leg_disconnected(const std::shared_ptr<Leg> &leg, const std::shar
   // with 200 (OK), not by this server) leaves the ad hoc group call, after the 200 (OK) of step 2.
   if (session->adhoc && code == 200 && !ended_here)
     schedule([this, group = session->group, id = leg->user] { adhoc_alert_left(group, id); });
+  // TS 24.281 clause 22.4.3.2 step 2 (TS 24.379 clause 17.4.3.2 step 2): the member leaves due to migration (its BYE's
+  // Reason "User migration", clause 6.2.4.1 4), or the operator's "adhoc-migrating" named it): the remaining
+  // participants are told (adhoc_redirection_notify); without the operator's partner ID, <partner-mcvideo-id> is the
+  // user's own MC service ID (this server learns no other).
+  if (session->adhoc && code == 200 && !ended_here) {
+    const auto migrating = adhoc_migrating_.find(leg->user);
+    if (migrating != adhoc_migrating_.end() || leg->leaving_migration) {
+      const auto partner = migrating != adhoc_migrating_.end() ? migrating->second : leg->user;
+      if (migrating != adhoc_migrating_.end()) adhoc_migrating_.erase(migrating);
+      adhoc_redirection_notify(*session, leg->user, partner);
+    }
+  }
   event("participant_left", {{"user_id", leg->user}, {"status", code}, {"session_uri", session->uri}});
 }
 
@@ -848,6 +862,18 @@ void McServer::run() {
           pre_session_command(command);
         } catch (const std::exception &error) {
           event("pre_session_command_failed", {{"command", command}, {"reason", error.what()}});
+        }
+      } else if (command.starts_with("adhoc-migrating ")) {
+        // TS 24.281 clause 22.4.3.2 step 2 (TS 24.379 clause 17.4.3.2 step 2): how the controlling function learns that
+        // a user leaves an ad hoc group call due to migration is not specified; the operator names the user (and the
+        // MC service ID the partner system provides, default the same ID): "adhoc-migrating <ID> [<partner ID>]". The
+        // user's next BYE leaving an ad hoc group call is taken as such a leave (leg_disconnected).
+        std::istringstream words(command.substr(16));
+        std::string id, partner;
+        words >> id >> partner;
+        if (!id.empty()) {
+          adhoc_migrating_[id] = partner.empty() ? id : partner;
+          event("adhoc_migrating", {{"user_id", id}, {"partner_id", adhoc_migrating_[id]}});
         }
       } else if (command.starts_with("csk-download ")) {
         send_csk_download(command.substr(13));
