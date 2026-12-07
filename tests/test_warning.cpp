@@ -148,6 +148,10 @@ int main() {
   };
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::transfer_not_authorised); }));
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::call_forwarded); }));
+  // TS 24.379 clauses 6.3.2.5 and 11.1.1.3.2 steps 4 a) and 6 a), table 4.4.2-2: 174 (MCPTT only).
+  assert(warning_text(mcptt_service, Warning::forwardings_exceeded) ==
+         "174 maximum number of allowed forwardings exceeded");
+  assert(refused([] { (void)warning_text(mcvideo_service, Warning::forwardings_exceeded); }));
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::alias_status_not_authorised); }));
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::remote_user_not_in_emergency); }));
   assert(refused([] { (void)warning_text(mcptt_service, Warning::function_not_allowed); }));

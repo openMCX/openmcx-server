@@ -173,25 +173,45 @@ void McServer::deactivate_functional_aliases(const std::string &id) {
 // "fa-user-status-determination" for the users of an alias. The local policy of TS 24.379 clause 9A.2.2.3.4
 // step 5 (TS 24.281 clause 20.2.2.3.4 step 5) lets the users that may activate an alias follow it. Expires 0
 // fetches the state once; an in-dialog SUBSCRIBE refreshes or ends the subscription.
-// On split servers the serving server answers a user's subscription to its own aliases from its functional alias
-// information entries (TS 24.379 clause 9A.2.2.2.4); the users of an alias are known only to the server owning it
-// (clause 9A.2.2.2.10, not supported), so a participating server with an alias controller refuses that one.
-SipResponse McServer::alias_subscribe(const SipMessage &message, const User &user, const McpttInfo &info,
-                                      const std::string &req_type) {
+// A served user's subscription to the users of an alias first needs <allow-query-functional-alias-other-user>
+// (TS 24.379 clause 9A.2.2.2.10 step 1, TS 24.281 clause 20.2.2.2.10 step 1); on split servers the serving server then
+// passes it on to the server owning the alias (step 4), whose answer and NOTIFYs come back through
+// relay_presence_subscribe, and the owning server takes the subscription passed on (`peer`, the serving server) for
+// the user in <mcptt-calling-user-id>. A user's subscription to its own aliases is answered by the serving server from
+// its functional alias information entries (TS 24.379 clause 9A.2.2.2.4).
+SipResponse McServer::alias_subscribe(const SipMessage &message, const std::string &subscriber, const McpttInfo &info,
+                                      const std::string &req_type, const std::string &peer) {
   SipResponse response;
   const auto refuse = [&](int status, const std::string &reason) {
     response.status_code = status;
-    event("functional_alias_subscription_rejected", {{"user_id", user.id}, {"status", status}, {"reason", reason}});
+    event("functional_alias_subscription_rejected",
+          {{"user_id", subscriber}, {"status", status}, {"reason", reason}, {"peer", peer}});
     return response;
   };
+  const bool new_users_subscription =
+      req_type == "fa-user-status-determination" && !alias_subscriptions_.contains(message.dialog_id);
+  // TS 24.379 clause 9A.2.2.2.10 step 1 (TS 24.281 clause 20.2.2.2.10 step 1), at the serving server only.
+  if (new_users_subscription && peer.empty()) {
+    bool query = false;
+    try {
+      query = user_profile(subscriber).value("functional_alias_query", false);
+    } catch (const std::exception &) {
+      query = false; // no user profile: no right
+    }
+    if (!query) return refuse(403, "no <allow-query-functional-alias-other-user>");
+    // Steps 2 to 5: the SUBSCRIBE towards the server owning the alias, with the alias and the subscriber in the
+    // service information, the <req-type> and the other signalling elements of the request.
+    if (aliases_owned_elsewhere())
+      return relay_presence_subscribe(message, subscriber, info.request_uri, alias_controller(), std::nullopt,
+                                      "functional_alias_subscription_relayed", {{"req-type", req_type}});
+  }
   const auto expires_text = get_header(message.headers, "Expires");
   const auto requested = parse_expires(expires_text);
   if (!expires_text.empty() && !requested) return refuse(400, "invalid Expires");
 
   // TS 24.379 clause 9A.2.2.3.4 step 3 (TS 24.281 clause 20.2.2.3.4 step 3): the server owning the alias accepts a
   // subscription to its users only for the state once (Expires 0) or for good (Expires 4294967295).
-  if (req_type == "fa-user-status-determination" && !alias_subscriptions_.contains(message.dialog_id) &&
-      (!requested || (*requested != 0 && *requested < max_expires_s))) {
+  if (new_users_subscription && (!requested || (*requested != 0 && *requested < max_expires_s))) {
     response.headers = {{"Min-Expires", std::to_string(max_expires_s)}};
     return refuse(423, "Expires below 4294967295");
   }
@@ -199,16 +219,14 @@ SipResponse McServer::alias_subscribe(const SipMessage &message, const User &use
   const auto expires = requested.value_or(default_subscription_s);
   AliasSubscription subscription;
   if (const auto existing = alias_subscriptions_.find(message.dialog_id); existing != alias_subscriptions_.end()) {
-    if (existing->second.subscriber != user.id) return refuse(403, "subscription of another user");
+    if (existing->second.subscriber != subscriber) return refuse(403, "subscription of another user");
     subscription = existing->second;
   } else {
-    if (req_type == "fa-user-status-determination" && aliases_owned_elsewhere())
-      return refuse(403, "users of the alias held by the owning server");
     if (req_type == "functional-alias-status-determination") {
       // TS 24.379 clause 9A.2.2.2.4 step 4: another user's aliases would need an authorisation this server has
       // no policy for.
-      if (info.request_uri != user.id) return refuse(403, "status of another user");
-      subscription.user = user.id;
+      if (info.request_uri != subscriber) return refuse(403, "status of another user");
+      subscription.user = subscriber;
     } else {
       Json definition;
       try {
@@ -217,17 +235,18 @@ SipResponse McServer::alias_subscribe(const SipMessage &message, const User &use
         return refuse(403, "unknown functional alias " + info.request_uri);
       }
       const auto users = definition.value(alias_user_list(), std::vector<std::string>{});
-      if (std::find(users.begin(), users.end(), user.id) == users.end())
+      if (std::find(users.begin(), users.end(), subscriber) == users.end())
         return refuse(403, "not authorised for " + info.request_uri);
       subscription.alias = info.request_uri;
     }
-    subscription.subscriber = user.id;
+    subscription.subscriber = subscriber;
   }
   subscription.expires = std::time(nullptr) + static_cast<std::int64_t>(expires);
   alias_subscriptions_[message.dialog_id] = subscription;
   response.status_code = 200;
   response.headers = {{"Expires", std::to_string(expires)}};
-  event("functional_alias_subscribed", {{"user_id", user.id}, {"alias", subscription.alias}, {"expires", expires}});
+  event("functional_alias_subscribed",
+        {{"user_id", subscriber}, {"alias", subscription.alias}, {"expires", expires}, {"peer", peer}});
   schedule([this, dialog = message.dialog_id] { notify_alias_status(dialog); });
   return response;
 }

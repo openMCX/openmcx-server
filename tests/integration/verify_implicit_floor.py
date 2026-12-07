@@ -20,9 +20,15 @@ the 200 (OK) echoes with "mc_ssrc" (TS 24.379 clause 6.4, TS 24.380 clauses 14.3
 re-INVITE carries it (clause 14.3.1), and no rejoin INVITE (to a session identity) carries it (TS 24.380 clause
 6.2.1 item 2). Floor control (TS 24.380 clause 6.3.5.2.2 items 1 and 3a, clause 6.2.4.2.2 step 4): every client
 whose implicit floor request was accepted into a call without a talker receives a Floor Granted on its floor
-channel whose Audio SSRC field is the "mc_ssrc", before it sends any Floor Request in that call.
+channel whose Audio SSRC field is the "mc_ssrc", before it sends any Floor Request in that call, unless the 200 (OK)
+granted it by "mc_granted" (TS 24.380 clause 14.3.4, the server's mcptt.implicit_grant_in_answer): then the answer
+also has "mc_implicit_request" and "mc_ssrc", the offer had "mc_granted" (clause 14.3.1) in an initial INVITE (clause
+14.5), and no Floor Granted reaches the client before a Floor Request of its own (the answer is the grant).
 
-Usage: verify_implicit_floor.py capture.pcap --service sip:mcptt@DOMAIN --output result.json
+With --granted (a lab prepared with --grant-in-answer) at least the calls the scenario initiates with the floor free
+(IF-01, IF-04, IF-06, IF-07 and the chat creator of IF-08) are granted by "mc_granted"; without it none is.
+
+Usage: verify_implicit_floor.py capture.pcap --service sip:mcptt@DOMAIN [--granted] --output result.json
 Self-contained (no tshark); reuses the SIP reassembly of verify_private_call.py and the floor message decoding of
 verify_broadcast_call.py.
 
@@ -121,6 +127,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('capture', type=Path)
     parser.add_argument('--service', required=True)
+    parser.add_argument('--granted', action='store_true', help='the lab grants implicit floor requests by mc_granted')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     messages, seen = [], set()
@@ -223,6 +230,21 @@ def main():
         ),
     )
     check(
+        'a 200 (OK) has mc_granted only to an initial INVITE that offered it, with mc_implicit_request and mc_ssrc '
+        '(TS 24.380 clauses 14.3.1, 14.3.4, 14.3.6 and 14.5)',
+        all(
+            'mc_granted' not in floor_fmtp(r)
+            or (
+                m in initial
+                and 'mc_granted' in floor_fmtp(m)
+                and 'mc_implicit_request' in floor_fmtp(r)
+                and floor_fmtp(r).get('mc_ssrc')
+            )
+            for m in invites
+            if (r := final(m)) is not None
+        ),
+    )
+    check(
         'a rejoin INVITE has no mc_implicit_request (TS 24.380 clause 6.2.1 item 2)',
         bool(rejoins) and all('mc_implicit_request' not in floor_fmtp(m) for m in rejoins),
     )
@@ -235,14 +257,29 @@ def main():
         if response is None or endpoint is None:
             continue
         expected = floor_fmtp(response).get('mc_ssrc')
-        after = [packet for packet in floor if packet[0] >= response['time']]
+        by_answer = 'mc_granted' in floor_fmtp(response)
+        # The call's floor messages: up to its first BYE (a client's later calls reuse its floor endpoint).
+        end = next(
+            (
+                m['time']
+                for m in messages
+                if m['request'] and m['method'] == 'BYE' and m['call_id'] == message['call_id']
+                and m['time'] >= response['time']
+            ),
+            float('inf'),
+        )
+        after = [packet for packet in floor if response['time'] <= packet[0] <= end]
         first_grant = next((p for p in after if p[2] == endpoint and p[3] == GRANTED), None)
         first_request = next((p for p in after if p[1] == endpoint and p[3] == REQUEST), None)
         grants.append(
             dict(
                 endpoint=list(endpoint),
-                granted=first_grant is not None,
-                request_before_grant=first_request is not None
+                by_answer=by_answer,
+                floor_granted_before_request=first_grant is not None
+                and (first_request is None or first_grant[0] < first_request[0]),
+                granted=by_answer or first_grant is not None,
+                request_before_grant=not by_answer
+                and first_request is not None
                 and (first_grant is None or first_request[0] < first_grant[0]),
                 audio_ssrc=struct.unpack('!I', first_grant[4][AUDIO_SSRC][:4])[0]
                 if first_grant and len(first_grant[4].get(AUDIO_SSRC, b'')) >= 4
@@ -260,8 +297,19 @@ def main():
     check(
         'the Floor Granted assigns the mc_ssrc of the 200 (OK) (TS 24.380 clause 14.3.6)',
         all(
-            grant['mc_ssrc'] is None or grant['audio_ssrc'] == grant['mc_ssrc'] for grant in grants if grant['granted']
+            grant['mc_ssrc'] is None or grant['audio_ssrc'] == grant['mc_ssrc']
+            for grant in grants
+            if grant['granted'] and not grant['by_answer']
         ),
+    )
+    by_answer = sum(grant['by_answer'] for grant in grants)
+    check(
+        'with --granted at least five calls are granted by mc_granted, else none (TS 24.380 clause 14.3.4)',
+        by_answer >= 5 if args.granted else by_answer == 0,
+    )
+    check(
+        'a client granted by mc_granted gets no separate Floor Granted (TS 24.380 clause 14.3.4)',
+        not any(grant['by_answer'] and grant['floor_granted_before_request'] for grant in grants),
     )
 
     result = dict(
@@ -270,7 +318,11 @@ def main():
         checks=checks,
         failures=failures,
         observations=dict(
-            implicit_invites=len(originating), chat_joins=len(joiners), rejoins=len(rejoins), grants=grants
+            implicit_invites=len(originating),
+            chat_joins=len(joiners),
+            rejoins=len(rejoins),
+            granted_by_answer=by_answer,
+            grants=grants,
         ),
     )
     args.output.write_text(json.dumps(result, indent=2) + '\n')

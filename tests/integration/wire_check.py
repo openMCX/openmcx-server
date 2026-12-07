@@ -119,13 +119,19 @@ def scenario_verifiers(scenario, flags):
             [['verify_private_call.py', '--service', MCPTT], ['verify_media_feature_tags.py', '--service', MCPTT]],
         ),
         'broadcast_call_scenario': ('mcptt-server', [['verify_broadcast_call.py', '--service', MCPTT]]),
+        # TS 33.180 clauses 7.3.4 and 7.3.5: the broadcast hierarchy calls' SRTP and SRTCP, the GMKs in GKTP NOTIFYs.
+        'protected_broadcast_scenario': ('mcptt-server', [['verify_protected.py']]),
         'chat_call_scenario': (
             'mcptt-server',
             [['verify_chat_call.py', '--service', MCPTT, '--chat-group', 'sip:operations-chat@mcx.test']],
         ),
         'adhoc_call_scenario': (
             'mcptt-server',
-            [['verify_adhoc_call.py', '--service', MCPTT] + (['--protected'] if protected else [])],
+            [
+                ['verify_adhoc_call.py', '--service', MCPTT]
+                + (['--protected'] if protected else [])
+                + (['--auto-commencement'] if '--adhoc-auto-commencement' in flags else [])
+            ],
         ),
         'multicast_scenario': ('mcptt-server', [['verify_multicast.py', '{results}']]),
         'remote_group_call_scenario': (
@@ -133,7 +139,14 @@ def scenario_verifiers(scenario, flags):
             [['verify_remote_group_call.py', '--service', MCPTT, '--group', 'sip:operations@mcx.test']],
         ),
         'ambient_listening_scenario': ('mcptt-server', [['verify_ambient_listening.py', '--service', MCPTT]]),
-        'implicit_floor_scenario': ('mcptt-server', [['verify_implicit_floor.py', '--service', MCPTT]]),
+        # With --grant-in-answer the server grants by "mc_granted" in the 200 (OK) (TS 24.380 clause 14.3.4).
+        'implicit_floor_scenario': (
+            'mcptt-server',
+            [
+                ['verify_implicit_floor.py', '--service', MCPTT]
+                + (['--granted'] if '--grant-in-answer' in flags else [])
+            ],
+        ),
         'xml_key_scenario': (
             'mcptt-server',
             [
@@ -145,6 +158,16 @@ def scenario_verifiers(scenario, flags):
         ),
         'reinvite_ssrc_scenario': ('mcptt-server', [['verify_reinvite_ssrc.py']]),
         'held_rekey_scenario': ('mcptt-server', [['verify_held_rekey.py']]),
+        # TS 24.379 clause 7.2.2 step 3: every service authorisation, the renewals with a new CSK included, carries
+        # the CSK, and no protected content goes out clear or unsigned.
+        'csk_renewal_scenario': (
+            'mcptt-server',
+            [
+                ['verify_xml_keys.py', '--users', '4']
+                + (['--confidentiality'] if '--xml-protection' in flags else [])
+                + (['--integrity'] if '--integrity-protection' in flags else [])
+            ],
+        ),
         'first_to_answer_emergency_scenario': (
             'mcptt-server',
             [['verify_first_to_answer_emergency.py', '--service', MCPTT, '--emergency-priority', 'mcpttp.15']],
@@ -165,6 +188,11 @@ def scenario_verifiers(scenario, flags):
         ),
         'functional_alias_scenario': ('mcptt-server', [['verify_functional_alias.py', '--service', MCPTT]]),
         'regroup_scenario': ('mcptt-server', [['verify_regroup.py', '--service', MCPTT]]),
+        # TS 24.380 clause 6.3.4.8: 'G: Initialising' of the call on the temporary group of TG-05.
+        'temporary_group_scenario': (
+            'mcptt-server',
+            [['verify_temporary_group_floor.py', '--service', MCPTT, '--group', 'sip:operations-temp-1@mcx.test']],
+        ),
         'location_scenario': ('mcptt-server', [['verify_location.py', '--service', MCPTT]]),
         'protected_private_scenario': ('mcptt-server', [['verify_protected_private.py']]),
         'register_authorisation_scenario': (
@@ -178,6 +206,13 @@ def scenario_verifiers(scenario, flags):
         'mcdata_location_scenario': (
             'mcdata-server',
             [['verify_location.py', '--service', MCDATA, '--mcdata'] + (['--protected'] if protected else [])],
+        ),
+        # TS 24.484 clauses 6.3.13.2.3 and 6.3.13.3.2.4: the MCVideo and MCData servers' subscriptions to their service
+        # configuration documents at the MCPTT server, the SIP front of the CMS; each document changed once.
+        'service_config_scenario': (
+            'mcptt-server',
+            [['verify_service_config_subscription.py', '--service', MCPTT, '--server', MCVIDEO, '--server', MCDATA,
+              '--changes', '1']],
         ),
         'mcdata_sds_scenario': (
             'mcdata-server',
@@ -195,6 +230,10 @@ def scenario_verifiers(scenario, flags):
         ),
         'mcdata_protected_scenario': ('mcdata-server', [['verify_mcdata_protected.py', '--results', '{results}']]),
     }
+    # TS 24.282 clause 8.3.2: the affiliation of other MCData users (the MCPTT part of the scenario runs in a split
+    # lab, which is not captured).
+    if scenario == 'affiliation_other_scenario' and '--mcdata' in flags and not protected:
+        return 'mcdata-server', [['verify_mcdata_affiliation_other.py', '--service', MCDATA, '--results', '{results}']]
     # The MCVideo scenarios: verify_mcvideo.py checks what the MCVideo server sends in each, and that the scenario
     # produced the signalling it is about.
     expected = {

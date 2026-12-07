@@ -185,6 +185,8 @@ func mcdataProfileRights(user User) []profileRight {
 	add(policy.EmergencyPrivateCancel, "allow-cancel-private-emergency-call")
 	add(policy.Adhoc, "allow-adhoc-group-data-comn")
 	add(policy.AdhocParticipation, "allow-adhoc-group-data-comn-participation")
+	add(policy.RequestAffiliatedGroups, "allow-request-affiliated-groups")
+	add(policy.AffiliateOthers, "allow-request-to-affiliate-other-users")
 	return out
 }
 

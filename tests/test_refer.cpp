@@ -165,6 +165,12 @@ static void Rfc4538_7_TargetDialogAndReplaces() {
   expect(sent.to_tag == "ue1" && sent.from_tag == "srv2", "to-tag is the recipient's tag");
   expect(mcx::replaces_names(mcx::parse_replaces(mcx::replaces_value(sent)), dialog), "client matches its session");
   expect(!mcx::replaces_names(sent, {"abc@10.0.0.1", "srv2", "ue1"}), "the sender's own view does not match");
+  // TS 24.379 annex F.1.3 ad): the participating function names a target's session in a <replaces-header-value> (the
+  // client's own of clause 6.2.3.1.1 step 7a): from-tag the function's, to-tag the client's; read back as sent.
+  expect(mcx::replaces_header_value(sent) == "abc@10.0.0.1;srv2;ue1", "replaces-header-value of a session");
+  expect(mcx::parse_replaces_header_value(mcx::replaces_header_value(sent)) == sent, "replaces-header-value read back");
+  expect(mcx::replaces_names(mcx::parse_replaces_header_value(mcx::replaces_header_value(sent)), dialog),
+         "the client matches the Replaces made of it");
 }
 
 //------------------------------------------------------------------------------

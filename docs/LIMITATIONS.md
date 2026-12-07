@@ -9,7 +9,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 |---|---|
 | Off-network (ProSe/PC5), relays, isolated operation (IOPS) | Not in present edition: the procedures need direct radio (MCPTT §10.2, §10.3, §11.2; MCData §9.3) |
 | Interconnection, MC gateways and migration | Not in present edition |
-| Separate participating and controlling servers of different vendors | Not in present edition: the link between the two servers is OpenMCX-specific, a deviation from 3GPP to be fixed. Affiliation passes as one PUBLISH per user, not one per group (TS 24.379 §9.2.2.2.6, §9.2.2.3.3), and relayed requests carry the user's identity instead of the participating server's PSI (§6.3.2.1.3); MCVideo the same (TS 24.281). Because of the per-user PUBLISH, a de-affiliation forbidden by the group document for an activated functional alias (§9.2.2.3.3 step 10 a0) is refused only by a single server. With both servers OpenMCX, the split layout works |
+| Separate participating and controlling servers of different vendors | Not tested against another vendor's server. The link follows TS 24.379 (TS 24.281 for MCVideo) for affiliation, one PUBLISH per user and group (§9.2.2.2.6, §9.2.2.3.3, step 10 a0 included), and for the requests the participating server passes on, which assert its PSI with the user in `<mcptt-calling-user-id>` (§6.3.2.1.3). Deviations left: the controlling server sends its requests for a user served by a peer to the user's MC service ID as Request-URI, routed to that peer, not to the participating server's PSI (§10.1.1.4.1.1 step 2, §6.3.3.1.7 step 2, §6.3.3.1.11 step 4); it knows which peer serves a user only from that user's affiliations and requests it received (how is out of the scope of TS 24.379, §10.1.1.4.1.1 NOTE 4), so a user who has neither affiliated to a group it controls nor sent a request through it cannot be called from it; a regroup request from a controlling peer counts as a function's (§16.2.3.1) unless it names in `<mcptt-calling-user-id>` a user that peer serves; the affiliation status subscription between servers (§9.2.2.2.7) is not used; a location request copied between participating servers (§13.2.2A step 7 b) keeps the user's identity |
 | Interworking with LMR, GSM-R, PSTN and other non-3GPP systems | Not in present edition |
 | FRMCS (railway) extensions | Not in present edition |
 | MBS and eMBMS delivery | Over pre-activated MBMS bearers emulated on the IP network (no BM-SC, no MB2, no radio): bearer announcement, listening status reports and MBMS subchannel control (TS 24.379 clause 14, TS 24.380 clause 10) for MCPTT and MCVideo group calls with the Linux client, over EPS MBMS bearers and 5G MBS sessions (TS 24.379 clause 14B): floor and transmission control over the subchannel, MSCCK and MuSiK, suspension and de-announcement, group dynamic data. Not covered: MB2/BM-SC or 5G MBSF interfaces, ROHC, FEC, IPv6, split servers, eMBMS/MBS co-existence in one announcement ([tests](../tests/mcptt/MULTICAST_TEST.md)) |
@@ -89,12 +89,12 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   TrK for each MC service user (clause 5.3.2: "for public safety users the TrK shall be used"). The MC servers and the GMS reach the other servers directly, not through the proxy with
   X-3GPP-Asserted-Identity (TS 24.482 annex A.2.1.3).
 - **CSK key download** (TS 24.379 and TS 24.281 clauses 7.3.7 and 7.2.5, TS 33.180 clauses 5.8 and 9.2.1.4). The
-  MCPTT and MCVideo servers send it only on the operator command `csk-download <MC service ID>` (the specifications
-  give no renewal period); the MCData server does not send it, because TS 24.282 clause 7.3.7 step 5 requires the
-  MCData signalling algorithm in the MIKEY message and no specification defines where or how it is coded (spec
-  defect, reported). The Linux client accepts it for all three services, but not with identity hiding (an IDRi of
-  type UID, clause 7.2.5 step 1 b)), and keeps DP_AES_128_GCM for MCData signalling (step 1 f), same defect). The
-  Android client does not accept it.
+  MCPTT and MCVideo servers send it on the operator command `csk-download <MC service ID>` and to renew a CSK before
+  its Expiry time (see "Key expiry and CSK renewal"); the MCData server does not send it, because TS 24.282 clause
+  7.3.7 step 5 requires the MCData signalling algorithm in the MIKEY message and no specification defines where or how
+  it is coded (spec defect, reported). The Linux client accepts it for all three services, but not with identity hiding
+  (an IDRi of type UID, clause 7.2.5 step 1 b)), and keeps DP_AES_128_GCM for MCData signalling (step 1 f), same
+  defect). The Android client accepts it for MCPTT and MCVideo, but not with identity hiding.
 - **XML content under an unknown XPK-ID** (spec defects, reported). A received SIP request whose signatures or
   encrypted XML elements name an XPK-ID (ds:KeyName) the receiver does not hold is refused with 403 and warning 139 or
   140 by the MC servers and the Linux and Android clients: the XPK of TS 24.379 clause 6.6.3.4.2 step 4 cannot be
@@ -126,23 +126,44 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   request would need the expired CSK, the SIP engine's local error handling answers 500 (no response is specified)
   and no XML goes out. Call handling is unchanged: a private
   call whose PCK expires stays up without media; what a call should do then is not defined by the specifications
-  (reported). The renewal of a CSK before its Expiry time, the end of the identity key period, is not implemented
-  yet: TS 33.180 clauses 9.2.1.2 and 9.2.1.4 define it (the MC server's key download, sent by OpenMCX on the operator
-  command `csk-download` only), and the Linux client's service authorisation PUBLISH carries the CSK only the first
-  time (TS 24.379 clause 7.2.2 item 3 asks for it in each). Until then a client with XML protection loses its service
-  authorisation at the next token renewal after the end of its identity key period.
+  (reported). CSK renewal (TS 33.180 clauses 9.2.1.2 and 9.2.1.4; see the [feature list](FEATURES.md)) works for MCPTT
+  and MCVideo, with these deviations: the specifications give no renewal time, so the server's lead
+  (`security.csk_renewal_lead_s`, 600 s), the clients' own renewal 30 s before the Expiry time and a CSK's Expiry
+  time at the end of its maker's identity key period (annex E.6.10 ties it to no period) are OpenMCX's choices; a CSK a
+  key download replaces is kept, receive-only and within its Expiry time, for the server's requests already protected
+  under it (clause 9.2.1.4 says to discard it); nothing orders a key download against an authorisation renewal the
+  client sends at the same moment (each side takes the key it saw last; both end on the same key in practice); floor and
+  transmission control packets in flight under the old CSK when the key changes are dropped. Not done: MCData (no MCData
+  key download, above, and no new MCData CSK in each MCData authorisation), so a client with MCData signalling or XML
+  protection still loses its MCData service authorisation at the next token renewal after the end of its identity key
+  period.
 - **MCData between servers.** The MCData server has no XML protection towards other MCData servers
   (`<protection-between-mcdata-servers>` is read but not applied).
-- **CRLs.** Certificates are checked against the CRLs of the configured file (`tls.crl_file`) only; CRLs are not
-  retrieved from the distribution point a certificate names (TS 33.310 clauses 6.1a and 7.1, to be implemented; its
-  fetch timeout, maximum size and cache bound are not chosen yet).
+- **CRLs.** CRLs are retrieved from the CRL distribution point a certificate names (TS 33.310 clauses 6.3.1, 7.1 and
+  7.6; see the [feature list](FEATURES.md)), with these deviations and choices. Only http URIs are fetched: LDAP, "the
+  primary method" of clause 6.1a, is not supported, so a certificate whose distribution points are all LDAP fails the
+  handshake (no valid CRL can be had); OCSP (clause 6.1b, "should") is not supported either. A certificate without a
+  distribution point is accepted unchecked unless a CRL file is configured (clause 6.1.3a makes the extension mandatory
+  for TLS entity certificates; clause 6.3.1 refuses an empty one only for NEs and SEGs). The limits are OpenMCX's
+  choices, fixed in the code (`mcx::CrlRetrievalLimits`, Go `DefaultCRLRetrievalLimits`), not configuration keys: a
+  fetch is given 5 s in all, a CRL at most 1 MiB, the cache 32 distribution points (least recently used evicted); a
+  CRL is used until its nextUpdate but fetched again after an hour, so a newly revoked certificate is refused within
+  the hour, and a failed refetch keeps the cached CRL while it is valid; a CRL without nextUpdate is refused (RFC 5280
+  section 5.1.2.5). A distribution point that cannot be reached, with no valid cached CRL, fails the handshake (clause
+  7.6, "treat this as an error"); it is not asked again for 30 s. The fetch blocks the handshake (the SIP engine's
+  thread for SIP TLS) for at most the 5 s. There is no switch to turn retrieval off. The SIP core (Kamailio) does not
+  retrieve CRLs: it reads the Credential Service's CRL file on a shared volume (`crl` of its `tls.cfg`), and the Go
+  services check only their TLS clients' peers (they ask for no client certificate); the MCPTT-2 Diameter TLS of freeDiameter (GnuTLS) does not check CRLs. The Linux client's SIP TLS does
+  not read `tls.crl_file` (only its HTTPS client does); the Android client does not retrieve CRLs.
 - **Push and pull of video (protected).** The PCK of an MCVideo push or pull is encrypted to the MCVideo server's PSI:
   TS 33.180 clauses 7.2.7.2 and 7.2.8.2 name "the identity of the MCVideo server" without defining it (reported).
-- **GMKs of other groups (Linux client).** The client holds the GMKs of its selected group, its monitored groups and the
-  preconfigured groups of the regroups it was told of (TS 33.180 clauses 7.3.11 and 7.3.12), and keys each call with
-  its group's GMK. Not done yet: a protected broadcast hierarchy call on a broadcast group that is none of these (TS
-  33.180 clauses 7.3.4 and 7.3.5, the broadcast group's own GMK) is refused with 488, as the client learns of the
-  broadcast group only from the call; the MCVideo part of the client keys its calls with its selected group's GMK only.
+- **GMK of a broadcast hierarchy group (clients).** A client learns of a group-broadcast or user-broadcast group only
+  from the hierarchy call's invitation (no client-side document names the hierarchies its groups belong to), so it
+  subscribes to the broadcast group's GKTP then (TS 33.180 clauses 7.3.4 and 7.3.5): the first call on the group is
+  answered after that subscription's NOTIFY (183 meanwhile), keeps the subscription for later calls, and is refused with
+  488 when the GMS refuses it or no GMK comes within 10 s. Not done: the Android app does not key a protected call on a
+  regroup with its preconfigured group's GMK (TS 33.180 clauses 7.3.11 and 7.3.12): it waits for the regroup's own
+  GMK, which it does not subscribe to, and refuses the call.
 - **SIP core access.** TS 33.180 clause 6.2.1 requires IMS AKA (TS 33.203) for SIP core access, also with a SIP core
   that is not an IMS, and TS 33.203 annexes N.1 and O.1.1 exclude SIP digest and TLS access security on access networks
   defined by 3GPP. OpenMCX chooses the scheme per private user identity, as the HSS stores it (TS 29.228 clause 6.3.1
@@ -265,31 +286,62 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 
 ### MCPTT
 
-- **Affiliation of other users** (MCPTT and MCVideo; TS 24.379 clauses 9.2.2.2.3, 9.2.2.2.4, 9.2.2.2.8 to 9.2.2.2.10).
-  A user's affiliation status may have several subscriptions, and another user's status, the request in negotiated
-  mode and the PUBLISH of mandatory mode are passed on. The authorisations are the user profile's
+- **Affiliation of other users** (MCPTT and MCVideo: TS 24.379 clauses 9.2.2.2.3, 9.2.2.2.4, 9.2.2.2.8 to 9.2.2.2.10;
+  MCData: TS 24.282 clauses 8.3.2.3, 8.3.2.4, 8.3.2.8 to 8.3.2.10). The authorisations are the user profile's
   `<allow-request-affiliated-groups>` or `<allow-request-to-affiliate-other-users>` for a subscription (clause
-  9.2.2.2.4 step 4 names no element; own reading), and `<allow-request-to-affiliate-other-users>` for negotiated mode
-  and for mandatory mode (clause 9.2.2.2.3 step 4 names no element either; own reading; others get 403). In mandatory
-  mode the PIDF must name the target and its client (else 403, where step 9 answers 200 and ignores it), and the
-  target's entity tag is kept, so that its client's next PUBLISH with SIP-If-Match still matches (local choice). Lab
-  affiliation-other-split checks the mandatory mode for MCPTT, on one server and passed on (MCVideo not in a lab). Not
-  done: both procedures in MCData (TS 24.282 clause 8.3.2), where a PUBLISH or SUBSCRIBE naming another MC service ID
-  is still refused with 403. TS 24.379 has no originating procedure for the negotiated-mode MESSAGE, so it is passed
-  on as clause 9.2.2.2.9 passes on a PUBLISH. Its From header is the server's; the requester is in
-  `<mcptt-calling-user-id>`. Another server is found by peer registration, or else the controlling server of a
-  participating-only server (clause 9.2.2.2.10 NOTE 4). A subscription is granted at most 3600 s.
-- **Private calls.** The forwarding settings MESSAGE and warning 174 are not implemented;
-  forwarding is manual only. A Priv-Answer-Mode "Manual" (the commencement mode a forwarded or transferred call
-  carries on, TS 24.379 §11.1.1.2.1.1 steps 14A a) and 14C a)) is not passed on (§11.1.1.3.1.1 step 18 a)); without
-  an Answer-Mode the INVITE to the called user then has Answer-Mode "Manual" instead, so that the called user's own
-  automatic Answer-Mode Indication does not answer the call (§6.3.2.2.5.2 step 5). This is the outcome the terminating
-  procedure gives a Priv-Answer-Mode "Manual" (§11.1.1.3.2 step 13 c): manual commencement); step 18 a) alone would let
-  the target's own Answer-Mode Indication decide (step 12 b)). A call forwarded or transferred from a manual call rings
-  the target (tests/integration/private_services_scenario.py PS-08 and PS-11 answer it there). Of the caller's
-  application/vnd.3gpp.mcptt-info+xml (§6.3.3.1.2 step 11) the INVITE to the called user carries the transfer and
-  forwarding indications (`<call-transfer-ind>`, `<call-forwarding-ind>`, `<forwarding-sequence-number>` and the
-  forwarding details) and the `<forwarding-immediate-list>` and `<forwarding-other-list>` (§11.1.1.2.1.1 14C) e) ii)).
+  9.2.2.2.4 step 4, TS 24.282 clause 8.3.2.4 step 4, names no element; own reading), and
+  `<allow-request-to-affiliate-other-users>` for negotiated mode and for mandatory mode (clause 9.2.2.2.3 step 4, TS
+  24.282 clause 8.3.2.3 step 4, names no element either; own reading; others get 403). MCData reads them from the
+  MCData user profile (TS 24.484 tables 10.3.2.7-5 and 10.3.2.7-6; `request_affiliated_groups` and `affiliate_others`
+  in the user's `mcdata` section of the site file), not from the MCPTT profile. In mandatory mode the PIDF must name
+  the target and its client (else 403, where step 9 answers 200 and ignores it), and the target's entity tag is kept,
+  so that its client's next PUBLISH with SIP-If-Match still matches (local choice). Lab affiliation-other-split checks
+  the mandatory mode for MCPTT, on one server and passed on (MCVideo not in a lab); lab affiliation-other-mcdata the
+  three MCData procedures (wire verifier over TCP). Neither TS 24.379 nor TS 24.282 has an originating procedure for
+  the negotiated-mode MESSAGE, so it is passed on as clause 9.2.2.2.9 (TS 24.282 clause 8.3.2.9) passes on a PUBLISH.
+  Its From header is the server's; the requester is in `<mcptt-calling-user-id>` (`<mcdata-calling-user-id>`).
+  Another MCPTT or MCVideo server is found by peer registration, or else the controlling server of a
+  participating-only server (clause 9.2.2.2.10 NOTE 4). The MCData server serves every MCData user of the system (no
+  separate participating servers), so the forwarding of TS 24.282 clauses 8.3.2.9 and 8.3.2.10 has no other server to
+  go to: a target that is not service authorised is answered 404, as an MCPTT target no server serves. A subscription
+  to another user's status is granted at most 3600 s. MCData: a user's own client keeps one affiliation status
+  subscription (a new one replaces it, granted the 4294967295 s that clause 8.2.3 asks for); the subscriptions of other
+  users are as many as are made.
+- **Private calls.** Call forwarding follows the called user's profile settings (see the [feature list](FEATURES.md)),
+  with these limits. `<max-immediate-forwardings>` is 1 when the site sets none (a local choice), and a call whose
+  client sends no `<forwarding-immediate-list>` or `<forwarding-other-list>` is not limited. At TNP1 expiry with warning
+  174 (§6.3.2.5 step 1, which skips the CANCEL of step 2) the invitation to the called user is cancelled all the same,
+  as the call has ended. The forwarding SIP MESSAGE of §6.3.2.6 and the controlling function's handling of it
+  (§11.1.9.4) are one step on this combined server; a functional alias target is resolved to a user of the server's
+  choosing among those that have activated it, other than the caller and the called user (§11.1.9.4 8) b) iii)), and an
+  alias nobody else has activated ends the forwarding after the 480/175 (8) b) i)). The forwarding decision is taken by
+  the server that controls the call, from the called user's profile at the CMS, also when another server serves the
+  called user. TS 24.379 has no procedure by which a client changes its forwarding settings: they change only through
+  the CMS (an uploaded user profile document, TS 24.484 §6.3.4.3). The site file keys of before the profile settings,
+  `forward_immediate` and `forward_no_answer`, are refused at start-up. A Priv-Answer-Mode "Manual" (the commencement
+  mode a forwarded or transferred call carries on, TS 24.379 §11.1.1.2.1.1 steps 14A a) and 14C a)) is not passed on
+  (§11.1.1.3.1.1 step 18 a)); without an Answer-Mode the INVITE to the called user then has Answer-Mode "Manual"
+  instead, so that the called user's own automatic Answer-Mode Indication does not answer the call (§6.3.2.2.5.2 step
+  5). This is the outcome the terminating procedure gives a Priv-Answer-Mode "Manual" (§11.1.1.3.2 step 13 c): manual
+  commencement); step 18 a) alone would let the target's own Answer-Mode Indication decide (step 12 b)). A call
+  forwarded or transferred from a manual call rings the target (tests/integration/private_services_scenario.py PS-08 and
+  PS-11 answer it there). Of the caller's application/vnd.3gpp.mcptt-info+xml (§6.3.3.1.2 step 11) the INVITE to the
+  called user carries the transfer and forwarding indications (`<call-transfer-ind>`, `<call-forwarding-ind>`,
+  `<forwarding-sequence-number>` and the forwarding details) and the `<forwarding-immediate-list>` and
+  `<forwarding-other-list>` (§11.1.1.2.1.1 14C) e) ii)).
+- **Announced private call transfer over pre-established sessions** (spec gaps). TS 24.379 §11.1.8.2.3 step 2 b)
+  reads the target's `<replaces-header-value>` from "the 200 (OK) response received for the MCPTT call", which over a
+  pre-established session does not exist on either side. A target offered the call by Connect (§6.3.2.2.5.3) never
+  sees the `<transfer-announced-ind>`, so this server, answering for it, names the session's dialog itself, as the
+  client would by §6.2.3.1.1 step 7a) ("Call-ID;from-tag;to-tag", the from-tag this server's); a target offered it by
+  re-INVITE in the session's dialog names that dialog in its own 200 (OK). A requester whose announcing call goes over
+  its own session gets the value in the REFER's 200 (OK), which for a call with `<transfer-announced-ind>` waits for
+  the controlling function's answer, as §11.1.1.3.1.2 step 15 has it only for a call to a functional alias; a target
+  that answers that call after the REFER's transaction timeout (Timer F, 32 s) leaves the requester without it. A
+  Replaces naming a target's session replaces the call over that session; the call with Replaces always reaches the
+  target as an INVITE, never over another free session of the target. The Linux client, as a target, refuses such an
+  INVITE (486, its session in use) and, as a requester, does not read the REFER's 200 (OK) for the value, so the lab
+  coverage is the Android app's (android/tests/scenarios.py S90 and S91).
 - **Group call being released.** A request for a group whose call this server is releasing (every remaining dialog
   ended by its BYE, the answers outstanding) creates a new call (TS 24.379 §10.1.1.4.2 steps 9 and 14); the new call
   invites the members still in the old one once they are out of it, or after 5 s, as a broadcast does for the calls it
@@ -299,9 +351,8 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   Answer-Mode Indication of its last poc-settings PUBLISH says (TS 24.379 §10.1.1.3.2 and §17.3.2.1.2 steps 7 and 8,
   §6.3.2.2.5.2 step 8, §6.3.2.2.6.2 step 5), sent as an Answer-Mode header field. Only a member whose client has
   published no service settings (an authorisation by REGISTER) gets the call policy's `answer_mode` (default `Auto`)
-  instead of the 480 with warning 146 of step 3; the local-policy automatic commencement of §17.3.2.1.2 step 7 ii is
-  not offered. A member served by a peer server gets no Answer-Mode: that server's terminating function adds its own
-  (§6.3.3.1.2 step 10).
+  instead of the 480 with warning 146 of step 3. A member served by a peer server gets no Answer-Mode: that server's
+  terminating function adds its own (§6.3.3.1.2 step 10).
 - **Broadcast group calls.** Group-broadcast and user-broadcast hierarchies are a project profile, because TS 24.379
   §4.12 defines no procedure for them.
 - **Ad hoc group calls.** End-to-end security (TS 24.379 §17.4.2.2 step 11, TS 24.281 §22.4.2.2) uses one of the
@@ -317,28 +368,44 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 - **Functional aliases.** Activations last until the user deactivates them: TS 24.379 §9A.2.2.2.3 step 5 and
   §9A.2.2.3.3 step 3 fix their Expires at 4294967295 s, and the automatic deactivation of §9A.2.2.3.6 (by an
   administrator, or on expiry of the alias association) has triggers outside the standard, which the server does not
-  provide. The alias-to-alias call policy (warnings 171 and 172, TS 24.379
-  §11.1.1.3.1.1 step 13, §11.1.1.3.2 step 10) applies to MCPTT private and first-to-answer calls made with a
-  functional alias; its lists (`<ListOfAllowedFAsToCall>`, `<ListOfAllowedFAsToBeCalledFrom>`) are configured per
-  alias (`functional_aliases[].allowed_to_call`, `allowed_called_from`), the same for every user of the alias, where
-  TS 24.484 allows them per user profile entry; both checks are made at the server of the caller. Not done for MCVideo.
-  On separate participating and controlling servers, a user can follow its own aliases but not the users
-  of an alias (TS 24.379 clause 9A.2.2.2.10).
+  provide. The lists of the alias-to-alias call policy (`<ListOfAllowedFAsToCall>`,
+  `<ListOfAllowedFAsToBeCalledFrom>`, warnings 171 and 172) are configured per alias
+  (`functional_aliases[].allowed_to_call`, `allowed_called_from`), the same for every user of the alias, where
+  TS 24.484 allows them per user profile entry; both checks are made at the server of the caller, also the 172 that
+  TS 24.379 §11.1.1.3.2 step 10 (TS 24.281 §10.2.2.3.2 step 6B) places at the terminating participating function.
+  The subscription to the users of an alias is authorised at the server owning the alias by the local policy of
+  TS 24.379 §9A.2.2.3.4 step 5: the users that may activate the alias; the application/simple-filter+xml body of the
+  client's SUBSCRIBE (§9A.2.1.3 step 2b) is passed on but not required. TS 24.281 §20.2.2.2.10 step 3 names the users
+  of the alias by the resolution procedure of §20.2.2.2.8 and gives no SUBSCRIBE to the owning server; the MCVideo
+  server passes the subscription on as TS 24.379 §9A.2.2.2.10 does.
 - **Temporary groups** formed by the GMS (TS 24.481 6.3.14) are applied as group regroups; merging ongoing calls of the
   constituent groups is not implemented.
-- **Implicit floor request.** The MCPTT server accepts it in the answer to an initial INVITE that initiates a call
-  (TS 24.380 clause 14.3.5) and grants the floor with Floor Granted; it never grants by `mc_granted` in the 200 (OK),
-  which is optional (clause 14.3.4). The re-INVITE of an upgrade to an emergency group or private call or to an
-  imminent peril group call with `mc_implicit_request` (TS 24.379 clause 6.4), on demand or in a pre-established
-  session's dialog, is answered with `mc_implicit_request` and `mc_ssrc` (TS 24.380 clauses 14.3.5 and 14.3.6; over a
-  session in the session's SDP) and processed once answered (clauses 6.3.4.3.6 and 6.3.4.4.12): Floor Deny cause #3
-  when the requester is alone with an idle floor, Floor Granted otherwise, and with another participant talking a
-  Floor Revoke cause #4 and the request in front of the queue. That pre-emption follows the requester's emergency or
-  imminent peril level (local policy, as for a Floor Request): a talker of the same or a higher level (an emergency
-  talker against an imminent peril upgrade, or another emergency talker) is not revoked, and the request is queued or
-  denied as a Floor Request would be. Fixed: such an upgrade used to be answered without `mc_implicit_request` and the
-  floor was not granted (the client reported the implicit floor request not accepted). Not done yet: the 'G: Initialising' state of a temporary group session (TS 24.380 clause 6.3.4.8), so the
-  initiator of a call on a temporary group is granted as in any other call.
+- **Implicit floor request.** The MCPTT server accepts it in the answer to an initial INVITE that initiates a call (TS
+  24.380 clause 14.3.5) and grants the floor with Floor Granted, or by `mc_granted` in the 200 (OK) (clause 14.3.4,
+  `mcptt.implicit_grant_in_answer`, off by default). That grant is made as the 200 (OK) is sent, not when the session is
+  established by the ACK (clause 6.3.5.2.2, own reading: the answer must say whether it grants), and only when the floor
+  is free then; a request into a call with a talker is queued or answered with Floor Taken once the leg is active, as
+  without the option. Not run in a lab: the grant by `mc_granted` through separate participating and controlling servers
+  (the participating function passes the answer's SDP on unchanged). The re-INVITE of an upgrade to an emergency group
+  or private call or to an imminent peril group call with `mc_implicit_request` (TS 24.379 clause 6.4), on demand or in
+  a pre-established session's dialog, is answered with `mc_implicit_request` and `mc_ssrc` (TS 24.380 clauses 14.3.5 and
+  14.3.6; over a session in the session's SDP) and processed once answered (clauses 6.3.4.3.6 and 6.3.4.4.12): Floor
+  Deny cause #3 when the requester is alone with an idle floor, Floor Granted otherwise, and with another participant
+  talking a Floor Revoke cause #4 and the request in front of the queue. That pre-emption follows the requester's
+  emergency or imminent peril level (local policy, as for a Floor Request): a talker of the same or a higher level (an
+  emergency talker against an imminent peril upgrade, or another emergency talker) is not revoked, and the request is
+  queued or denied as a Floor Request would be. Fixed: such an upgrade used to be answered without `mc_implicit_request`
+  and the floor was not granted (the client reported the implicit floor request not accepted).
+- **'G: Initialising' of a temporary group session** (TS 24.380 clause 6.3.4.8; see the [feature list](FEATURES.md)).
+  Deviations: this server invites the constituent groups' members itself instead of sending an INVITE to each
+  constituent group's non-controlling MCPTT function (TS 24.379 clause 10.1.2.4.1.1A, see Temporary groups above), so a
+  constituent group's "final SIP response" is the final response to every invitation sent for its members while the
+  state lasts, also for the constituent groups this server controls. A client's T101 (Floor Request) may run out while
+  the state lasts (the state relies on the SIP timers, clause 6.3.4.8.1); its implicit floor request is then given up by
+  the client and the grant is ignored. Not done: floor requests from constituent groups (the SIP INFO request with an
+  `application/vnd.3gpp.mcptt-floor-request+xml` body of TS 24.379 clauses 6.3.4.1.3 and 10.1.2.4.1.1A, which needs the
+  non-controlling function role), so steps 1 and 2 of clause 6.3.4.8.4 are covered by the floor arbitration's unit tests
+  only; "dual" floor requests (no dual floor control, clause 6.3.6); the Track Info of a cached request.
 
 ### MCData
 
@@ -398,10 +465,27 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 - **Documents.** The GMS and CMS validate every group and profile document they accept against the full 3GPP and OMA
   schemas, but enforce a documented subset: the `<ruleset>` actions and lists of the user profiles and the group
   elements the services act on.
-- **Service configuration at the servers.** The MC servers read their service configuration document (the
-  Resource-Priority values and the XML signalling protection of `<signalling-protection>` and
-  `<protection-between-*-servers>`) from the CMS's internal view, not by subscribing to it and retrieving it as TS
-  24.484 clauses 6.3.x specify for an MC server. A deviation, to be fixed.
+- **Service configuration at the servers.** The MCVideo and MCData servers subscribe to their service configuration
+  documents and retrieve them as TS 24.484 clauses 6.3.13.2.3 and 6.3.3.2.3 specify; these deviations remain:
+  - The MCPTT server is the SIP front of the CMS (it answers the servers' subscriptions, clause 6.3.13.3.2.4), so it
+    does not send itself a SUBSCRIBE (the SIP engine would hold both ends of one dialog): without `mcptt.cms_psi` it
+    retrieves its document every `mcptt.configuration_poll_ms` (5 s), conditional on the entity tag of the last
+    retrieval. A server without `<service>.cms_psi`, or whose subscription is refused or ended, does the same.
+  - The SIP front learns of a change by polling the CMS's entity tag on the internal interface, as for the clients'
+    subscriptions ([developer guide](DEVELOPER_GUIDE.md), "No push from the common services"); a change is notified
+    within `mcptt.configuration_poll_ms`.
+  - The CMS's authorized MCS server list (clause 6.2.4.1) is, for SIP, the MCPTT server's `mcptt.mcs_servers`, the
+    list it also keeps as the GMS's SIP front (TS 24.481 clause 6.2.5.1); for HTTP, the holders of the servers' client
+    credentials (HTTP Basic, as on the internal interface), not an identity of TS 24.482 annex A.
+  - The re-SUBSCRIBE that refreshes the subscription goes in its dialog without a Contact of its own (the engine keeps
+    the dialog's), so the g.3gpp.icsi-ref of clause 6.3.13.2.3 item b) is that of the initial SUBSCRIBE.
+  - A change applies from the next request: Resource-Priority values, signalling protection and MCData file
+    availability at once; the MCPTT floor control values (T1, T3, T7, T8, T20, C7, C20, T2 and the queue) to the calls
+    set up after it, a call in progress keeping those it started with.
+  - The `<mc-org>` of an emergency alert is the originator's `<MissionCriticalOrganization>` as the CMS's internal
+    interface gives it with the user profile (it is no part of the service configuration document).
+  - A replaced service configuration document (clause 6.3.4.3) is kept in the CMS's data directory and served until
+    the directory is cleared; a later change of the site's `service_config` does not supersede it.
 - **CMS subscription proxy PSI** (spec gap). TS 24.484 clause 6.3.13.2.2 step b) 2) sends the configuration management
   SUBSCRIBE to "the configured public service identity for performing subscription proxy function of the CMS", but no
   configuration item for that PSI is defined (TS 24.483 has no CMS counterpart of GMSURI; `<cms>` of TS 24.484 clause
@@ -445,10 +529,13 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 - **Linux client** (`mcx-client`). It reads and writes speech as WAV files, with no microphone or speaker interface;
   the Android app and the dispatcher position have one.
 - **Android app.** A debug build, run on real phones over Wi-Fi (tutorials 1 and 2), not yet over a 4G or 5G radio.
-  Not supported: the MCPTT conference subscription, the ad hoc group call states of TS 24.379 annex G (G.14 to
-  G.20), and an announced transfer to a target already in a call or over a pre-established session. Supported, as in
-  the Linux client: MCPTT
-  and MCVideo media and transmission control protection (PCK, GMK, CSK), XML signalling protection (confidentiality
+  Not supported: the MCPTT conference subscription. The app tracks the ad hoc states of TS 24.379 annex G per ad hoc
+  group call (MEAG, MEAGC, MIAG and MIAGC, G.15, G.16, G.18 and G.19; G.14 and G.17 are the controlling function's
+  in-progress states, of which MEAG and MIAG are the app's view) and the MCPTT ad hoc alert state AH-MEA (G.20); they
+  drive the emergency and imminent peril INVITE and REFER contents, the release and the MCPTT emergency state. It does
+  not send the G.20 emergency group call with `<adhoc-alert-ind>`, and keeps no ad hoc alert state for MCData or
+  MCVideo. The announced transfer to a user the requester is already in a call with (TS 24.379 §11.1.8.2.3 step 3, by
+  re-INVITE) is in the app, not in the Linux client. Supported, as in the Linux client: MCPTT and MCVideo media and transmission control protection (PCK, GMK, CSK), XML signalling protection (confidentiality
   and integrity under the CSK of each service, enabled by the service configuration document; an absent element
   enables it), and MCData signalling and payload protection (PCK one-to-one, GMK group, one-to-one files, signed
   payloads). The app does not start a service whose service configuration document it could not read, or that

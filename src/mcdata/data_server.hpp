@@ -35,6 +35,7 @@
 // Shared with the MCPTT and MCVideo servers: Expires and percent-encoding parsing, and the service parts.
 #include "../server/request_values.hpp"
 #include "media_rules.hpp"
+#include "parts/affiliation_subscriptions.hpp"
 #include "parts/alias_registry.hpp"
 #include "parts/common_services.hpp"
 #include "parts/counters.hpp"
@@ -42,6 +43,7 @@
 #include "parts/message_parts.hpp"
 #include "parts/program.hpp"
 #include "parts/served_users.hpp"
+#include "parts/service_config_client.hpp"
 #include "parts/settings_subscriptions.hpp"
 #include "parts/task_queue.hpp"
 
@@ -118,7 +120,7 @@ class DataServer {
   unsigned xml_encrypted_ = 0, xml_decrypted_ = 0, xml_refused_ = 0;
 
   // TS 24.282 clauses 6.5.2.3.2 and 6.5.3.3.2: the signalling protection of the MCData service configuration document
-  // ("set to "true" or no [...] element is present"); nothing until it has been read (service_protection_of).
+  // ("set to "true" or no [...] element is present"); nothing until it has been read (service_config_client_).
   std::optional<ServiceProtection> signalling_protection_;
 
   // The requirements alone (TS 24.282 clause 6.5.2.3.2): without the client's CSK a message they apply to is not sent
@@ -455,10 +457,18 @@ class DataServer {
   Json file_distribution() const { return cfg_.at("mcdata").value("fd", Json::object()); }
 
   // TS 24.282 clauses 6.3.7.1.4 and 10.2.4.4.2 with TS 24.484 clause 10.4: the values of the MCData service
-  // configuration document from the CMS, refreshed every 30 seconds.
+  // configuration document (service_config_values), as the server subscribes to it and retrieves it (TS 24.484
+  // clauses 6.3.13.2.3 and 6.3.3.2.3, parts/service_config_client.hpp); the last known values stay while the CMS
+  // cannot be reached.
   Json service_config_ = Json::object();
-  std::uint64_t service_config_at_ = 0;
-  void refresh_service_config(std::uint64_t now);
+  ServiceConfigClient service_config_client_{
+      sip_, http_, cfg_, mcdata_service,
+      ServiceConfigClient::Callbacks{[this](std::function<void()> task) { pending_.push_back(std::move(task)); },
+                                     [](const std::string &kind, const Json &detail) { event(kind, detail); },
+                                     [this](Json values, const ServiceProtection &protection) {
+                                       service_config_ = std::move(values);
+                                       signalling_protection_ = protection;
+                                     }}};
 
   void count(const char *name) { counters_.add(name); }
 
@@ -588,6 +598,34 @@ class DataServer {
   void schedule_notify(const User &served, const std::string &publication = {});
 
   SipResponse affiliation_subscribe(const SipMessage &request, User &subscriber);
+
+  // ---- The affiliation of other users (affiliation_others.cpp): TS 24.282 clauses 8.3.2.3 to 8.3.2.5, 8.3.2.8 to
+  // 8.3.2.10 ----
+  // TS 24.282 clauses 8.3.2.4 and 8.3.2.5 with RFC 6665 section 4.2: the subscriptions of authorised users to the
+  // affiliation status of another user served here, by dialog (the user's own client keeps its own subscription,
+  // ServedUser::subscription); each lasts at most affiliation_subscription_max_s.
+  AffiliationSubscriptions other_affiliation_subscriptions_;
+  std::uint64_t affiliation_next_check_ = 0;
+  // TS 24.484 tables 10.3.2.7-5 and 10.3.2.7-6: the user's MCData rights ({} without a profile).
+  Json mcdata_rights(const std::string &id);
+  // TS 24.282 clause 8.3.2.4 for another MCData ID than the subscriber's, and clause 8.3.2.10 (no other server).
+  SipResponse other_affiliation_subscribe(const SipMessage &request, const User &subscriber, const std::string &served);
+  // RFC 6665 section 4.2.1.2: a SUBSCRIBE in the dialog of such a subscription; false for any other dialog.
+  bool other_affiliation_resubscribe(const SipMessage &request, SipResponse &response);
+  // TS 24.282 clause 8.3.2.5: one NOTIFY of the served user's affiliation status, protected for `recipient` (the
+  // public user identity of the subscriber's client).
+  void send_affiliation_notify(const std::string &dialog, const User &served, const std::string &recipient,
+                               const std::string &publication, const std::string &state);
+  // RFC 6665 section 4.2.2: the subscriptions a user holds to others' status end with its binding.
+  void end_other_affiliation_subscriptions(const User &user);
+  // RFC 6665 section 4.2.2: the subscriptions whose duration is over end.
+  void affiliation_subscription_tick(std::uint64_t now);
+  // TS 24.282 clause 8.3.2.3 steps 1 to 4 (clause 8.3.2.9): the served user a PUBLISH of `sender` changes (the sender
+  // itself, or an authorised sender's target), or the refusal.
+  std::optional<SipResponse> affiliation_target(const mcdata::Info &info, User &sender, User *&served);
+  // TS 24.282 clause 8.3.2.8 (annex D.3): an affiliation status change request in negotiated mode.
+  [[nodiscard]] static bool is_affiliation_command(const SipMessage &request);
+  SipResponse negotiated_affiliation(const SipMessage &request);
 
   void implicit_affiliations(User &user);
 

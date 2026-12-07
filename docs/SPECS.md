@@ -52,6 +52,7 @@ References to these are written in the same form but not yet checked against the
 | Specification | Title (short) |
 |---|---|
 | TS 24.545 | SEAL location management |
+| TS 33.310 | Network domain security; authentication framework (certificates, CRLs), V19.5.0 |
 | TS 24.229 | IP multimedia call control based on SIP and SDP (IMS) |
 | TS 29.283 | Diameter data management applications |
 | TS 29.229 | Cx and Dx interfaces (Supported-Features AVP) |

@@ -160,6 +160,8 @@ type mcvideoRights struct {
 	// <allow-request-affiliated-groups> and <allow-request-to-affiliate-other-users> (TS 24.484 clause 9.3.2.7).
 	RequestAffiliatedGroups bool `json:"request_affiliated_groups,omitempty"`
 	AffiliateOthers         bool `json:"affiliate_others,omitempty"`
+	// <allow-query-functional-alias-other-user> (TS 24.281 clause 20.2.2.2.10 step 1).
+	FunctionalAliasQuery bool `json:"functional_alias_query,omitempty"`
 }
 
 // ------------------------------------------------------------------------------
@@ -242,6 +244,7 @@ func mcvideoProfileRights(rights mcvideoRights) []profileRight {
 	video(rights.AffiliateOthers, "allow-request-to-affiliate-other-users")
 	video(rights.AllowRevokeTransmit, "allow-revoke-transmit")
 	video(rights.FunctionalAliasTakeover, "allow-takeover-functional-alias-other-user")
+	video(rights.FunctionalAliasQuery, "allow-query-functional-alias-other-user")
 	video(rights.FunctionalAliasBinding, "allow-functional-alias-binding-with-group")
 	own(rights.AllowRemoteTransmit, "allow-remote-transmit")
 	own(rights.AllowVideoPushToServer, "allow-video-push-to-server")
@@ -384,6 +387,7 @@ func (doc mcvideoProfileXML) rights() mcvideoRights {
 		"allow-revoke-transmit":                                       func() { rights.AllowRevokeTransmit = true },
 		"allow-takeover-functional-alias-other-user":                  func() { rights.FunctionalAliasTakeover = true },
 		"allow-functional-alias-binding-with-group":                   func() { rights.FunctionalAliasBinding = true },
+		"allow-query-functional-alias-other-user":                     func() { rights.FunctionalAliasQuery = true },
 		"allow-request-affiliated-groups":                             func() { rights.RequestAffiliatedGroups = true },
 		"allow-request-to-affiliate-other-users":                      func() { rights.AffiliateOthers = true },
 	}

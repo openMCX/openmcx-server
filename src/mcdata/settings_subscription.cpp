@@ -139,8 +139,8 @@ void DataServer::settings_subscription_tick(std::uint64_t now) {
 // RFC 6665 section 4.2.2: "If the NOTIFY transaction fails due to the receipt of a 404, 405, 410, 416, 480-485, 489,
 // 501, or 604 response to the NOTIFY request, the notifier MUST remove the corresponding subscription", and SHOULD on a
 // transaction timeout. The SIP engine has ended the dialog; whichever subscription this server held under it goes:
-// the affiliation status (TS 24.282 clause 8.3.2.5), the service settings (clause 7.3.6.2) or the functional alias
-// status (clause 22.2.2.2.4).
+// the affiliation status (TS 24.282 clause 8.3.2.5, the user's own or another user's), the service settings (clause
+// 7.3.6.2) or the functional alias status (clause 22.2.2.2.4).
 void DataServer::subscription_ended(const std::string &dialog, int status) {
   Json ended = Json::array();
   for (auto &[sip, user] : users_)
@@ -148,6 +148,7 @@ void DataServer::subscription_ended(const std::string &dialog, int status) {
       user.subscription.clear();
       ended.push_back("affiliation");
     }
+  if (other_affiliation_subscriptions_.erase(dialog)) ended.push_back("affiliation_of_another_user");
   if (settings_subscriptions_.erase(dialog)) ended.push_back("service_settings");
   if (alias_subscriptions_.erase(dialog)) ended.push_back("functional_alias");
   event("subscription_ended_by_notify_failure", {{"dialog", dialog}, {"status", status}, {"subscriptions", ended}});

@@ -39,6 +39,9 @@ SipResponse McServer::incoming(const SipMessage &message) {
     }
     if (message.method == "OPTIONS") return response;
     auto event_name = std::string(get_header(message.headers, "Event"));
+    // TS 24.484 clause 6.3.13.2.3: a NOTIFY of this server's subscription to its service configuration document.
+    if (message.method == "NOTIFY" && event_name == "xcap-diff")
+      if (auto notified = service_config_client_.notified(message)) return *notified;
     // A request in the dialog of a call relayed by this participating function goes on to the other side.
     if (const auto relay = relays_.find(message.dialog_id); relay != relays_.end())
       return relay_request(message, relay->second, !peer.empty());
@@ -88,7 +91,8 @@ SipResponse McServer::incoming(const SipMessage &message) {
     if (message.method == "MESSAGE" && peer.empty())
       if (auto handled = location_.from_client(message)) return *handled;
     // TS 24.481 clause 6.3.13.2.2: an MCS server of this system (its PSI asserted by the SIP core)
-    // subscribing to group documents, or changing the list of its subscription.
+    // subscribing to group documents, or changing the list of its subscription; TS 24.484 clause 6.3.13.3.2.4: to its
+    // service configuration document.
     if (message.method == "SUBSCRIBE" && event_name == "xcap-diff")
       if (const auto identity = asserted_identity(message); is_mcs_server(identity)) {
         server_document_subscribe(message, identity, response);
@@ -153,6 +157,9 @@ bool McServer::peer_request(const SipMessage &message, const std::string &peer, 
     }
   if (message.method == "PUBLISH" && event_name == "presence" && peer_presence_publish(message, peer, response))
     return true;
+  // TS 24.379 clauses 9A.2.2.2.10 and 9A.2.2.3.4: a subscription to the users of a functional alias passed on by the
+  // serving server, told from the other presence subscriptions below by its <req-type>.
+  if (peer_alias_users_subscribe(message, peer, event_name, response)) return true;
 
   // TS 24.281 clause 8.2.2.3.9 (TS 24.379 clause 9.2.2.3.9): a participating function's subscription to group dynamic
   // data (its per-group dynamic data filter tells it from the functional alias status subscription below), or a
@@ -174,18 +181,20 @@ bool McServer::peer_request(const SipMessage &message, const std::string &peer, 
     response = owner_alias_notify(message);
     return true;
   }
-  // TS 24.379 clause 16: a regroup request from another MCPTT function asserts that
-  // function's identity; one relayed for a user asserts the user's. A
-  // notice addressed to a user served here is passed on to that user below.
+  // TS 24.379 clause 16: a regroup request from another MCPTT function, or one a participating function passes on for
+  // a served user (clause 16.2.2.2 step 5: both assert the sending function's PSI): from a participating-only peer it
+  // is a user's, from a controlling peer a function's unless it names in <mcptt-calling-user-id> a user that peer
+  // serves. A notice addressed to a user served here is passed on to that user below.
   if (message.method == "MESSAGE")
-    if (const auto *regroup = regroup_part(message)) {
-      if (const auto target = users_.find(message.request_uri);
-          target == users_.end() || !target->second.peer.empty()) {
-        const auto user = users_.find(asserted_identity(message));
-        if (user == users_.end() || user->second.peer != peer) {
-          response = regroup_from_function(peer, *regroup, regroup_carry(message));
-          return true;
-        }
+    if (const auto *regroup = regroup_part(message); regroup && !served_target(message.request_uri)) {
+      std::string calling;
+      try {
+        calling = message_info(message, svc_).calling_user;
+      } catch (const std::exception &) {}
+      const auto *user = calling.empty() ? nullptr : by_id(calling);
+      if (peers_.at(peer).controlling && (!user || user->peer != peer)) {
+        response = regroup_from_function(peer, *regroup, regroup_carry(message));
+        return true;
       }
     }
   // TS 24.379 clause 9.2.2.2.8: an affiliation status change request in negotiated mode passed on by the originating
@@ -213,20 +222,17 @@ bool McServer::peer_presence_publish(const SipMessage &message, const std::strin
   const bool alias = std::any_of(message.parts.begin(), message.parts.end(), [](const BodyPart &part) {
     return part.content_type == "application/pidf+xml" && is_functional_alias_pidf(part.body);
   });
-  // TS 24.379 clause 9.2.2.2.3 at the terminating participating function (steps 1 and 3: the originating MC service ID
-  // in <mcptt-calling-user-id>), or passed on again: another user's PUBLISH of mandatory mode sent by the originating
-  // participating function (clause 9.2.2.2.9 step 3c). A participating function's own PUBLISH (clause 9.2.2.2.6)
-  // carries no service information.
-  if (!alias && std::any_of(message.parts.begin(), message.parts.end(),
-                            [this](const BodyPart &part) { return part.content_type == svc_.info_mime; })) {
+  // TS 24.379 clause 9.2.2.3.3: a group affiliation status change from a participating function (clause 9.2.2.2.6:
+  // the PIDF indicating per-group affiliation information, of the user in <mcptt-calling-user-id>); otherwise clause
+  // 9.2.2.2.3 at the terminating participating function (steps 1 and 3: the originating MC service ID in
+  // <mcptt-calling-user-id>), or passed on again: another user's PUBLISH of mandatory mode sent by the originating
+  // participating function (clause 9.2.2.2.9 step 3c), with the PIDF indicating per-user affiliation information.
+  if (!alias) {
     const auto info = message_info(message, svc_);
-    if (!info.calling_user.empty()) {
+    if (!info.calling_user.empty() && !per_group_affiliation(message, info.calling_user)) {
       response = other_affiliation_publish(message, info.calling_user, info, peer);
       return true;
     }
-  }
-  // TS 24.379 clause 9.2.2.3.3: a group affiliation status change from a participating function.
-  if (!alias) {
     response = peer_registration_.receive(message, peer);
     return true;
   }
@@ -237,6 +243,21 @@ bool McServer::peer_presence_publish(const SipMessage &message, const std::strin
   }
   response = owned_alias_publish(message, peer);
   return true;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9.3.1.2: whether the PIDF of a PUBLISH indicates per-group affiliation information (clause
+// 9.2.2.2.6) rather than per-user (clause 9.2.2.2.3): its <affiliation> elements name clients, not groups, or, with no
+// <affiliation> (a de-affiliation), its <tuple> is the user's rather than a client's.
+bool McServer::per_group_affiliation(const SipMessage &message, const std::string &user) {
+  for (const auto &part : message.parts)
+    if (part.content_type == "application/pidf+xml") try {
+        const auto document = parse_group_affiliation(part.body);
+        return !document.clients.empty() || document.user_id == user;
+      } catch (const std::exception &) {
+        return false;
+      }
+  return false;
 }
 
 //------------------------------------------------------------------------------
@@ -253,16 +274,16 @@ bool McServer::terminating_request(const SipMessage &message, const std::string 
       }
   // A request for a user served here: this server's terminating participating function.
   if ((message.method == "INVITE" || message.method == "MESSAGE") && !legs_.contains(message.dialog_id))
-    if (const auto local = users_.find(message.request_uri); local != users_.end() && local->second.peer.empty()) {
+    if (auto *local = served_target(message.request_uri)) {
       if (message.method == "INVITE") {
-        response = relay_incoming(message, peer, local->second);
+        response = relay_incoming(message, peer, *local);
         return true;
       }
       if (const auto *regroup = regroup_part(message))
         regroup_relayed(peer, *regroup);
       else
-        remember_service_mapping(local->second.id, message_info(message, svc_));
-      response = relay_message(message, local->second.sip, {});
+        remember_service_mapping(local->id, message_info(message, svc_));
+      response = relay_message(message, local->sip, {});
       return true;
     }
   return false;
@@ -730,6 +751,10 @@ void McServer::bind_authorized_user(const Json &claims, const McpttInfo &info, c
 void McServer::server_document_subscribe(const SipMessage &message, const std::string &identity,
                                          SipResponse &response) {
   if (refresh_document_subscription(message, response)) return;
+  if (request_uri_auid(message.request_uri)) {
+    response = server_config_subscribe(message, identity);
+    return;
+  }
   std::vector<std::string> groups;
   for (const auto &part : message.parts)
     if (part.content_type == resource_lists_mime) groups = subscribed_groups(part.body);
@@ -974,7 +999,7 @@ void McServer::key_subscribe(const SipMessage &message, const User &user, SipRes
   const auto claims = tokens_.verify(info.access_token, svc_);
   if (!claims || claims->value(svc_.id_claim, "") != user.id ||
       (openmcx_token(*claims) && claims->value("mc_client_id", "") != user.client) ||
-      !member(group_profile(info.request_uri), user.id)) {
+      !key_member(group_profile(info.request_uri), user.id)) {
     response.status_code = 403;
     return;
   }
@@ -1135,7 +1160,7 @@ bool McServer::alias_status_subscribe(const SipMessage &message, const User &use
     req_type = info.service.at("request-type");
   if (alias_subscriptions_.contains(message.dialog_id) || req_type == "functional-alias-status-determination" ||
       req_type == "fa-user-status-determination") {
-    response = alias_subscribe(message, user, info, req_type);
+    response = alias_subscribe(message, user.id, info, req_type);
     return true;
   }
   return false;
@@ -1298,7 +1323,7 @@ void McServer::user_message(const SipMessage &message, User &user, SipResponse &
 
 //------------------------------------------------------------------------------
 // The originating participating function for a group or call controlled elsewhere: a SIP MESSAGE goes on to the
-// controlling function, after the checks of TS 24.379 clause 9A.4.2.2.2 (functional alias binding) and of the
+// controlling function (asserting this function's PSI, the user in <mcptt-calling-user-id>), after the checks of TS 24.379 clause 9A.4.2.2.2 (functional alias binding) and of the
 // requester's authorisation (TS 24.379 clause 6.3.3.1). Returns true when `response` is the answer.
 bool McServer::message_to_controller(const SipMessage &message, User &user, const McpttInfo &info,
                                      SipResponse &response) {
@@ -1333,8 +1358,7 @@ bool McServer::message_to_controller(const SipMessage &message, User &user, cons
   if (!controller.empty()) {
     const auto implicit = call_service ? std::string{} : begin_implicit_affiliation(user, info, true);
     response = relay_message(
-        message, peers_.at(controller).service_uri,
-        route_to(controller, {{"P-Asserted-Identity", "<" + user.sip + ">"}}),
+        relayed_for(message, user.id), peers_.at(controller).service_uri, relayed_to(controller),
         [this, id = user.id, implicit](int status) { end_implicit_affiliation(id, implicit, status < 300); });
     return true;
   }
@@ -1936,6 +1960,15 @@ std::shared_ptr<McServer::Session> McServer::create_group_session(const User &us
   session->members = profile.at("members").get<std::vector<std::string>>();
   if (hierarchy) prepare_broadcast_hierarchy(*session, profile, group_type, user.id);
   session->arbitrator = make_media_control(session->members, floor_options());
+  // TS 24.380 clause 6.3.4.2.2 step 4: a call on a temporary group formed by the GMS (<on-network-temporary>, TS
+  // 24.481) is a temporary group session; its general floor control enters 'G: Initialising' (clause 6.3.4.8.2) and
+  // leaves it when the constituent groups have answered (floor_initialising_check).
+  if (const auto held = regroups_.find(session->group);
+      svc_.service == Service::mcptt && held != regroups_.end() && held->second.temporary && held->second.controlling) {
+    session->floor_initialising = session->temporary_group = true;
+    session->arbitrator->initialise();
+    event("floor_initialising", {{"session_uri", session->uri}, {"group_id", session->group}});
+  }
   return session;
 }
 
@@ -2029,6 +2062,8 @@ void McServer::answer_group_invite(const SipMessage &message, const User &user, 
     sessions_[session->group] = session;
   }
   add_leg(leg);
+  // A 200 (OK) sent at once (a chat call created, a call that exists initiated again): TS 24.380 clause 14.3.4.
+  if (response.status_code == 200) grant_implicit_in_answer(leg, session, response);
   if (creating && !session->chat && session->awaiting_users.empty()) {
     auto start = [this, session, id = user.id] {
       session->invitation_deferred = false;

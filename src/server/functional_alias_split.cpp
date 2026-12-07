@@ -4,7 +4,8 @@
 
 // Functional aliases on split servers: the MCPTT server serving the user passes each status change on to the MCPTT
 // server owning the alias and follows its outcome (TS 24.379 clauses 9A.2.2.2.6 and 9A.2.2.2.7), and the owning
-// server decides and notifies (clauses 9A.2.2.3.3 to 9A.2.2.3.5) (members of McServer). MCVideo follows the same
+// server decides and notifies (clauses 9A.2.2.3.3 to 9A.2.2.3.5); a user's subscription to the users of an alias goes
+// on to the owning server (clause 9A.2.2.2.10, alias_subscribe), which takes it here (members of McServer). MCVideo follows the same
 // clauses of TS 24.281 clause 20.2.2.
 //
 // Between the servers the per-functional alias document names the user in the tuple id, as TS 24.379 clauses
@@ -466,6 +467,38 @@ SipResponse McServer::owned_alias_subscribe(const SipMessage &message, const std
         {{"peer", peer}, {"alias", info.request_uri}, {"user_id", info.calling_user}});
   schedule([this, dialog = message.dialog_id] { notify_peer_alias(dialog); });
   return response;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9A.2.2.3.4 (TS 24.281 clause 20.2.2.3.4) at the server owning the aliases: the subscription to the
+// users of an alias that a serving server passed on (clause 9A.2.2.2.10: the alias in <mcptt-request-uri>, the
+// subscribing user in <mcptt-calling-user-id>, <req-type> "fa-user-status-determination"), taken as the user's own
+// (alias_subscribe: Expires, the alias and the local policy of step 5), with its per-functional alias NOTIFYs
+// (clause 9A.2.2.3.5) on the serving server's dialog; and a SUBSCRIBE in that dialog. The serving server checked the
+// user's <allow-query-functional-alias-other-user> (clause 9A.2.2.2.10 step 1).
+bool McServer::peer_alias_users_subscribe(const SipMessage &message, const std::string &peer,
+                                          const std::string &event_name, SipResponse &response) {
+  if (message.method != "SUBSCRIBE" || event_name != "presence") return false;
+  if (const auto held = alias_subscriptions_.find(message.dialog_id); held != alias_subscriptions_.end()) {
+    response = alias_subscribe(message, held->second.subscriber, {}, {}, peer);
+    return true;
+  }
+  McpttInfo info;
+  try {
+    info = message_info(message, svc_);
+  } catch (const std::exception &) {
+    return false; // no service information: not this procedure
+  }
+  const auto req_type = info.service.find("req-type");
+  if (req_type == info.service.end() || req_type->second != "fa-user-status-determination") return false;
+  if (info.request_uri.empty() || info.calling_user.empty()) {
+    response.status_code = 403;
+    event("functional_alias_subscription_rejected",
+          {{"peer", peer}, {"status", 403}, {"reason", "alias or user missing"}});
+    return true;
+  }
+  response = alias_subscribe(message, info.calling_user, info, req_type->second, peer);
+  return true;
 }
 
 //------------------------------------------------------------------------------

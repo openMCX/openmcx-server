@@ -58,6 +58,15 @@ struct ServedUser {
 };
 
 //------------------------------------------------------------------------------
+// TS 33.180 clause 9.2.1.4 ("The MCX Server may decide to update an existing CSK at any time. This may be due to CSK
+// revocation or expiry") and annex E.6.10: whether a served user's CSK is due for renewal at unix_now: it has an
+// Expiry time (0: "the key shall not expire") and is within lead_s of it, the lead being at most half the key period
+// (key_period_s), so that the renewed CSK, valid to the end of the following key period (KeyClient::make_csk), is not
+// due again at once; past its Expiry time as well.
+bool csk_renewal_due(const std::optional<keying::KeyMessage> &csk, std::uint64_t unix_now, std::uint64_t lead_s,
+                     std::uint64_t key_period_s);
+
+//------------------------------------------------------------------------------
 // Helper: the served user with the MC service ID, or nullptr; with `live_only`, only while its service authorisation
 // lasts (MCData).
 template <typename User> User *served_by_id(std::map<std::string, User> &users, const std::string &id, bool live_only) {
@@ -110,6 +119,13 @@ std::string cached_answer_mode(const ServedUser &user, std::int64_t now);
 // (clause 6.3.3.1.2 step 10: the controlling function adds none); else, without cached settings, `fallback` (the
 // call policy's answer_mode).
 std::string group_answer_mode(const ServedUser &user, std::int64_t now, const std::string &fallback);
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.1.2 step 7 (MCPTT ad hoc group call): automatic commencement "i) if [...] the Answer-Mode
+// Indication [...] is set to "auto-answer"; or ii) based on local policy". With the local policy (local_auto:
+// mcptt.adhoc_call.auto_commencement) the call commences automatically ("Auto") whatever the member's Answer-Mode
+// Indication; otherwise, and for a member served by a peer server (""), group_answer_mode.
+std::string adhoc_answer_mode(const ServedUser &user, std::int64_t now, const std::string &fallback, bool local_auto);
 
 //------------------------------------------------------------------------------
 // TS 24.379 clause 7.3.4 steps 4 and 6 (TS 24.281 and TS 24.282 likewise): the binding between the IMS public user

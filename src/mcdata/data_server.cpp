@@ -17,35 +17,12 @@ namespace mcx {
 // Helper: the periodic tick: runs the location, media and IP connectivity timers, TDC1 (disposition
 // aggregation), TDC2 (file availability) and TDC3 (request for extension, TS 24.282 clause 13.2.4.5.4.1),
 // expires users and writes the status file.
-//------------------------------------------------------------------------------
-// TS 24.484 clause 10.4: read the MCData service configuration from the CMS every 30 seconds, every 2 seconds until
-// the first answer.
-void DataServer::refresh_service_config(std::uint64_t now) {
-  const bool known = !service_config_.empty();
-  if (service_config_at_ && now - service_config_at_ < (known ? 30000u : 2000u)) return;
-  service_config_at_ = now;
-  try {
-    auto config = internal("cms", "/internal/service-config?service=mcdata");
-    if (!config.is_object() || !config.contains("resource_priority")) return;
-    auto protection = service_protection_of(config);
-    if (!protection) return;
-    if (config != service_config_)
-      event("service_config_read",
-            Json{{"resource_priority", config.at("resource_priority")},
-                 {"signalling_protection", config.at("signalling_protection")}});
-    service_config_ = std::move(config);
-    signalling_protection_ = protection;
-  } catch (const std::exception &error) {
-    if (!known) event("service_config_unavailable", Json{{"reason", error.what()}});
-  }
-}
-
-//------------------------------------------------------------------------------
 void DataServer::tick() {
   const auto now = monotonic_ms();
-  refresh_service_config(now);
+  service_config_client_.tick(now);
   location_.tick(now);
   settings_subscription_tick(now);
+  affiliation_subscription_tick(now);
   for (auto &[group, sub] : group_subscriptions_)
     if (sub.active && now >= sub.refresh) {
       sub.refresh = now + 3000000;
@@ -129,6 +106,13 @@ void DataServer::save_status() {
     status_["users"][user.id] = {{"client_id", user.client},
                                  {"groups", user.groups},
                                  {"csk_id", user.csk ? Json(user.csk->csb_id) : Json(nullptr)}};
+  // TS 24.282 clause 8.3.2.4: the subscriptions of authorised users to other users' affiliation status.
+  status_["affiliation_subscriptions"] = Json::array();
+  for (const auto &[sip, user] : users_)
+    for (const auto &dialog : other_affiliation_subscriptions_.of_served(user.id, std::time(nullptr)))
+      if (const auto *held = other_affiliation_subscriptions_.find(dialog))
+        status_["affiliation_subscriptions"].push_back(
+            {{"served", held->served}, {"subscriber", held->subscriber}, {"expires", held->expires}});
   status_["counters"] = counters_.json();
   Json subscriptions = Json::object();
   for (const auto &[group, sub] : group_subscriptions_) subscriptions[group] = sub.active;
@@ -149,6 +133,7 @@ void DataServer::save_status() {
                                       {"refused", signalling_refused_}};
   status_["pending_dispositions"] = dispatched_.size();
   status_["pre_sessions"] = pre_session_status(); // TS 24.282 clause 18.3
+  status_["service_configuration"] = service_config_client_.status();
   status_communications();
   status_procedures();
   write_status(cfg_, status_);

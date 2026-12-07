@@ -10,6 +10,8 @@
 // affiliation status change of another user in mandatory mode (TS 24.379 clauses 9.2.2.2.3 and 9.2.2.2.9, TS 24.281
 // clauses 8.2.2.2.3 and 8.2.2.2.9) and of the forwarding of a subscription towards another user's server (TS 24.379
 // clause 9.2.2.2.10, TS 24.281 clause 8.2.2.2.10), kept apart from the SIP engine so that they can be tested on their own.
+// The MCData server (DataServer) takes the same decisions for TS 24.282 clauses 8.3.2.3, 8.3.2.4 and 8.3.2.8, with the
+// rights of the MCData user profile (TS 24.484 tables 10.3.2.7-5 and 10.3.2.7-6).
 //
 // Where the specification leaves a point open, this coding takes:
 //   - the authorisation of clause 9.2.2.2.4 step 4 ("authorized to modify affiliation status of the served MCPTT

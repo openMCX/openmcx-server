@@ -25,7 +25,12 @@ function's identity, the MCPTT feature tags, every listed user alerted before an
 (the lab grants <allow-to-recv-adhoc-group-emergency-alert-participants-info> to one user, so a lab with an alert must
 show them).
 
-Usage: verify_adhoc_call.py capture.pcap --service sip:mcptt@DOMAIN --output result.json
+The Answer-Mode of each INVITE to an invitee (TS 24.379 clause 17.3.2.1.2 steps 7 and 8, RFC 5373): Auto or Manual,
+the invitee's own Answer-Mode Indication (the scenario's AH-08 makes one invitee manual); with --auto-commencement (a
+lab prepared with --adhoc-auto-commencement, the local policy of step 7 ii) every one is Auto. The Linux client
+still rings under its own manual setting (step 9 b): it "allows" no automatic answer then.
+
+Usage: verify_adhoc_call.py capture.pcap --service sip:mcptt@DOMAIN [--auto-commencement] --output result.json
 
 Self-contained (no tshark); reuses the SIP reassembly of verify_private_call.py and the floor decoder of
 verify_broadcast_call.py.
@@ -62,6 +67,11 @@ def main():
         '--protected',
         action='store_true',
         help='a protected lab: the ad hoc calls are end-to-end protected (TS 24.379 clause 17.4.2.2 step 11)',
+    )
+    parser.add_argument(
+        '--auto-commencement',
+        action='store_true',
+        help='the server commences ad hoc group calls automatically by local policy (clause 17.3.2.1.2 step 7 ii)',
     )
     args = parser.parse_args()
     messages, seen = [], set()
@@ -134,6 +144,16 @@ def main():
     check(
         'Priv-Answer-Mode is never forwarded to invitees (17.3.2.1.1 step 12)',
         not any(header(message, 'priv-answer-mode') for message in terminating),
+    )
+    answer_modes = collections.Counter(header(message, 'answer-mode').strip() for message in terminating)
+    check(
+        'every INVITE to an invitee carries Answer-Mode Auto or Manual (17.3.2.1.2 steps 7 and 8)',
+        bool(terminating) and set(answer_modes) <= {'Auto', 'Manual'},
+    )
+    check(
+        'Answer-Mode Auto by local policy for every invitee with --auto-commencement (17.3.2.1.2 step 7 ii), else '
+        'Manual for the manual invitee',
+        set(answer_modes) == {'Auto'} if args.auto_commencement else answer_modes['Manual'] >= 1,
     )
     outcomes = [
         (response['status'], header(response, 'warning'), response)
@@ -359,6 +379,7 @@ def main():
             sip_messages=len(messages),
             originating_invites=len(originating),
             terminating_invites=len(terminating),
+            answer_modes=dict(answer_modes),
             rejoin_invites=len(rejoins),
             adhoc_group_identities=len(identities),
             conference_notifies=len(notifies),

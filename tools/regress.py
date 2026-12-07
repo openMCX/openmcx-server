@@ -224,6 +224,17 @@ LABS = [
         ['affiliation_other_scenario'],
         ['mcptt', 'split', 'failure'],
     ),
+    # TS 24.282 clauses 8.3.2.3, 8.3.2.4, 8.3.2.5 and 8.3.2.8: client-a, with <allow-request-affiliated-groups> and
+    # <allow-request-to-affiliate-other-users> in its MCData user profile, subscribes to client-c's affiliation status,
+    # changes it in mandatory mode and asks client-c in negotiated mode; the others' 403 and an unknown target's 404
+    # (the Linux client's commands, raw requests for the refusals; verify_mcdata_affiliation_other.py over TCP).
+    lab(
+        'affiliation-other-mcdata',
+        'single',
+        ['--mcdata', '--remote-affiliation'],
+        ['affiliation_other_scenario'],
+        ['mcdata', 'failure'],
+    ),
     # TS 24.379 clause 8, TS 24.380 clause 9: a pre-established session (with ICE) set up, modified and released by
     # either side; group and private calls over it by REFER, and a terminating call received over it (--priority: its
     # emergency state set and cancelled, PE-10).
@@ -293,6 +304,15 @@ LABS = [
         ['register_authorisation_scenario'],
         ['mcptt', 'mcdata', 'mcvideo', 'common', 'protected'],
     ),
+    # TS 33.310 clauses 6.3.1, 7.1 and 7.6: every certificate of the lab CA names a CRL distribution point served
+    # over HTTP; the programs fetch its CRL, and (TLS) the MCPTT server refuses the client certificate it revokes.
+    lab(
+        'crl-distribution-point',
+        'single',
+        ['--crl-distribution-point', '--private-call', '--mcdata'],
+        ['crl_distribution_point_check', 'prearranged_scenario', 'mcdata_sds_scenario'],
+        ['crl', 'security', 'mcptt', 'mcdata'],
+    ),
     lab(
         'smoke-mcvideo',
         'single',
@@ -335,6 +355,15 @@ LABS = [
     ),
     lab('mcvideo-regroup', 'single', ['--mcvideo'], ['mcvideo_regroup_scenario'], ['mcvideo']),
     lab('mcvideo-functional-alias', 'single', ['--mcvideo'], ['mcvideo_functional_alias_scenario'], ['mcvideo']),
+    # TS 24.281 clause 20.2.2.2.10: the serving servers pass a subscription to the users of an alias on to
+    # mcvideo-server, which owns the aliases, and relay its answer and NOTIFYs.
+    lab(
+        'mcvideo-functional-alias-split',
+        'single',
+        ['--split', '--mcvideo'],
+        ['mcvideo_functional_alias_scenario'],
+        ['mcvideo', 'split'],
+    ),
     lab('mcvideo-group-selection', 'single', ['--mcvideo'], ['mcvideo_group_selection_scenario'], ['mcvideo']),
     lab(
         'mcvideo-location',
@@ -371,6 +400,15 @@ LABS = [
         ['mcvideo', 'protected'],
     ),
     lab('call-types', 'single', ['--private-call', '--broadcast', '--chat', '--adhoc'], [], ['mcptt'], call_types=True),
+    # TS 24.379 clause 17.3.2.1.2 step 7 ii: ad hoc group calls commenced automatically by local policy
+    # (mcptt.adhoc_call.auto_commencement): every invitee's INVITE has Answer-Mode Auto (verify_adhoc_call.py).
+    lab(
+        'adhoc-auto-commencement',
+        'single',
+        ['--private-call', '--broadcast', '--chat', '--adhoc', '--adhoc-auto-commencement'],
+        ['adhoc_call_scenario'],
+        ['mcptt'],
+    ),
     # TS 24.379 clauses 17.2.2.1.1 step 10 c) iii), 17.4.2.2 step 11 and 17.4.2.1.1 step 4 d) with TS 33.180 clauses
     # 5.7 and 7.3: end-to-end protected ad hoc group calls, their speech under the GMK of the preconfigured group the
     # controlling function names in <preconfigured-group-id>; floor control under each user's CSK (clause 9.4.2).
@@ -380,6 +418,15 @@ LABS = [
         # The groups of call-types (--broadcast's user-broadcast group is AH-18's other group).
         ['--private-call', '--broadcast', '--chat', '--adhoc', '--protected', '--key-parameters-iei', '0x79'],
         ['adhoc_call_scenario'],
+        ['mcptt', 'protected'],
+    ),
+    # TS 33.180 clauses 7.3.4 and 7.3.5: protected group-broadcast and user-broadcast calls, their speech under the
+    # broadcast group's own GMK, which each receiver subscribes to on the invitation (TS 24.481 clause 6.3.13.2.1).
+    lab(
+        'broadcast-protected',
+        'single',
+        ['--broadcast'] + KEYS,
+        ['protected_broadcast_scenario'],
         ['mcptt', 'protected'],
     ),
     lab(
@@ -435,6 +482,15 @@ LABS = [
         'implicit-floor',
         'single',
         ['--private-call', '--chat', '--adhoc', '--priority'],
+        ['implicit_floor_scenario'],
+        ['mcptt'],
+    ),
+    # TS 24.380 clauses 14.2.4 and 14.3.4: the same with the clients offering "mc_granted" and the server granting an
+    # implicit floor request by it in the 200 (OK) when the floor is free (mcptt.implicit_grant_in_answer).
+    lab(
+        'implicit-floor-granted',
+        'single',
+        ['--private-call', '--chat', '--adhoc', '--priority', '--grant-in-answer'],
         ['implicit_floor_scenario'],
         ['mcptt'],
     ),
@@ -511,6 +567,15 @@ LABS = [
         ['mcdata_group_subscription_scenario'],
         ['common', 'mcdata'],
     ),
+    # TS 24.484 clauses 6.3.13.2.3 and 6.3.3.2.3: the MC servers follow their service configuration documents, which
+    # an administrator replaces (clause 6.3.4) while they run.
+    lab(
+        'service-config',
+        'single',
+        ['--private-call', '--mcdata', '--mcvideo', '--group-management'],
+        ['service_config_scenario'],
+        ['common', 'mcdata', 'mcptt', 'mcvideo'],
+    ),
     # TS 24.481 clause 6.3.13.2.2: the MCData server subscribing to group documents.
     lab(
         'group-management-mcdata',
@@ -578,6 +643,24 @@ LABS = [
         ['--private-call', '--private-services'] + KEYS + ['--xml-protection'],
         ['held_rekey_scenario'],
         ['mcptt', 'protected'],
+    ),
+    # TS 33.180 clauses 9.2.1.2 and 9.2.1.4, annex E.6.10: with a two-minute KMS key period the CSKs expire at its end
+    # and are renewed before: by the server's key download with confidentiality protection (TS 24.379 and TS 24.281
+    # clause 7.3.7), by the client's renewed service authorisation with integrity protection only (clause 7.2.2 step
+    # 3); XML-protected MCPTT and MCVideo signalling goes on after the old CSKs' Expiry time.
+    lab(
+        'csk-renewal',
+        'single',
+        ['--private-call', '--mcvideo'] + KEYS + ['--xml-protection', '--kms-key-period', '120'],
+        ['csk_renewal_scenario'],
+        ['mcptt', 'mcvideo', 'protected'],
+    ),
+    lab(
+        'csk-renewal-integrity',
+        'single',
+        ['--private-call', '--mcvideo'] + KEYS + ['--integrity-protection', '--kms-key-period', '120'],
+        ['csk_renewal_scenario'],
+        ['mcptt', 'mcvideo', 'protected'],
     ),
     lab(
         'preempt-ssrc',

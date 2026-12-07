@@ -4,7 +4,8 @@
 
 // The users an MC server serves (served_users.hpp).
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19).
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 33.180
+// V19.4.0 (Rel-19).
 
 #include "parts/served_users.hpp"
 
@@ -122,6 +123,15 @@ std::string group_answer_mode(const ServedUser &user, std::int64_t now, const st
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.1.2 step 7 ii: automatic commencement of an ad hoc group call "based on local policy". A
+// member of a peer server is left to that server's terminating function (no Answer-Mode, as in group_answer_mode).
+std::string adhoc_answer_mode(const ServedUser &user, std::int64_t now, const std::string &fallback, bool local_auto) {
+  auto mode = group_answer_mode(user, now, fallback);
+  if (local_auto && !mode.empty()) return "Auto";
+  return mode;
+}
+
+//------------------------------------------------------------------------------
 // Helper: whether a JSON list names the ID.
 bool listed(const Json &list, const std::string &id) {
   if (!list.is_array()) return false;
@@ -148,6 +158,14 @@ bool notify_without_body(std::string_view subscription_state) {
          std::equal(value.begin(), value.end(), terminated.begin(), [](char a, char b) {
            return std::tolower(static_cast<unsigned char>(a)) == b;
          });
+}
+
+//------------------------------------------------------------------------------
+// TS 33.180 clause 9.2.1.4 and annex E.6.10: whether a served user's CSK is due for renewal (served_users.hpp).
+bool csk_renewal_due(const std::optional<keying::KeyMessage> &csk, std::uint64_t unix_now, std::uint64_t lead_s,
+                     std::uint64_t key_period_s) {
+  if (!csk || !csk->properties || !csk->properties->expiry_unix_seconds) return false;
+  return unix_now + std::min(lead_s, key_period_s / 2) >= csk->properties->expiry_unix_seconds;
 }
 
 } // namespace mcx

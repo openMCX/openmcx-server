@@ -7,8 +7,10 @@
 //
 // Specifications: TS 24.482 V19.1.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19), TS 37.579-1 V18.1.0 (Rel-18), RFC 6749,
 // RFC 7636, OpenID Connect Core 1.0, RFC 7515, RFC 7517, RFC 7518, RFC 7519, RFC 4648, RFC 3986, RFC 6265, HTML 4.01;
-// CRLs: TS 33.310 V19.5.0 (Rel-19), RFC 5280.
+// CRLs: TS 33.310 V19.5.0 (Rel-19), RFC 5280 (mcx/crl.hpp).
 #include "mcx/http.hpp"
+
+#include "mcx/crl.hpp"
 #include "mcx/tls_profile.hpp"
 
 #include <curl/curl.h>
@@ -187,23 +189,15 @@ void apply_tls_profile(CURL *easy) {
 using CrlSet = std::vector<std::unique_ptr<X509_CRL, decltype(&X509_CRL_free)>>;
 
 //------------------------------------------------------------------------------
-// Helper: TS 33.310 clause 6.1a: the CRLs of a PEM file, each a version 2 CRL ("Version 2 CRL according to
-// RFC5280") whose signature hash is not MD2, MD5 or SHA-1 ("shall not be supported"), and a full CRL (clause 7.6: "The
-// use of delta CRLs is not allowed"). A file that cannot be read, holds no CRL or a CRL outside the profile throws.
+// Helper: TS 33.310 clause 6.1a: the CRLs of a PEM file, each in the profile of clause 6.1a and a full CRL (clause
+// 7.6; check_crl_profile). A file that cannot be read, holds no CRL or a CRL outside the profile throws.
 CrlSet load_crls(const std::string &path) {
   std::unique_ptr<BIO, decltype(&BIO_free)> file(BIO_new_file(path.c_str(), "r"), BIO_free);
   if (!file) throw std::runtime_error("CRL file unreadable: " + path);
   CrlSet crls;
   while (X509_CRL *crl = PEM_read_bio_X509_CRL(file.get(), nullptr, nullptr, nullptr)) {
     crls.emplace_back(crl, X509_CRL_free);
-    int digest = NID_undef, key = NID_undef;
-    if (X509_CRL_get_version(crl) != X509_CRL_VERSION_2)
-      throw std::runtime_error("CRL not version 2 (TS 33.310 clause 6.1a): " + path);
-    if (OBJ_find_sigid_algs(X509_CRL_get_signature_nid(crl), &digest, &key) != 1 || digest == NID_md2 ||
-        digest == NID_md5 || digest == NID_sha1)
-      throw std::runtime_error("CRL signature algorithm refused (TS 33.310 clause 6.1a): " + path);
-    if (X509_CRL_get_ext_by_NID(crl, NID_delta_crl, -1) >= 0)
-      throw std::runtime_error("delta CRL refused (TS 33.310 clause 7.6): " + path);
+    check_crl_profile(crl, path);
   }
   ERR_clear_error();
   if (crls.empty()) throw std::runtime_error("CRL file holds no CRL: " + path);
@@ -211,18 +205,22 @@ CrlSet load_crls(const std::string &path) {
 }
 
 //------------------------------------------------------------------------------
-// Helper: libcurl SSL_CTX callback (OpenSSL backend) of a request with CRLs: adds them to the trust store and has the
-// whole received chain checked against them (RFC 5280 section 6.3; X509_V_FLAG_CRL_CHECK_ALL: every certificate, not
-// only the server's own), on the store and on the context, so the check stays on whatever store the handshake uses.
+// Helper: libcurl SSL_CTX callback (OpenSSL backend) of every request: the CRLs of the configured file, if any, go
+// into the trust store, and the received chain is checked (enable_crl_checking): against them, every certificate
+// needing one, and against the CRLs of the distribution points the certificates name (TS 33.310 clauses 6.3.1, 7.1
+// and 7.6).
 CURLcode crl_context(CURL *, void *context, void *data) {
   auto *ctx = static_cast<SSL_CTX *>(context);
   X509_STORE *store = SSL_CTX_get_cert_store(ctx);
   if (!store) return CURLE_SSL_CERTPROBLEM;
-  for (const auto &crl : *static_cast<const CrlSet *>(data))
+  const auto &crls = *static_cast<const CrlSet *>(data);
+  for (const auto &crl : crls)
     if (X509_STORE_add_crl(store, crl.get()) != 1) return CURLE_SSL_CERTPROBLEM;
-  constexpr unsigned long flags = X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL;
-  if (X509_STORE_set_flags(store, flags) != 1 || X509_VERIFY_PARAM_set_flags(SSL_CTX_get0_param(ctx), flags) != 1)
+  try {
+    enable_crl_checking(ctx, !crls.empty());
+  } catch (const std::exception &) {
     return CURLE_SSL_CERTPROBLEM;
+  }
   return CURLE_OK;
 }
 
@@ -326,14 +324,13 @@ HttpResponse HttpClient::request(std::string_view method, const std::string &url
   apply_tls_profile(easy);
   // TS 33.180 clause 6.1.1, TS 33.310 clause 6.1.1: "CRLs as specified in subclause 6.1a shall be supported for
   // certificate revocation verification". The file is read for this request (a CRL replaced in it applies at once);
-  // libcurl's CA store cache is off so the CRLs go into this handshake's own store.
+  // the CRLs of distribution points come from the process's cache (mcx/crl.hpp). libcurl's CA store cache is off so
+  // that the CRL checking goes into this handshake's own store.
   CrlSet crls;
-  if (!crl_file_.empty()) {
-    crls = load_crls(crl_file_);
-    curl_easy_setopt(easy, CURLOPT_CA_CACHE_TIMEOUT, 0L);
-    curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, crl_context);
-    curl_easy_setopt(easy, CURLOPT_SSL_CTX_DATA, &crls);
-  }
+  if (!crl_file_.empty()) crls = load_crls(crl_file_);
+  curl_easy_setopt(easy, CURLOPT_CA_CACHE_TIMEOUT, 0L);
+  curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, crl_context);
+  curl_easy_setopt(easy, CURLOPT_SSL_CTX_DATA, &crls);
   curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "https");
   curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 0L);
   curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, timeouts_.connect_ms);

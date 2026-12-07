@@ -96,6 +96,60 @@ Affiliation parse_affiliation(std::string_view xml, std::string_view client) {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clause 9.2.2.2.6 step 10 with clause 9.3.1.2 (per-group affiliation information, TS 24.281 clauses
+// 8.2.2.2.6 and 8.3.1.2 likewise): items 1 and 2 the <presence> with the group in "entity", items 3 and 5 one <tuple>
+// with the user in "id", items 6 to 8 one <affiliation> per client with its "client", item 4 the <p-id>; no
+// "expires" (clause 9.2.2.2.6 step 10). RFC 3863 section 4.1.2: the <tuple> comes before the extension.
+std::string group_affiliation_xml(const GroupAffiliation &affiliation) {
+  const char *ns = affiliation_namespace(false, affiliation.mcvideo);
+  std::string out = "<?xml version=\"1.0\"?><presence xmlns=\"" + std::string(pidf_ns) + "\" xmlns:mc=\"" + ns +
+                    "\" entity=\"" + xml_escape(affiliation.group_id) + "\"><tuple id=\"" +
+                    xml_escape(affiliation.user_id) + "\"><status>";
+  for (const auto &client : affiliation.clients) out += "<mc:affiliation client=\"" + xml_escape(client) + "\"/>";
+  out += "</status></tuple>";
+  if (!affiliation.publication_id.empty()) out += "<mc:p-id>" + xml_escape(affiliation.publication_id) + "</mc:p-id>";
+  out += "</presence>";
+  bounded(out);
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9.3.1.2 (per-group affiliation information; TS 24.281 clause 8.3.1.2): reads the document of
+// clause 9.2.2.2.6 as clause 9.2.2.3.3 does: the "entity" (step 7), the one <tuple> and its "id" (step 8), the "client"
+// of each <affiliation> (step 11 c) i)) and the <p-id> (step 12). The service is named by the namespace of the
+// <affiliation> elements, or of the <p-id> when there is none (a de-affiliation).
+GroupAffiliation parse_group_affiliation(std::string_view xml) {
+  auto doc = document(xml);
+  auto root = xmlDocGetRootElement(doc.get());
+  if (!is(root, "presence", pidf_ns)) invalid("wrong PIDF namespace");
+  GroupAffiliation affiliation;
+  affiliation.group_id = attr(root, "entity");
+  auto tuple = unique_child(root, "tuple", pidf_ns);
+  affiliation.user_id = attr(tuple, "id");
+  if (affiliation.group_id.empty() || affiliation.user_id.empty()) invalid("missing PIDF identity");
+  bool mcptt = false;
+  for (auto node = unique_child(tuple, "status", pidf_ns)->children; node; node = node->next) {
+    const bool video = is(node, "affiliation", mcvideo_affiliation_ns);
+    if (!video && !is(node, "affiliation", affiliation_ns)) {
+      if (is(node, "affiliation", mcdata_affiliation_ns)) invalid("MCData affiliation");
+      continue;
+    }
+    (video ? affiliation.mcvideo : mcptt) = true;
+    const auto client = attr(node, "client");
+    if (client.empty()) invalid("an affiliation without a client is no per-group affiliation");
+    if (std::find(affiliation.clients.begin(), affiliation.clients.end(), client) != affiliation.clients.end())
+      invalid("duplicate affiliation client");
+    affiliation.clients.push_back(client);
+  }
+  if (mcptt && affiliation.mcvideo) invalid("mixed MC service affiliation");
+  if (!mcptt && !affiliation.mcvideo)
+    affiliation.mcvideo = unique_child(root, "p-id", mcvideo_affiliation_ns, false) != nullptr;
+  if (auto id = unique_child(root, "p-id", affiliation_namespace(false, affiliation.mcvideo), false))
+    affiliation.publication_id = text(id);
+  return affiliation;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clause 7.2.3 with clause 7.4.1.2.2: writes the application/poc-settings+xml of a client: automatic
 // answer mode, the selected user profile index and multiplex support "false" (the default of the overload below).
 std::string poc_settings_xml(std::string_view client_id, unsigned profile_index) {

@@ -241,6 +241,8 @@ bool McServer::pre_session_call_reinvite(const SipMessage &message, User &user,
   forwarded.request_uri = leg->session ? leg->session->uri : session_service_;
   event("pre_session_call_reinvite", {{"user_id", user.id}, {"session_uri", session->uri}, {"leg", leg->dialog}});
   invite_request(forwarded, user, response);
+  // A re-INVITE that goes on to the other party first (private_transfer_reinvite) is answered with its answer.
+  if (response.deferred) return true;
   if (response.status_code / 100 == 2) {
     // The session's media, with the floor priority the controlling function negotiated (TS 24.380 clause 14.3.3)
     // and its acceptance of an upgrade's implicit floor request (TS 24.380 clauses 14.3.5 and 14.3.6).
@@ -742,10 +744,21 @@ void McServer::pre_session_refer(const SipMessage &message, const User &user, Si
       }
   }
   // TS 24.379 clause 11.1.6.3.1.4 step 14: an ambient listening call's 200 (OK) tells the originator it may release
-  // the call (annex D.3, RFC 6809).
+  // the call (annex D.3, RFC 6809). Clause 11.1.8.2.3 step 2 b): over the session, the 200 (OK) "received for the
+  // MCPTT call" of a call announcing a transfer is the REFER's, which so waits for the answer to the INVITE, as step 15
+  // has it for a call to a functional alias, to carry the target's <replaces-header-value> (pre_session_answer).
+  bool announcing = false;
   for (const auto &part : pre_session_open_parts(user, refer.entry.body))
-    if (part.content_type == svc_.info_mime && parse_service_info_(part.body).session_type == svc_.ambient)
-      response.headers.push_back({"Feature-Caps", ambient_release_caps()});
+    if (part.content_type == svc_.info_mime) {
+      const auto info = parse_service_info_(part.body);
+      if (info.session_type == svc_.ambient) response.headers.push_back({"Feature-Caps", ambient_release_caps()});
+      announcing = pre_session_refer_waits(info);
+    }
+  if (announcing) {
+    response = SipResponse{};
+    response.deferred = true;
+    session->refer_transaction = message.transaction_id;
+  }
   // TS 24.380 clause 9.3.2.3.2: the session is in use from the REFER on.
   session->control->refer_received();
   session->adhoc_call = false;
@@ -770,6 +783,9 @@ void McServer::pre_session_refer(const SipMessage &message, const User &user, Si
                      pre_session_open_parts(user, std::move(refer_location)));
   } catch (const std::exception &error) {
     event("pre_session_call_failed", {{"user_id", user.id}, {"reason", error.what()}});
+    SipResponse failure;
+    failure.status_code = 500;
+    pre_session_refer_answered(*session, failure); // a REFER still waiting (announcing) gets the failure
     // The REFER was accepted (200 (OK)) but no call was set up: as for a call refused before a leg existed
     // (pre_session_dispatch, TS 24.380 clause 9.3.2.4.11), a Disconnect naming the session tells the client, which
     // otherwise waits for a Connect that never comes.
@@ -1137,6 +1153,9 @@ void McServer::pre_session_answer(const std::shared_ptr<Leg> &leg, const SipResp
     }
     return;
   }
+  // TS 24.379 clause 11.1.8.2.3 step 2 b): the REFER of a call announcing a transfer gets its 200 (OK), with the 2xx's
+  // MCPTT-Info (the target's <replaces-header-value>), ahead of the Connect, as any other REFER's.
+  if (!session->adhoc_call) pre_session_refer_answered(*session, response);
   pre_session_send(*session, session->control->connect(connect, monotonic_ms()));
   // TS 24.379 clause 17.3.2.2.1, 2xx steps 1 to 4: the media plane (the Connect, TS 24.380 clause 9.3.2.4.10), the
   // REFER's 200 (OK) with the 2xx's MCPTT-Info, then the re-INVITE of a priority ad hoc group call (clause
@@ -1297,8 +1316,10 @@ bool McServer::pre_session_invite_member(const std::shared_ptr<Session> &call, c
   pre_session_bind(session, leg);
   add_leg(leg);
   session->control->refer_received(); // 'G: Pre-established session in use' from now on (clause 9.3.2.3.3 step 5)
-  // A group call: TS 24.379 clause 10.1.1.3.2 steps 7 and 8, the member's own Answer-Mode Indication.
-  bool manual = group_answer_mode(user, std::time(nullptr), call->policy.value("answer_mode", "Auto")) == "Manual";
+  // A group call: TS 24.379 clause 10.1.1.3.2 steps 7 and 8, the member's own Answer-Mode Indication; an ad hoc group
+  // call (clause 17.3.2.1.2 step 7 ii) also automatically by local policy (adhoc_auto_commencement).
+  bool manual = adhoc_answer_mode(user, std::time(nullptr), call->policy.value("answer_mode", "Auto"),
+                                  adhoc_auto_commencement(*call)) == "Manual";
   if (call->private_call) {
     // Clauses 6.3.2.2.5.3 and 6.3.2.2.6.3: the Answer-Mode of the call, else the user's cached Answer-Mode Indication.
     const auto headers = with_cached_answer_mode(call->answer_headers, user);

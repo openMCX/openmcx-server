@@ -33,7 +33,10 @@ void McServer::disconnect_user(const std::string &id, const std::shared_ptr<Sess
 // MCVideo.
 void McServer::send_notice(Leg &leg, const FloorNotice &notice) {
   // A call without media plane control has no channel to send on (TS 24.379 clause 11.1.2).
-  if (!leg.remote || !leg.active || leg.session->no_media_control) return;
+  // The grant by the 200 (OK) of TS 24.380 clause 14.3.4 reaches the leg before it is active
+  // (grant_implicit_in_answer): its own records are kept, no message is sent (McpttServer::send_floor_notice).
+  const bool granted_by_answer = leg.granted_by_answer && notice.kind == FloorNoticeKind::Granted;
+  if (!leg.remote || (!leg.active && !granted_by_answer) || leg.session->no_media_control) return;
   media_control_notice(leg, notice);
 }
 

@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # ------------------------------------------------------------------------------
 def main():
-    """Run the functional alias checks FA-01 to FA-18 and write integration/functional-alias-results.json."""
+    """Run the functional alias checks FA-01 to FA-19 and write integration/functional-alias-results.json."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compose', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
@@ -503,6 +503,62 @@ def main():
         wait(
             'FA-18 both aliases given up',
             lambda: duty_officer not in active_aliases() and incident_commander not in active_aliases(),
+        )
+
+        # FA-19 the subscription to the users of an alias (TS 24.379 clause 9A.2.1.3 step 2a): client-b, which may
+        # activate duty-officer and has <allow-query-functional-alias-other-user> (clause 9A.2.2.2.10 step 1),
+        # follows it and is notified of each change (clause 9A.2.2.3.5); on split servers its serving server passes
+        # the SUBSCRIBE on to mcptt-server, which owns the aliases (clause 9A.2.2.2.10), and relays the NOTIFYs.
+        # client-c has the right but may not activate duty-officer (local policy of clause 9A.2.2.3.4 step 5);
+        # client-d may activate patrol-car-12 but lacks the right.
+
+        # ------------------------------------------------------------------------------
+        def follow_result(role, alias, code):
+            """A predicate: the role's last subscription to the users of the alias was answered with the code."""
+            return lambda: status(role).get('alias_follow_result') == {'alias': alias, 'status': code}
+
+        # ------------------------------------------------------------------------------
+        def alias_users(role, alias):
+            """The users of the alias as the role's last per-functional alias NOTIFY listed them, or None."""
+            return (status(role).get('alias_users') or {}).get(alias)
+
+        command('client-b', f'fa follow {duty_officer}')
+        wait(
+            'FA-19 client-b\'s subscription to the users of duty-officer is accepted (200)',
+            follow_result('client-b', duty_officer, 200),
+        )
+        wait(
+            'FA-19 the first NOTIFY lists no user of duty-officer', lambda: alias_users('client-b', duty_officer) == []
+        )
+        command('client-a', f'fa activate {duty_officer}')
+        wait(
+            'FA-19 client-a activates duty-officer and client-b is notified of it',
+            lambda: alias_users('client-b', duty_officer) == [ids['client-a']],
+        )
+        command('client-a', f'fa deactivate {duty_officer}')
+        wait(
+            'FA-19 client-a gives duty-officer up and client-b is notified that nobody holds it',
+            lambda: duty_officer not in active_aliases() and alias_users('client-b', duty_officer) == [],
+        )
+        command('client-b', f'fa unfollow {duty_officer}')
+        wait('FA-19 client-b ends the subscription (200)', follow_result('client-b', duty_officer, 200))
+        command('client-c', f'fa follow {duty_officer}')
+        wait(
+            'FA-19 client-c, not among the users of duty-officer, is refused with 403',
+            follow_result('client-c', duty_officer, 403),
+        )
+        command('client-d', f'fa follow {patrol_car}')
+        wait(
+            'FA-19 client-d, without <allow-query-functional-alias-other-user>, is refused with 403',
+            follow_result('client-d', patrol_car, 403),
+        )
+        command('client-c', f'fa follow {patrol_car} fetch')
+        wait(
+            'FA-19 client-c fetches the users of patrol-car-12 once (Expires 0)',
+            lambda: (
+                follow_result('client-c', patrol_car, 200)()
+                and sorted(alias_users('client-c', patrol_car) or []) == sorted([ids['client-d'], ids['client-c']])
+            ),
         )
 
         # FA-16 and FA-17: TS 24.379 clause 9.2.2.3.3 step 10 a0, a de-affiliation refused while the group document

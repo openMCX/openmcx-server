@@ -15,7 +15,9 @@ steps 4A, 4B and 8), and tells the outcome by NOTIFY with the PUBLISH's <p-id-fa
 (clause 11.1.1.4.2 step 8a), and the caller re-invites it with the called alias; an alias without activated users is
 rejected with warning 145 (table 4.4.2-2), and a call made with a calling alias outside the alias call policy with
 warning 171 or 172 (clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10); terminating INVITEs present the caller's
-alias only when it is activated (clause 10.1.1.3.1.1 step 6a).
+alias only when it is activated (clause 10.1.1.3.1.1 step 6a). A subscription to the users of an alias carries
+<req-type> "fa-user-status-determination" and is answered 200 or 403 (clauses 9A.2.1.3 step 2a and 9A.2.2.2.10), and a
+per-functional alias NOTIFY lists the users of the alias (clause 9A.3.1.2).
 
 Usage: verify_functional_alias.py capture.pcap --service sip:mcptt@DOMAIN --output result.json
 
@@ -133,6 +135,41 @@ def main():
         for message in messages
         if message['request'] and message['method'] == 'NOTIFY' and FA_NS in message['body']
     ]
+    # TS 24.379 clause 9A.2.1.3 step 2a and clause 9A.2.2.2.10: a subscription to the users of an alias, from the
+    # client or passed on by its serving server, names the alias with <req-type> "fa-user-status-determination" (a
+    # contentType, annex F.1.2); it is answered 200 or 403, and the per-functional alias NOTIFY names the alias as
+    # the entity and each user that activated it in the "user" attribute (clause 9A.3.1.2).
+    user_subscribes = [
+        message
+        for message in messages
+        if message['request']
+        and message['method'] == 'SUBSCRIBE'
+        and re.search(
+            r'<req-type(?: type="Normal")?>(?:<mcpttString>)?fa-user-status-determination'
+            r'(?:</mcpttString>)?</req-type>',
+            message['body'],
+        )
+    ]
+    check(
+        'a subscription to the users of an alias names the alias with <req-type> fa-user-status-determination,'
+        ' answered 200 or 403 (9A.2.1.3 step 2a, 9A.2.2.2.10)',
+        bool(user_subscribes)
+        and all('.alias@' in message['info'].get('mcptt-request-uri', '') for message in user_subscribes)
+        and {
+            response['status']
+            for message in user_subscribes
+            for response in responses(message)
+            if response['status'] >= 200
+        }
+        == {200, 403},
+    )
+    check(
+        'a per-functional alias NOTIFY names the alias as entity and a user that activated it (9A.3.1.2)',
+        any(
+            re.search(r'entity="sip:[^"]*\.alias@', message['body']) and re.search(r' user="sip:', message['body'])
+            for message in notifies
+        ),
+    )
 
     # ------------------------------------------------------------------------------
     def pid(body):

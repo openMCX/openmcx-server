@@ -612,6 +612,8 @@ TLS_CA = "/config/tls/ca.crt";
             },
             "mcdata": {
                 "service_uri": mcdata_service,
+                # TS 24.484 clause 6.3.13.2.3 a) 1): the PSI of the CMS, whose SIP front the MCPTT server is.
+                "cms_psi": service,
                 "max_payload_size_sds_cplane_bytes": 1000,
                 "max_data_size_sds_bytes": 4000,
                 "max_data_size_fd_bytes": 4000,
@@ -664,6 +666,10 @@ TLS_CA = "/config/tls/ca.crt";
                     # TS 24.481 clause 6.3.13.3.1: the PSI of its GMS subscription proxy function, when the lab names
                     # one apart from the MCPTT PSI.
                     **({"gms_subscription_psi": f"sip:{source['gms_user']}@{domain}"} if source.get("gms_user") else {}),
+                    # TS 24.484 clause 6.2.4.1 (TS 24.481 clause 6.2.5.1 for the GMS): the authorized MCS server list,
+                    # the PSIs of the MCVideo and MCData servers, which subscribe to their service configuration
+                    # documents (TS 24.484 clause 6.3.13.3.2.4) at the CMS's SIP front, this server.
+                    "mcs_servers": [mcvideo_service, mcdata_service],
                     "max_talk_ms": 30000,
                     "adhoc_call": {"enabled": True, "max_participants": 8},
                 },
@@ -788,6 +794,8 @@ TLS_CA = "/config/tls/ca.crt";
                 },
                 "mcvideo": {
                     "service_uri": mcvideo_service,
+                    # TS 24.484 clause 6.3.13.2.3 a) 1): the PSI of the CMS, whose SIP front the MCPTT server is.
+                    "cms_psi": service,
                     "max_talk_ms": 30000,
                     **server_roles(video_servers, name, mcvideo_service),
                 },

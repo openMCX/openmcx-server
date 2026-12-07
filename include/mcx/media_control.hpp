@@ -46,9 +46,33 @@ struct FloorNotice {
 };
 
 //------------------------------------------------------------------------------
-// TS 24.380 clauses 6.3.4.3, 6.3.4.4 and 6.3.4.5: the general states 'G: Floor Idle', 'G: Floor Taken' and
-// 'G: pending Floor Revoke' of the floor control server.
-enum class FloorState { Idle, Taken, PendingRevoke };
+// TS 24.380 clauses 6.3.4.3, 6.3.4.4, 6.3.4.5 and 6.3.4.8: the general states 'G: Floor Idle', 'G: Floor Taken',
+// 'G: pending Floor Revoke' and 'G: Initialising' of the floor control server.
+enum class FloorState { Idle, Taken, PendingRevoke, Initialising };
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.8.3: a floor request of an invited constituent MCPTT group of a temporary group session, the
+// application/vnd.3gpp.mcptt-floor-request+xml body (TS 24.379 annex F.5) of the SIP INFO request its
+// non-controlling MCPTT function sent (TS 24.379 clause 6.3.4.1.3): one current speaker of the constituent group.
+struct ConstituentFloorRequest {
+  std::string participant;   // <user-id>: the MCPTT ID of the user with the permission to send media
+  bool dual{false};          // <floor-type> "dual" (TS 24.380 clause 6.3.6), else "general"
+  std::uint8_t priority{};   // <floor-priority>
+  std::uint8_t preemptive{}; // the pre-emption level clause 4.1.1.4 gives it (from its <floor-indicator>, local policy)
+
+  bool operator==(const ConstituentFloorRequest &) const = default;
+};
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.8.4 step 1a ii: the implicit floor request (clause 14) of the floor participant initialising
+// the temporary group session, with its floor priority and pre-emption level (clause 4.1.1.4).
+struct InitiatorFloorRequest {
+  std::string participant;
+  std::uint8_t priority{};
+  std::uint8_t preemptive{};
+
+  bool operator==(const InitiatorFloorRequest &) const = default;
+};
 
 //------------------------------------------------------------------------------
 // TS 24.380 clause 6.3.4.4.13: the outcome of a Queued Floor Requests Cancel Request at the floor control server
@@ -105,6 +129,22 @@ public:
   // that participant does not hold the floor or a revoke is already pending.
   virtual std::vector<FloorNotice> revoke(std::string_view participant, std::uint64_t now_ms, std::uint16_t cause) {
     (void)participant, (void)now_ms, (void)cause;
+    return {};
+  }
+
+  // TS 24.380 clause 6.3.4.8.2: a temporary group session enters 'G: Initialising' (clause 6.3.4.2.2 step 4). An
+  // arbitration without that state (MCVideo transmission control) is never put in it.
+  virtual void initialise() {}
+
+  // TS 24.380 clause 6.3.4.8.3: in 'G: Initialising', the floor request of a constituent MCPTT group is cached.
+  virtual void cache_constituent_request(const ConstituentFloorRequest &request) { (void)request; }
+
+  // TS 24.380 clause 6.3.4.8.4: every invited constituent MCPTT group has sent a final SIP response: leaves
+  // 'G: Initialising' for 'G: Floor Taken' or 'G: Floor Idle' with the notices that brings. initiator: the implicit
+  // floor request of the participant initialising the session, when it negotiated one.
+  virtual std::vector<FloorNotice> initialised(const std::optional<InitiatorFloorRequest> &initiator,
+                                               std::uint64_t now_ms) {
+    (void)initiator, (void)now_ms;
     return {};
   }
 

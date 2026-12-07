@@ -182,6 +182,7 @@ McpttInfo full_info(const ServiceProfile &service) {
                   {"forwarding-sequence-number", "1"},
                   {"forwarding-call-outcome", "success"},
                   {"forwarded-by-functional-alias", "sip:forwarder-fa@example.test"},
+                  {"forwarding-target-is-functional-alias", "true"},
                   {"req-type", "functional-alias-status-determination"},
                   {"resp-type", "ad-hoc-emergency-alert-participant-criteria-modification"},
                   {"mc-service-auth-result", "true"},

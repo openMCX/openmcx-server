@@ -19,7 +19,9 @@ Granted. A join of a chat group call that exists is not an implicit floor reques
 without queueing (TS 24.380 clause 6.3.5.2.2 item 3c); the client refuses "rejoin implicit" (TS 24.380 clause 6.2.1
 item 2). An upgrade of the call to an emergency call by re-INVITE with "mc_implicit_request" is an implicit floor
 request too (TS 24.379 clause 6.4): echoed in the 200 (OK) and granted, pre-empting the talker (TS 24.380 clause
-6.3.4.4.12). The wire checks are verify_implicit_floor.py.
+6.3.4.4.12). With a fixture prepared with --grant-in-answer (the clients offer "mc_granted", the server grants by it)
+the calls initiated with the floor free are granted by "mc_granted" in the 200 (OK) (TS 24.380 clause 14.3.4; the
+client reports "granted"), the others as before. The wire checks are verify_implicit_floor.py.
 
 Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19).
 """
@@ -55,6 +57,9 @@ def main():
     site = json.loads((generated / 'site.json').read_text())
     chat = next(entry for entry in site['groups'] if entry.get('type') == 'chat')
     prearranged = configs['client-a']['mcptt']['group_id']
+    # TS 24.380 clauses 14.2.4 and 14.3.4: with --grant-in-answer a request into a call whose floor is free is granted
+    # by the 200 (OK) itself.
+    free_floor = 'granted' if configs['client-a']['mcptt'].get('offer_granted') else 'accepted'
     checks = []
     result = dict(scenario='implicit-floor-request', passed=False, checks=checks)
 
@@ -154,7 +159,7 @@ def main():
         # IF-01 prearranged group call with an implicit floor request: granted without a Floor Request.
         before = received()
         command('client-a', f'call implicit={SPEECH}')
-        wait('IF-01 the 200 (OK) accepts the implicit floor request', implicit('client-a', 'accepted'))
+        wait('IF-01 the 200 (OK) accepts the implicit floor request', implicit('client-a', free_floor))
         wait('IF-01 the originator is granted and the members hear it', talks('client-a', ['client-b'], before), 20)
         assert status('client-a').get('call_type') == 'prearranged'
 
@@ -200,7 +205,7 @@ def main():
         # IF-04 emergency group call with an implicit floor request.
         before = received()
         command('client-a', f'call emergency implicit={SPEECH}')
-        wait('IF-04 the emergency call accepts the implicit floor request', implicit('client-a', 'accepted'))
+        wait('IF-04 the emergency call accepts the implicit floor request', implicit('client-a', free_floor))
         wait('IF-04 the emergency originator is granted', talks('client-a', ['client-b'], before), 20)
         command('client-a', 'release')
         command('client-a', 'emergency off')
@@ -216,14 +221,14 @@ def main():
         # IF-06 private call with an implicit floor request: granted once the callee answers.
         before = received()
         command('client-a', f"private {ids['client-b']} auto implicit={SPEECH}")
-        wait('IF-06 the private call accepts the implicit floor request', implicit('client-a', 'accepted'), 20)
+        wait('IF-06 the private call accepts the implicit floor request', implicit('client-a', free_floor), 20)
         wait('IF-06 the private caller is granted', talks('client-a', ['client-b'], before), 20)
         hangup_all('IF-06 private call released')
 
         # IF-07 ad hoc group call with an implicit floor request.
         before = received()
         command('client-a', f"adhoc {ids['client-b']} {ids['client-c']} implicit={SPEECH}")
-        wait('IF-07 the ad hoc call accepts the implicit floor request', implicit('client-a', 'accepted'), 20)
+        wait('IF-07 the ad hoc call accepts the implicit floor request', implicit('client-a', free_floor), 20)
         wait('IF-07 the ad hoc initiator is granted', talks('client-a', ['client-b', 'client-c'], before), 20)
         hangup_all('IF-07 ad hoc call released')
 
@@ -236,7 +241,7 @@ def main():
             30,
         )
         command('client-a', f'chat implicit={SPEECH}')
-        wait('IF-08 the chat creator is accepted', implicit('client-a', 'accepted'))
+        wait('IF-08 the chat creator is accepted', implicit('client-a', free_floor))
         wait('IF-08 the chat creator is granted', lambda: status('client-a').get('talking'), 20)
         command('client-b', f'chat implicit={SPEECH}')
         wait('IF-08 the chat joiner is not accepted', implicit('client-b', 'not accepted'), 20)

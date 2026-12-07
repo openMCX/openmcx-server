@@ -132,6 +132,15 @@ void McServer::initial_floor_state(const std::shared_ptr<Leg> &leg, const std::s
     ambient_floor(session, *leg);
     return;
   }
+  // TS 24.380 clause 6.3.4.8: in 'G: Initialising' a participant is told the floor state once it is left; the
+  // initiator's implicit floor request waits for it (clause 6.3.4.8.4).
+  if (session->floor_initialising) {
+    floor_initialising_check(session);
+    return;
+  }
+  // TS 24.380 clause 6.3.5.2.2 item 1b: granted by the 200 (OK) (clause 14.3.4), the participant is in 'U: permitted'
+  // already; told the floor state below only if it has lost the floor since.
+  if (std::exchange(leg->granted_by_answer, false) && session->arbitrator->owner() == leg->user) return;
   if (initial_service_state(leg, session)) return;
   if (session->no_media_control) return; // nothing to arbitrate (TS 24.281 clause 10.2.3)
   const auto owner = session->arbitrator->owner();
@@ -141,6 +150,30 @@ void McServer::initial_floor_state(const std::shared_ptr<Leg> &leg, const std::s
     send_notice(*leg, FloorNotice{FloorNoticeKind::Idle, leg->user, "", 0});
     session->arbitrator->start_idle(monotonic_ms());
   }
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clauses 6.3.4.2.2 and 6.3.4.8.4: a temporary group session leaves 'G: Initialising' once the initiator's
+// basic floor control state machine is initialised (step 2: its leg active) and every constituent group invited has
+// sent a final SIP response: no invitation sent for it in that state is still unanswered (a leg answered is active, a
+// leg refused or timed out by the SIP timers is gone). The initiator's implicit floor request
+// (initiator_floor_request) and the floor requests cached from the constituent groups are then arbitrated, and every
+// participant is told the outcome.
+void McServer::floor_initialising_check(const std::shared_ptr<Session> &session) {
+  if (!current_session(session) || !session->floor_initialising) return;
+  std::shared_ptr<Leg> origin;
+  std::set<std::string> pending;
+  for (const auto &leg : session_legs(*session)) {
+    if (leg->origin) origin = leg;
+    if (!leg->origin && !leg->active && !leg->constituent.empty()) pending.insert(leg->constituent);
+  }
+  if (!origin || !origin->active || !pending.empty()) return;
+  session->floor_initialising = false;
+  const auto initiator = initiator_floor_request(*origin, session);
+  notices(*session, session->arbitrator->initialised(initiator, monotonic_ms()));
+  const auto owner = session->arbitrator->owner();
+  event("floor_initialised",
+        {{"session_uri", session->uri}, {"implicit_request", initiator.has_value()}, {"owner", owner.value_or("")}});
 }
 
 //------------------------------------------------------------------------------
@@ -183,6 +216,8 @@ void McServer::release_departed_leg(const std::shared_ptr<Leg> &leg, const std::
   leg->audio.reset();
   leg->floor.reset();
   notices(*session, session->arbitrator->release(leg->user, monotonic_ms()));
+  // TS 24.380 clause 6.3.4.8.4: a refused or failed invitation is its constituent group's final SIP response.
+  if (session->floor_initialising) schedule([this, session] { floor_initialising_check(session); });
   if (!session->ambient.empty()) {
     // TS 24.379 clause 11.1.6.4.3: the listening user's BYE follows the listened-to user's
     // release; TS 24.379 clause 11.1.6.4.4: a participant's BYE releases the other one.
@@ -229,34 +264,9 @@ void McServer::release_departed_leg(const std::shared_ptr<Leg> &leg, const std::
 // TS 24.379 clauses 6.3.8.1 and 6.3.8.2 (T4, TNG3, private call timer, minimum affiliated members) and TS 23.379
 // clause 10.6.2.5.2 step 3 (broadcast); policy revalidation; expiry of subscriptions and registrations; and the
 // status file.
-//------------------------------------------------------------------------------
-// TS 24.379 clause 6.3.3.1.19 and TS 24.380 clause 11: read the service configuration from the CMS every 30 seconds,
-// every 2 seconds until the first answer.
-void McServer::refresh_service_config(std::uint64_t now) {
-  const bool known = !service_config_.empty();
-  if (service_config_at_ && now - service_config_at_ < (known ? 30000u : 2000u)) return;
-  service_config_at_ = now;
-  try {
-    auto config = internal("cms", std::string("/internal/service-config?service=") + svc_.name);
-    if (!config.is_object() || !config.contains("resource_priority")) return;
-    auto protection = service_protection_of(config);
-    if (!protection) return;
-    if (config != service_config_)
-      event("service_config_read",
-            Json{{"resource_priority", config.at("resource_priority")},
-                 {"signalling_protection", config.at("signalling_protection")},
-                 {"protection_between_servers", config.at("protection_between_servers")}});
-    service_config_ = std::move(config);
-    signalling_protection_ = protection;
-  } catch (const std::exception &error) {
-    if (!known) event("service_config_unavailable", Json{{"reason", error.what()}});
-  }
-}
-
-//------------------------------------------------------------------------------
 void McServer::tick() {
   auto now = monotonic_ms();
-  refresh_service_config(now);
+  service_config_client_.tick(now);
   if (!policy_clients_.empty()) policy_tick(now);
   location_.tick(now);
   docsub_tick(now);
@@ -281,6 +291,7 @@ void McServer::tick() {
   for (const auto &[group, session] : sessions_) supervise_session(group, session, now);
   retry_floor_messages(now);
   expire_users(now);
+  csk_renewal_tick(now);
   if (now - last_save_ > 200) save_status(now);
 }
 
@@ -548,6 +559,7 @@ void McServer::save_status(std::uint64_t now) {
   status_["group_document_subscriptions"] = docsub_status();
   status_["configuration_subscriptions"] = {{"counters", configsub_counters_.json()},
                                             {"active", config_subscriptions_.size()}};
+  status_["service_configuration"] = service_config_client_.status();
   status_["xml_protection"] = {
       {"enabled", xml_protection()}, {"encrypted", xml_encrypted_},         {"decrypted", xml_decrypted_},
       {"refused", xml_refused_},     {"integrity", integrity_protection()}, {"signed", xml_signed_},
@@ -618,6 +630,7 @@ Json McServer::session_status(const std::string &group, const std::shared_ptr<Se
                                                         : "prearranged"},
                 {"initiator", session->initiator},
                 {"floor_owner", session->arbitrator->owner().value_or("")},
+                {"floor_initialising", session->floor_initialising},
                 {"participants", Json::array()},
                 {"established", session->established},
                 {"priority", priority_name(priority)},

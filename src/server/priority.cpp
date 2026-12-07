@@ -152,9 +152,9 @@ std::optional<EmergencyLocation> McServer::message_location(const SipMessage &me
 std::vector<BodyPart> McServer::priority_parts(const McpttInfo &request, const PriorityState *state) const {
   auto info = request;
   // TS 24.379 clause 6.3.3.1.12 steps 2 and 3: an emergency alert carries the <mc-org> of its originator, the
-  // <MissionCriticalOrganization> of the user profile, which is the system's (service configuration).
+  // <MissionCriticalOrganization> of the user profile.
   if (info.alert == true && info.organization.empty())
-    info.organization = service_config_.value("organization", std::string{});
+    info.organization = user_organization(info.originated_by.empty() ? info.calling_user : info.originated_by);
   auto parts = service_parts(info);
   if (info.alert == true) {
     if (!state) {

@@ -11,20 +11,58 @@
 namespace mcx {
 
 //------------------------------------------------------------------------------
-// Helper: the authorised user sending a SIP request. A local client's request arrives through the SIP core
-// with its asserted identity in From; a peer participating server asserts its user's identity.
+// Helper: the authorised user sending a SIP request. A local client's request arrives through the SIP core with its
+// asserted identity in From. A request a peer participating function passes on asserts that function's PSI (TS 24.379
+// clause 6.3.2.1.3 step 4, clause 16.2.2.2 step 5 e) and names the user in <mcptt-calling-user-id> (clauses 10.1.1.3.1.1
+// step 5, 10.1.3.3 step 5): the controlling function takes the user from there; a request in the dialog of a call
+// leg is its user's (peer_requester).
 McServer::User &McServer::authenticated(const SipMessage &message) {
   const auto peer = message.source_address == core_address_ ? std::string{} : peer_at(message.source_address);
   if (message.source_address != core_address_ && peer.empty()) throw std::runtime_error("untrusted SIP source");
+  if (!peer.empty()) return peer_requester(message, peer);
   auto asserted = asserted_identity(message);
-  if (asserted.empty() || (peer.empty() && asserted != message.from_uri))
-    throw std::runtime_error("asserted SIP identity mismatch");
-  if (!peer.empty() && role_ == "participating")
-    throw std::runtime_error("a participating server does not control calls");
+  if (asserted.empty() || asserted != message.from_uri) throw std::runtime_error("asserted SIP identity mismatch");
   auto found = users_.find(asserted);
   if (found == users_.end() || found->second.expires <= std::time(nullptr)) throw UnknownUser();
-  if (found->second.peer != peer) throw std::runtime_error("user is not served by the requesting server");
+  if (!found->second.peer.empty()) throw std::runtime_error("user is not served by the requesting server");
   return found->second;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.2.1.3 step 4 with clause 10.1.1.4.1.1 (and every procedure of the controlling function on a
+// request from a participating function): a peer's request asserts the peer's PSI; the user is the one of
+// <mcptt-calling-user-id> (the user of the leg or conference event subscription for a request in its dialog), learned as served by that peer
+// (peer_served). A participating-only server controls no calls; a user served here is refused.
+McServer::User &McServer::peer_requester(const SipMessage &message, const std::string &peer) {
+  if (role_ == "participating") throw std::runtime_error("a participating server does not control calls");
+  if (header_uri(asserted_identity(message)) != header_uri(peers_.at(peer).service_uri))
+    throw std::runtime_error("a relayed request asserts the participating function's PSI");
+  std::string id;
+  std::string client;
+  if (const auto leg = legs_.find(message.dialog_id); leg != legs_.end()) {
+    id = leg->second->user;
+  } else if (const auto subscriber = conference_subscriber(message.dialog_id); !subscriber.empty()) {
+    id = subscriber;
+  } else {
+    const auto info = message_info(message, svc_);
+    id = info.calling_user;
+    client = info.client_id;
+  }
+  if (id.empty()) throw UnknownUser();
+  if (const auto *local = by_id(id); local && local->peer.empty() && local->expires > std::time(nullptr))
+    throw std::runtime_error("user is served here");
+  auto &user = peer_served(id, peer);
+  if (!client.empty()) user.client = client;
+  return user;
+}
+
+//------------------------------------------------------------------------------
+// Helper: the user of a conference event subscription (TS 24.379 clause 10.1.3.4) with the dialog, or empty.
+std::string McServer::conference_subscriber(const std::string &dialog) const {
+  for (const auto &[uri, session] : sessions_)
+    if (const auto found = session->subscriptions.find(dialog); found != session->subscriptions.end())
+      return found->second.user;
+  return {};
 }
 
 //------------------------------------------------------------------------------
@@ -76,6 +114,23 @@ Json McServer::with_protection(Json group) const {
 bool McServer::member(const Json &group, const std::string &id) {
   auto members = group.at("members").get<std::vector<std::string>>();
   return std::find(members.begin(), members.end(), id) != members.end();
+}
+
+//------------------------------------------------------------------------------
+// TS 33.180 clause 7.3.5: "the group-broadcast group ID is predefined and assigned a GMK", which the GMS gives to the
+// members of the group (clause 7.3.1); a group-broadcast group's members are its subordinate groups (TS 23.379 clause
+// 10.6.2.5.2.1), whose users its calls reach, so they may subscribe to its key as its own members may.
+bool McServer::key_member(const Json &group, const std::string &id) {
+  if (member(group, id)) return true;
+  if (group.value("type", std::string{}) != "group-broadcast") return false;
+  for (const auto &subordinate : group.value("subordinate_groups", std::vector<std::string>{})) {
+    try {
+      if (member(group_profile(subordinate), id)) return true;
+    } catch (const std::exception &) {
+      // The subordinate group's document is not available: not this one.
+    }
+  }
+  return false;
 }
 
 //------------------------------------------------------------------------------

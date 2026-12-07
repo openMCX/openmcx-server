@@ -34,33 +34,25 @@ void McServer::PartsGlue::each_registration_user(const std::function<void(const 
 }
 
 //------------------------------------------------------------------------------
-// TS 24.379 clause 9.2.2.3.3: a participating-only server takes no registration; the PIDF must be one and in this
-// service's namespace (TS 24.379 clause 9.3.1); RFC 3261 section 20.19: a missing or malformed Expires is a bad
-// request.
-std::optional<int> McServer::PartsGlue::registration_refusal(const SipMessage &message, Affiliation &affiliation,
-                                                             std::uint64_t &expires_s) {
-  if (server_.role_ == "participating") return 403;
-  (void)asserted_identity(message);
-  std::optional<Affiliation> parsed;
-  for (const auto &part : message.parts)
-    if (part.content_type == "application/pidf+xml") {
-      if (parsed) throw std::runtime_error("duplicate PIDF");
-      parsed = parse_affiliation(part.body);
-    }
-  if (parsed && !server_.own_affiliation(*parsed)) return 403;
-  const auto expires = parse_expires(get_header(message.headers, "Expires"));
-  if (!parsed || !expires) return 400;
-  affiliation = *parsed;
-  expires_s = *expires;
-  return std::nullopt;
+// TS 24.379 clause 9.2.2.2.6, last paragraph: the server owning the group refused a served user's affiliation (the
+// group entry is removed) or de-affiliation (clause 9.2.2.3.3 step 10 a0: the user stays affiliated, as on a single
+// server, deaffiliation_forbidden); the user's subscribers are told the outcome (clause 9.2.2.2.5).
+void McServer::PartsGlue::registration_refused(const std::string &id, const std::string &group, bool deaffiliation) {
+  auto *user = server_.by_id(id);
+  if (!user || !user->peer.empty() || user->groups.contains(group) == deaffiliation) return;
+  auto groups = user->groups;
+  if (deaffiliation)
+    groups.insert(group);
+  else
+    groups.erase(group);
+  event(deaffiliation ? "deaffiliation_refused" : "affiliation_refused",
+        {{"user_id", id}, {"group_id", group}, {"reason", "refused by the controlling server"}});
+  server_.apply_affiliation(*user, std::move(groups));
 }
 
 //------------------------------------------------------------------------------
-// Helper: the user with the public user identity.
-std::optional<PeerUser> McServer::PartsGlue::registration_user(const std::string &sip) {
-  const auto found = server_.users_.find(sip);
-  return found == server_.users_.end() ? std::nullopt : std::optional(server_.peer_user(found->second));
-}
+// TS 24.379 clause 9.2.2.3.3: a participating-only server takes no affiliation from its peers.
+bool McServer::PartsGlue::registration_accepted() const { return server_.role_ != "participating"; }
 
 //------------------------------------------------------------------------------
 // Helper: the user with the MC service ID, live or not.
@@ -70,45 +62,57 @@ std::optional<PeerUser> McServer::PartsGlue::registration_user_by_id(const std::
 }
 
 //------------------------------------------------------------------------------
-// TS 24.379 clause 9.2.2.3.3: an affiliation to a group controlled here, of a member of the group (or of a regroup
-// the peer vouches for).
+// TS 24.379 clause 9.2.2.3.3 steps 4 and 5: an affiliation to a group of the GMS controlled here, of a member of the
+// group (or of a regroup the peer vouches for).
 bool McServer::PartsGlue::registration_group_allowed(const std::string &group, const std::string &id,
                                                      const std::string &peer) {
-  return server_.group_controller(group).empty() &&
-         (server_.member(server_.group_profile(group), id) || server_.regroup_vouched(group, peer));
+  if (!server_.group_controller(group).empty()) return false;
+  try {
+    return server_.member(server_.group_profile(group), id) || server_.regroup_vouched(group, peer);
+  } catch (const std::exception &) { // no group document
+    return false;
+  }
 }
 
 //------------------------------------------------------------------------------
-// TS 24.379 clause 9.2.2.3.3: a withdrawn user loses its affiliations and functional aliases, and its calls.
-void McServer::PartsGlue::withdraw_peer_user(const std::string &sip, const std::string &id) {
-  auto &user = server_.users_.at(sip);
-  user.expires = 0;
-  user.groups.clear();
-  server_.deactivate_functional_aliases(id);
-  server_.schedule([this, id] { server_.disconnect_user(id); });
+// TS 24.379 clause 9.2.2.3.3 step 10 a0 (deaffiliation_forbidden).
+bool McServer::PartsGlue::deaffiliation_refused(const std::string &id, const std::string &group) {
+  const auto *user = server_.by_id(id);
+  return user && !server_.deaffiliation_forbidden(*user, {group}).empty();
 }
 
 //------------------------------------------------------------------------------
-// TS 24.379 clause 9.2.2.3.3: the user's entry, served by the peer; a user moving from another peer loses its calls.
-// Its groups change with its affiliations (peer_user_changed).
-void McServer::PartsGlue::update_peer_user(const std::string &sip, const Affiliation &affiliation,
-                                           const std::string &peer, const std::set<std::string> & /*groups*/,
-                                           std::uint64_t expires_s) {
-  auto &user = server_.users_[sip];
-  if (!user.peer.empty() && user.peer != peer)
-    server_.schedule([this, id = affiliation.user_id] { server_.disconnect_user(id); });
-  user.id = affiliation.user_id;
-  user.client = affiliation.client_id;
-  user.sip = sip;
-  user.peer = peer;
-  user.expires = std::time(nullptr) + static_cast<std::time_t>(expires_s);
+// TS 24.379 clause 9.2.2.3.3 steps 10 a) and 11: the user's entry at this controlling server, served by the peer: its
+// client, its group affiliations (apply_affiliation), with no end of its own (Expires 4294967295, step 6). A user
+// moving from another peer loses its calls.
+void McServer::PartsGlue::peer_affiliation(const std::string &id, const std::string &client, const std::string &peer,
+                                           const std::string &group, bool affiliated) {
+  auto &user = server_.peer_served(id, peer);
+  if (!client.empty()) user.client = client;
+  auto groups = user.groups;
+  if (affiliated)
+    groups.insert(group);
+  else
+    groups.erase(group);
+  if (groups != user.groups) server_.apply_affiliation(user, std::move(groups));
 }
 
 //------------------------------------------------------------------------------
-// TS 24.379 clause 9.2.2.3.3: the user's affiliations take effect (apply_affiliation).
-void McServer::PartsGlue::peer_user_changed(const std::string &sip, const std::optional<PeerUser> & /*previous*/,
-                                            std::set<std::string> groups) {
-  server_.apply_affiliation(server_.users_.at(sip), std::move(groups));
+// The entry of a user served by a peer, learned from the peer's affiliations and requests (TS 24.379 clauses
+// 9.2.2.3.3 and 6.3.2.1.3: the MC service ID from <mcptt-calling-user-id>): keyed by its MC service ID, which is also
+// the Request-URI of the requests this controlling server sends towards it (through that peer, user_route). How the
+// controlling function finds the participating function serving a user is out of the scope of TS 24.379 (clause
+// 10.1.1.4.1.1 NOTE 4). A user moving from another peer loses its calls.
+McServer::User &McServer::peer_served(const std::string &id, const std::string &peer) {
+  auto *user = by_id(id);
+  if (!user) {
+    user = &users_[id];
+    user->id = user->sip = id;
+  }
+  if (!user->peer.empty() && user->peer != peer) schedule([this, id] { disconnect_user(id); });
+  user->peer = peer;
+  user->expires = std::time(nullptr) + static_cast<std::time_t>(max_expires_s);
+  return *user;
 }
 
 //------------------------------------------------------------------------------
@@ -230,6 +234,58 @@ std::vector<SipHeader> McServer::relayed_headers(const std::vector<SipHeader> &h
     if (names.contains(name)) result.push_back(header);
   }
   return result;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.2.1.3 step 4 (and clauses 10.1.3.3, 16.2.2.2 step 5 e) for the requests other than INVITE): a
+// request the participating function passes on for a served user asserts the participating function's PSI, not the
+// user's identity; the user is named in the service information (with_calling_user).
+std::vector<SipHeader> McServer::relayed_to(const std::string &peer, std::vector<SipHeader> headers) const {
+  headers.push_back({"P-Asserted-Identity", "<" + own_service_uri() + ">"});
+  return route_to(peer, std::move(headers));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 6.3.2.1.3 step 8 with 10.1.1.3.1.1 step 5 (and 11.1.1.3.1.1, 10.1.3.3 step 5, TS 24.281 likewise):
+// the service information of the request, copied, with <mcptt-calling-user-id> set to the served user's MC service
+// ID; one with that element alone when the request has none. A signature of the client (TS 24.379 clause 6.6.3) no
+// longer covers the changed body and is left out: the body to the peer is signed with the SPK as the protection
+// between servers asks (protect_outgoing).
+std::vector<BodyPart> McServer::with_calling_user(std::vector<BodyPart> parts, const std::string &id) const {
+  std::erase_if(parts, [](const BodyPart &part) { return part.content_type == signed_mime; });
+  bool found = false;
+  for (auto &part : parts)
+    if (part.content_type == svc_.info_mime) {
+      part.body = service_info_with_calling_user(part.body, id, svc_);
+      found = true;
+    }
+  if (!found) {
+    McpttInfo info;
+    info.calling_user = id;
+    parts.push_back({svc_.info_mime, service_info_xml_(info)});
+  }
+  return parts;
+}
+
+//------------------------------------------------------------------------------
+// Helper: the request with its bodies as with_calling_user gives them.
+SipMessage McServer::relayed_for(const SipMessage &message, const std::string &id) const {
+  auto relayed = message;
+  relayed.parts = with_calling_user(message.parts.empty() && !message.body.empty()
+                                        ? parse_body_parts(message.content_type, message.body)
+                                        : message.parts,
+                                    id);
+  std::tie(relayed.content_type, relayed.body) = message_body(relayed.parts, "mcx-" + random_id());
+  return relayed;
+}
+
+//------------------------------------------------------------------------------
+// Helper: the user served here with the public user identity, else with the MC service ID.
+McServer::User *McServer::served_target(const std::string &uri) {
+  if (const auto found = users_.find(uri); found != users_.end())
+    return found->second.peer.empty() ? &found->second : nullptr;
+  auto *user = by_id(uri);
+  return user && user->peer.empty() ? user : nullptr;
 }
 
 //------------------------------------------------------------------------------

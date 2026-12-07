@@ -11,13 +11,19 @@ refusals of a user outside the alias's user list and beyond its activation limit
 d)), the alias presented in a group call and left out when no longer held (clause 10.2.2.3.1.1
 step 17a), the binding of an alias to a group (clause 20.4) with refusals
 176 (clause 20.4.2.2.2) and 178 (clause 20.4.2.3.2), a private call to an alias redirected with
-300 (clause 10.2.2.2.1), deactivation, and the wire format (clause 20.3.1, annex F.1).
+300 (clause 10.2.2.2.1), deactivation, the functional alias call policy with warnings 171 and 172
+(clauses 10.2.2.3.1.1 step 11A and 10.2.2.3.2 step 6B), and the wire format (clause 20.3.1, annex F.1).
+A subscription to the users of an alias needs <allow-query-functional-alias-other-user> (clause
+20.2.2.2.10 step 1); on split servers (--split) the serving server passes it on to mcvideo-server, which
+owns the aliases (clause 20.2.2.2.10), and relays its answer and NOTIFYs.
 
 Run against a fixture prepared with --mcvideo (add_mcvideo_policy in
 tools/prepare-prearranged-test.py): control-room for client-a and client-b with one
 activation and take-over allowed, of which only client-b has the right; patrol-car-12-camera for
-client-b and client-c with two activations; only client-b may bind. Check IDs match
-tests/mcvideo/MCVIDEO_FUNCTIONAL_ALIAS_TEST.md.
+client-b and client-c with two activations; incident-camera for client-a and client-d with one; only
+client-b may bind; client-b and client-d may follow the users of an alias. incident-camera may call
+control-room only; control-room and patrol-car-12-camera may be called from incident-camera only. Check
+IDs match tests/mcvideo/MCVIDEO_FUNCTIONAL_ALIAS_TEST.md.
 
 Specifications: TS 24.281 V19.6.0 (Rel-19).
 """
@@ -58,6 +64,9 @@ def main():
     compose = json.loads(args.compose.read_text())
     sip_on_wire = '--disable-tls' in compose['services']['client-a']['command']
     ids = {role: json.loads((generated / f'{role}.json').read_text())['mcvideo']['user_id'] for role in ROLES}
+    # Split servers: mcvideo-part-1 serves client-a and client-c, mcvideo-part-2 client-b and client-d, and
+    # mcvideo-server owns the aliases; the capture on mcvideo-server then sees only the traffic between the servers.
+    split = (generated / 'mcvideo-part-1.json').exists()
     checks, observations = [], {}
     result = dict(scenario='mcvideo-functional-alias', passed=False, checks=checks, observations=observations)
     capture_file = args.artifacts / 'integration/mcvideo-functional-alias.pcap'
@@ -184,6 +193,7 @@ def main():
 
     domain = ids['client-a'].split('@', 1)[1]
     control_room, patrol_camera = f'sip:control-room.alias@{domain}', f'sip:patrol-car-12-camera.alias@{domain}'
+    incident_camera = f'sip:incident-camera.alias@{domain}'
 
     # ------------------------------------------------------------------------------
     def holders(alias):
@@ -237,7 +247,9 @@ def main():
         # MV-FA-01 TS 24.281 clause 20.2.1.3 and clause 20.2.2.2.4: client-c follows its own aliases
         # before changing them (clause 20.2.1.1); client-b follows the users of control-room
         # (clause 20.2.1.3 step 2A), which it may activate; client-d, outside its user list, is
-        # refused (clause 20.2.2.3.4 step 5).
+        # refused (clause 20.2.2.3.4 step 5); client-c, without <allow-query-functional-alias-other-user>,
+        # is refused by its serving server (clause 20.2.2.2.10 step 1). On split servers client-b's and
+        # client-d's subscriptions go on to mcvideo-server (clause 20.2.2.2.10 steps 2 to 4).
         command('client-c', 'mcvideo-fa-subscribe')
         wait(
             'MV-FA-01 client-c\'s status subscription gets the per-user status, with no alias active',
@@ -262,6 +274,15 @@ def main():
             lambda: (
                 status('client-d').get('mcvideo_functional_alias_subscription_result')
                 == {'alias': control_room, 'status': 403}
+            ),
+        )
+        command('client-c', f'mcvideo-fa-subscribe {patrol_camera}')
+        wait(
+            'MV-FA-01 client-c, in the user list of patrol-car-12-camera but without'
+            ' <allow-query-functional-alias-other-user>, is refused with 403',
+            lambda: (
+                status('client-c').get('mcvideo_functional_alias_subscription_result')
+                == {'alias': patrol_camera, 'status': 403}
             ),
         )
 
@@ -478,11 +499,14 @@ def main():
         # on receiving the SIP 300 (Multiple Choices) response).
         fa('client-c', 'activate', patrol_camera, 200, 'MV-FA-09 client-c\'s activation of patrol-car-12-camera is accepted with 200')
         pid = (status('client-c').get('mcvideo_functional_alias_result') or {}).get('p_id_fa')
+        # On split servers the serving server's NOTIFY with the p-id-fa says "activating"; the one after the owning
+        # server's outcome (TS 24.281 clause 20.2.2.2.7) carries none, and the client keeps only the last.
         wait(
-            'MV-FA-09 client-c\'s status NOTIFY lists patrol-car-12-camera with the p-id-fa of its PUBLISH',
+            'MV-FA-09 client-c\'s status NOTIFY lists patrol-car-12-camera'
+            + ('' if split else ' with the p-id-fa of its PUBLISH'),
             lambda: (
                 status('client-c').get('mcvideo_functional_aliases') == [patrol_camera]
-                and (status('client-c').get('mcvideo_functional_alias_notified') or {}).get('p_id_fa') == pid
+                and (split or (status('client-c').get('mcvideo_functional_alias_notified') or {}).get('p_id_fa') == pid)
             ),
         )
         command('client-a', f'mcvideo-private-fa {patrol_camera}')
@@ -557,13 +581,129 @@ def main():
                 and control_room not in status('client-b').get('mcvideo_functional_alias_subscriptions', [control_room])
             ),
         )
+
+        # MV-FA-13 TS 24.281 clauses 10.2.2.3.1.1 step 11A and 10.2.2.3.2 step 6B: the functional alias call
+        # policy. client-a activates incident-camera, which may call control-room (held by client-b, which
+        # may be called from incident-camera): the call goes on. incident-camera may not call
+        # patrol-car-12-camera (171), and control-room is not among the aliases patrol-car-12-camera may be
+        # called from (172); both are refused before the alias is resolved.
+        fa(
+            'client-a',
+            'activate',
+            incident_camera,
+            200,
+            'MV-FA-13 client-a\'s activation of incident-camera is accepted with 200',
+        )
+        wait(
+            'MV-FA-13 mcvideo-server holds client-a for incident-camera',
+            lambda: holders(incident_camera) == [ids['client-a']],
+        )
+        command('client-a', f'mcvideo-fa use {incident_camera}')
+        command('client-a', f'mcvideo-private-fa {control_room}')
+        wait(
+            'MV-FA-13 a call allowed by both lists (incident-camera to control-room) is redirected to client-b',
+            lambda: (
+                (status('client-a').get('mcvideo_functional_alias_redirect') or {}).get('selected') == ids['client-b']
+            ),
+        )
+        wait(
+            'MV-FA-13 client-a and client-b are in a private call',
+            lambda: all(
+                status(role).get('mcvideo_call_state') == 'active'
+                and status(role).get('mcvideo_call_type') == 'private'
+                for role in ('client-a', 'client-b')
+            ),
+        )
+        hang_up('client-a')
+        wait('MV-FA-13 the private call ended', lambda: idle('client-a', 'client-b'), 30)
+
+        # ------------------------------------------------------------------------------
+        def refused_call(role, target, warning, label):
+            """Call the functional alias from the role and check the 403 with the warning (TS 24.281 clause 4.4)."""
+            before = json.dumps(status(role).get('mcvideo_last_call'))
+            command(role, f'mcvideo-private-fa {target}')
+            wait(
+                f'{label} answered',
+                lambda: json.dumps(status(role).get('mcvideo_last_call')) != before and idle(role),
+            )
+            outcome = status(role).get('mcvideo_last_call') or {}
+            observations[label] = outcome
+            check(label, outcome.get('status') == 403 and warning in outcome.get('warning', ''), outcome)
+
+        refused_call(
+            'client-a',
+            patrol_camera,
+            '171 functional alias not allowed to call this particular functional alias',
+            "MV-FA-13 a called alias outside the calling alias's <ListOfAllowedFAsToCall>: 403 with warning 171",
+        )
+        command('client-b', f'mcvideo-fa use {control_room}')
+        refused_call(
+            'client-b',
+            patrol_camera,
+            '172 functional alias not allowed to be called from this functional alias',
+            "MV-FA-13 a calling alias outside the called alias's <ListOfAllowedFAsToBeCalledFrom>:"
+            ' 403 with warning 172',
+        )
+        fa('client-a', 'deactivate', incident_camera, 200, 'MV-FA-13 client-a gives incident-camera up with 200')
+        wait('MV-FA-13 mcvideo-server holds no user of incident-camera', lambda: holders(incident_camera) == [])
+        refused_call(
+            'client-b',
+            incident_camera,
+            '145',
+            'MV-FA-13 aliases without the lists restrict nothing: the call reaches the resolution'
+            ' (403 with warning 145)',
+        )
+        command('client-a', 'mcvideo-fa use none')
+        command('client-b', 'mcvideo-fa use none')
         observations['server_events'] = server_status().get('functional_aliases')
 
         # MV-FA-12 on the wire: the MCVideo namespaces and elements of TS 24.281 clause 20.3.1 and
         # annex F.1.
         time.sleep(3)
         subprocess.run(['docker', 'stop', '-t', '2', capture_name], capture_output=True)
-        if sip_on_wire:
+        if sip_on_wire and split:
+            sip = sip_text()
+            subscribes = [message for message in capture.split(sip) if message.startswith('SUBSCRIBE sip:')]
+            relayed = [
+                message
+                for message in subscribes
+                if req_type('fa-user-status-determination').search(message)
+                and re.search(r'<mcvideo-calling-user-id[^>]*><mcvideoURI>' + re.escape(ids['client-b']), message)
+                and re.search(r'<mcvideo-request-uri[^>]*><mcvideoURI>' + re.escape(control_room), message)
+            ]
+            observations['relayed_subscribes'] = len(relayed)
+            check(
+                'MV-FA-14 mcvideo-part-2 passes client-b\'s subscription to the users of control-room on to'
+                ' mcvideo-server: <req-type> fa-user-status-determination, the alias in <mcvideo-request-uri>,'
+                ' client-b in <mcvideo-calling-user-id> (clause 20.2.2.2.10 step 4)',
+                len(relayed) >= 2,
+                len(relayed),
+            )
+            check(
+                'MV-FA-14 the SUBSCRIBE passed on asserts the serving server, not the user (step 4 b))',
+                all(
+                    not re.search(r'(?im)^P-Asserted-Identity:[^\r\n]*' + re.escape(ids['client-b']), message)
+                    for message in relayed
+                ),
+            )
+            notifies = [message for message in capture.split(sip) if message.startswith('NOTIFY sip:')]
+            check(
+                'MV-FA-14 mcvideo-server\'s per-alias NOTIFY naming client-b goes to the serving server',
+                any(
+                    f'entity="{control_room}"' in message and f'user="{ids["client-b"]}"' in message
+                    for message in notifies
+                ),
+            )
+            check(
+                'MV-FA-14 client-d\'s subscription is passed on as well, and refused by mcvideo-server'
+                ' (clause 20.2.2.3.4 step 5; the 403 reached client-d in MV-FA-01)',
+                any(
+                    re.search(r'<mcvideo-calling-user-id[^>]*><mcvideoURI>' + re.escape(ids['client-d']), message)
+                    for message in subscribes
+                    if req_type('fa-user-status-determination').search(message)
+                ),
+            )
+        elif sip_on_wire:
             sip = sip_text()
             publishes = [message for message in capture.split(sip) if message.startswith('PUBLISH sip:')]
             alias_publishes = [message for message in publishes if 'urn:3gpp:ns:mcvideoPresInfoFA:1.0' in message]
@@ -660,6 +800,15 @@ def main():
                 )
                 is not None,
             )
+            responses = [message for message in capture.split(sip) if message.startswith('SIP/2.0 403')]
+            for code, text in (
+                (171, 'functional alias not allowed to call this particular functional alias'),
+                (172, 'functional alias not allowed to be called from this functional alias'),
+            ):
+                check(
+                    f'MV-FA-12 the call policy refusal carries warning {code} with the text of TS 24.281 table 4.4.2-2',
+                    any(re.search(rf'(?im)^Warning:\s*399 \S+ "{code} {text}"', message) for message in responses),
+                )
         else:
             observations['sip_wire_checks'] = 'skipped: SIP over TLS'
         result['passed'] = True

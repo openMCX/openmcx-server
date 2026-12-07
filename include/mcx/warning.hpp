@@ -96,9 +96,12 @@ enum class Warning {
   remote_user_not_in_emergency,       // code 199 in TS 24.379 table 4.4.2-2 (MCPTT only)
   remote_floor_not_authorised,        // code 200 in TS 24.379 table 4.4.2-2 (MCPTT only)
   // Added with the functional alias call policy (TS 24.379 clauses 11.1.1.3.1.1 step 13, 11.1.1.3.1.2 step 12 and
-  // 11.1.1.3.2 step 10).
-  alias_call_not_allowed,   // code 171 in TS 24.379 table 4.4.2-2 (MCPTT only)
-  alias_caller_not_allowed, // code 172 in TS 24.379 table 4.4.2-2 (MCPTT only)
+  // 11.1.1.3.2 step 10; TS 24.281 clauses 10.2.2.3.1.1 step 11A, 10.2.2.3.1.2 step 10A and 10.2.2.3.2 step 6B).
+  alias_call_not_allowed,   // code 171 in TS 24.379 and TS 24.281 table 4.4.2-2
+  alias_caller_not_allowed, // code 172 in TS 24.379 and TS 24.281 table 4.4.2-2
+  // Added with the call forwarding of the terminating participating function (TS 24.379 clauses 6.3.2.5 and
+  // 11.1.1.3.2 steps 4 a) and 6 a)).
+  forwardings_exceeded, // code 174 in TS 24.379 table 4.4.2-2 (MCPTT only)
 };
 
 //------------------------------------------------------------------------------
@@ -216,6 +219,7 @@ constexpr WarningEntry mcptt_warning(Warning warning) {
     return {171, "functional alias not allowed to call this particular functional alias"};
   case Warning::alias_caller_not_allowed:
     return {172, "functional alias not allowed to be called from this functional alias"};
+  case Warning::forwardings_exceeded: return {174, "maximum number of allowed forwardings exceeded"};
   }
   return {};
 }
@@ -295,6 +299,11 @@ constexpr WarningEntry mcvideo_warning(Warning warning) {
     return {178, "MCVideo group binding already exists with other functional alias for the MCVideo user"};
   // Not in TS 24.281 table 4.4.2-2, but sent by TS 24.281 clause 9.2.4.3.1 step 3a with this text.
   case Warning::group_selection_not_authorised: return {155, "user not authorised to change user's selected group"};
+  // The functional alias call policy (TS 24.281 clauses 10.2.2.3.1.1 step 11A and 10.2.2.3.2 step 6B).
+  case Warning::alias_call_not_allowed:
+    return {171, "functional alias not allowed to call this particular functional alias"};
+  case Warning::alias_caller_not_allowed:
+    return {172, "functional alias not allowed to be called from this functional alias"};
   // TS 24.281 has no first-to-answer, call-back, remotely initiated call,
   // transfer or forwarding request, no emergency regroup removal warning and no
   // functional alias status warning (TS 24.281 clause 20.2.2.2.3 has no step 4B).
@@ -314,9 +323,8 @@ constexpr WarningEntry mcvideo_warning(Warning warning) {
   case Warning::emergency_private_call_not_ongoing:
   case Warning::remote_user_not_in_emergency:
   case Warning::remote_floor_not_authorised:
-  // The functional alias call policy (warnings 171 and 172) is applied to MCPTT private calls only.
-  case Warning::alias_call_not_allowed:
-  case Warning::alias_caller_not_allowed: return {};
+  // TS 24.281 has no private call forwarding.
+  case Warning::forwardings_exceeded: return {};
   }
   return {};
 }

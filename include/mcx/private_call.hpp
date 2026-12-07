@@ -219,11 +219,12 @@ inline bool private_recipient_allowed(const nlohmann::json &policy, const char *
 }
 
 //------------------------------------------------------------------------------
-// TS 24.379 clauses 11.1.1.3.1.1 step 13 (11.1.1.3.1.2 step 12 for a REFER) and 11.1.1.3.2 step 10: the functional
-// alias call policy of a private or first-to-answer call made with the calling functional alias (<functional-alias-URI>)
-// to the called one. calling and called are the definitions of the two aliases as the CMS serves them (TS 24.484: the
-// entry of the alias in the users' <FunctionalAliasList>): "allowed_to_call", its <ListOfAllowedFAsToCall>, and
-// "allowed_called_from", its <ListOfAllowedFAsToBeCalledFrom>. A list absent or empty restricts nothing. Warning 171
+// TS 24.379 clauses 11.1.1.3.1.1 step 13 (11.1.1.3.1.2 step 12 for a REFER) and 11.1.1.3.2 step 10, and TS 24.281
+// clauses 10.2.2.3.1.1 step 11A (10.2.2.3.1.2 step 10A) and 10.2.2.3.2 step 6B: the functional alias call policy of a
+// private or first-to-answer call made with the calling functional alias (<functional-alias-URI>) to the called one.
+// calling and called are the definitions of the two aliases as the CMS serves them (TS 24.484 clauses 8.3.2.1 and
+// 9.3.2.1: the entry of the alias in the users' <FunctionalAliasList>): "allowed_to_call", its
+// <ListOfAllowedFAsToCall>, and "allowed_called_from", its <ListOfAllowedFAsToBeCalledFrom>. A list absent or empty restricts nothing. Warning 171
 // when the called alias is not among those the calling alias may call, 172 when the calling alias is not among those
 // the called alias may be called from; nothing when the call may go on.
 inline std::optional<Warning> functional_alias_call_refusal(const nlohmann::json &calling,
@@ -278,6 +279,53 @@ inline PrivateCallDecision authorize_private_callee(const nlohmann::json &policy
   if (!allowed.empty() && !any && std::find(allowed.begin(), allowed.end(), caller) == allowed.end())
     return {403, warning_text(service, Warning::caller_not_permitted)};
   return {};
+}
+
+//------------------------------------------------------------------------------
+// TS 24.484 clause 8.3.2.7: the call forwarding settings of a called user, as the CMS serves them in its
+// <private-call> policy: <allow-call-forwarding> of the <ruleset> ("allow_forwarding") and, in the <anyExt> of
+// <OnNetwork>, <call-forwarding-on> ("forwarding_on"), <call-forwarding-condition> ("forwarding_condition"),
+// <call-forwarding-target> ("forwarding_target"), <forward-to-functional-alias> ("forward_to_functional_alias") and
+// <call-forwarding-no-answer-timeout> ("forward_no_answer_timeout_ms").
+struct CallForwarding {
+  std::string condition; // "immediate" or "no-answer"
+  std::string target;    // an MCPTT ID, or a functional alias with to_functional_alias
+  bool to_functional_alias = false;
+  unsigned no_answer_timeout_ms = 20000; // TNP1: 20 s without <call-forwarding-no-answer-timeout> (clause B.2.2)
+};
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 11.1.1.3.2 steps 4 and 6 and clause 6.3.2.5 conditions 1) to 3): the called user's call
+// forwarding applies when <allow-call-forwarding> and <call-forwarding-on> are "true" (absent is "false", TS 24.484
+// tables 8.3.2.7-52 and 8.3.2.7-53) and <call-forwarding-condition> is "immediate" or "no-answer", the two values of
+// TS 24.484 clause 8.3.2.7. Without a <call-forwarding-target> there is nothing to forward to.
+inline std::optional<CallForwarding> call_forwarding_of(const nlohmann::json &policy) {
+  if (!private_policy_flag(policy, "allow_forwarding") || !private_policy_flag(policy, "forwarding_on"))
+    return std::nullopt;
+  const auto text = [&](const char *key) {
+    return policy.contains(key) && policy.at(key).is_string() ? policy.at(key).get<std::string>() : std::string{};
+  };
+  CallForwarding out;
+  out.condition = text("forwarding_condition");
+  out.target = text("forwarding_target");
+  if ((out.condition != "immediate" && out.condition != "no-answer") || out.target.empty()) return std::nullopt;
+  out.to_functional_alias = private_policy_flag(policy, "forward_to_functional_alias");
+  if (const auto timeout = policy.find("forward_no_answer_timeout_ms");
+      timeout != policy.end() && timeout->is_number_integer() && timeout->get<long long>() > 0)
+    out.no_answer_timeout_ms = timeout->get<unsigned>();
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 11.1.1.3.2 step 4 a): a call to a user with immediate forwarding whose <forwarding-immediate-list>
+// exists and holds <max-immediate-forwardings> entries (the immediate forwardings already made, clause 11.1.1.2.1.1
+// 14C) b)) has reached that maximum; step 6 a) and clause 6.3.2.5 1): a call to forward on no answer whose
+// <forwarding-other-list> has an <entry> (a no-answer or manual forwarding already made, 14C) c)) is not forwarded
+// again. Either is refused with 403 and warning 174.
+inline bool forwardings_exceeded(const std::string &condition, const McpttInfo &info, unsigned max_immediate) {
+  if (condition == "immediate")
+    return info.forwarding_immediate_list && info.forwarding_immediate_list->size() >= max_immediate;
+  return info.forwarding_other_list && !info.forwarding_other_list->empty();
 }
 
 //------------------------------------------------------------------------------

@@ -3,8 +3,9 @@
 //
 
 // The service configuration documents the CMS serves: MCPTT (TS 24.484 clause 8.4), MCVideo (clause 9.4) and MCData
-// (clause 10.4), one per mission critical organisation, from the site's service_config; and the same values on the
-// internal interface for the MC service servers.
+// (clause 10.4), one per mission critical organisation, from the site's service_config or as an authorised CMC last
+// replaced them; readable by the MC service users and by the MC service servers, which subscribe to them (TS 24.484
+// clause 6.3.13.3.2.4, the SIP front of the CMS in the MCPTT server) and retrieve them (clause 6.3.3.3).
 //
 // Specifications: TS 24.484 V19.6.0 (Rel-19), TS 24.379 V19.7.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19),
 // TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), RFC 8101, RFC 4412.
@@ -12,9 +13,13 @@ package common
 
 import (
 	"encoding/xml"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"maps"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -109,6 +114,11 @@ type MCPTTServiceConfiguration struct {
 	// MCPTT client does not set up an ad hoc group call within a pre-established session (TS 24.379 clause
 	// 17.2.2.2.1, first paragraph: "does not exist, or is set to a value of "false"").
 	AdhocGroupCall *AdhocGroupCallConfiguration `json:"adhoc_group_call,omitempty"`
+	// <max-immediate-forwardings> of the <anyExt> of <on-network> (TS 24.484 clause 8.4.2.1 item 13 c), clause 8.4.2.7
+	// item 46): the most immediate forwardings of a private call (TS 24.379 clause 11.1.1.3.2 step 4 a), warning 174).
+	// Written always, as an xs:positiveInteger; 1 when not set (this implementation's default, one immediate
+	// forwarding per call).
+	MaxImmediateForwardings int `json:"max_immediate_forwardings,omitempty"`
 }
 
 // ------------------------------------------------------------------------------
@@ -252,6 +262,9 @@ func (sc ServiceConfiguration) Validate() error {
 		if err := sc.MCPTT.ResourcePriority.validate("mcptt"); err != nil {
 			return err
 		}
+		if sc.MCPTT.MaxImmediateForwardings < 0 {
+			return fmt.Errorf("service_config.mcptt.max_immediate_forwardings: %d is not a positive integer", sc.MCPTT.MaxImmediateForwardings)
+		}
 		for name, value := range sc.MCPTT.FloorTimers {
 			if _, known := floorTimerDefaults[name]; !known || value < 0 {
 				return fmt.Errorf("service_config.mcptt.fc_timers_counters: %s=%d is not a timer or counter of <fc-timers-counters>", name, value)
@@ -289,6 +302,9 @@ func (sc ServiceConfiguration) mcptt() MCPTTServiceConfiguration {
 	out.FloorTimers = timers
 	if out.TransmitTimeLimitMs == 0 {
 		out.TransmitTimeLimitMs = 30000
+	}
+	if out.MaxImmediateForwardings == 0 {
+		out.MaxImmediateForwardings = 1
 	}
 	return out
 }
@@ -373,28 +389,6 @@ func serverProtectionElement(element serverProtectionXML) *serverProtectionXML {
 }
 
 // ------------------------------------------------------------------------------
-// TS 24.379 clauses 6.6.2.3.1 and 6.6.3.3.1 (TS 24.281 clauses 6.6.2.3.1 and 6.6.3.3.1, TS 24.282 clauses 6.5.2.3.1
-// and 6.5.3.3.1): a protection value of the service configuration document as its readers take it: true when "set to
-// "true" or no [...] element is present".
-func enabled(value *bool) bool { return value == nil || *value }
-
-// ------------------------------------------------------------------------------
-// Helper: the signalling protection a service's servers apply, from the values of its document (enabled).
-func protectionValues(sp *SignallingProtection, allowSignalling *bool, extra map[string]bool) map[string]any {
-	if sp == nil {
-		sp = &SignallingProtection{}
-	}
-	between := map[string]bool{"allow_signalling": enabled(allowSignalling)}
-	for name, value := range extra {
-		between[name] = value
-	}
-	return map[string]any{
-		"signalling_protection":      map[string]bool{"confidentiality": enabled(sp.Confidentiality), "integrity": enabled(sp.Integrity)},
-		"protection_between_servers": between,
-	}
-}
-
-// ------------------------------------------------------------------------------
 // TS 24.484 clause 8.4.2.1: the MCPTT service configuration document.
 type mcpttServiceConfigXML struct {
 	XMLName xml.Name `xml:"urn:3gpp:ns:mcpttServiceConfig:1.0 service-configuration-info"`
@@ -431,10 +425,12 @@ type mcpttServiceConfigXML struct {
 			Emergency            resourcePriorityXML      `xml:"emergency-resource-priority"`
 			Imminent             resourcePriorityXML      `xml:"imminent-peril-resource-priority"`
 			Normal               resourcePriorityXML      `xml:"normal-resource-priority"`
-			// <anyExt> (item 13): b) <max-simultaneous-authorizations>, d) <adhoc-group-call>.
+			// <anyExt> (item 13): b) <max-simultaneous-authorizations>, c) <max-immediate-forwardings>, d)
+			// <adhoc-group-call>.
 			AnyExt struct {
-				MaxAuthorizations int                `xml:"max-simultaneous-authorizations"`
-				AdhocGroupCall    *adhocGroupCallXML `xml:"adhoc-group-call,omitempty"`
+				MaxAuthorizations       int                `xml:"max-simultaneous-authorizations"`
+				MaxImmediateForwardings int                `xml:"max-immediate-forwardings"`
+				AdhocGroupCall          *adhocGroupCallXML `xml:"adhoc-group-call,omitempty"`
 			} `xml:"anyExt"`
 		} `xml:"on-network"`
 	} `xml:"service-configuration-params"`
@@ -522,6 +518,7 @@ func (svc *service) serviceConfigDocument(auid string) ([]byte, string, *documen
 		rp := conf.ResourcePriority
 		on.Emergency, on.Imminent, on.Normal = resourcePriorityElement(rp.Emergency), resourcePriorityElement(rp.Imminent), resourcePriorityElement(rp.Normal)
 		on.AnyExt.MaxAuthorizations = maxSimultaneousAuthorizations
+		on.AnyExt.MaxImmediateForwardings = conf.MaxImmediateForwardings
 		on.AnyExt.AdhocGroupCall = adhocGroupCallElement(conf.AdhocGroupCall)
 		on.SignallingProtection = signallingProtectionElement(conf.SignallingProtection)
 		if between := conf.ProtectionBetweenServers; between != nil {
@@ -565,6 +562,13 @@ func (svc *service) serviceConfigDocument(auid string) ([]byte, string, *documen
 	default:
 		return nil, "", nil, false
 	}
+	// TS 24.484 clause 6.3.4.3: the document an authorised CMC last replaced (putServiceConfig).
+	svc.serviceConfigMu.RLock()
+	uploaded, replaced := svc.serviceConfigDocs[auid]
+	svc.serviceConfigMu.RUnlock()
+	if replaced {
+		return uploaded, mime, schema, true
+	}
 	raw, err := xml.Marshal(doc)
 	if err != nil {
 		return nil, "", nil, false
@@ -580,9 +584,20 @@ var serviceConfigScopes = map[string]string{"org.3gpp.mcptt.service-config": sco
 
 // ------------------------------------------------------------------------------
 // TS 24.484 clauses 8.4.2.8, 8.4.2.9 and 6.3.3.3: getServiceConfig: every authenticated MC service user reads the
-// service configuration document (read-only) at CMSXCAPROOTURI/<AUID>/global/service-config.xml, under the
-// configuration management scope of the document's MC service (TS 33.180 clause 5.1.3.1).
+// service configuration document at CMSXCAPROOTURI/<AUID>/global/service-config.xml, under the configuration
+// management scope of the document's MC service (TS 33.180 clause 5.1.3.1); so does an MC service server (clause
+// 6.3.3.2.3, "an MCS Server"), authenticated by the servers' client credentials (clause 6.2.4.1: the CMS's authorized
+// MCS servers, HTTP Basic as on the internal interface).
 func (svc *service) getServiceConfig(writer http.ResponseWriter, request *http.Request) {
+	if svc.internalAuthorized(request) {
+		raw, mime, _, ok := svc.serviceConfigDocument(request.PathValue("auid"))
+		if !ok || request.PathValue("document") != serviceConfigDocument {
+			writeJSON(writer, http.StatusNotFound, map[string]string{"error": http.StatusText(http.StatusNotFound)})
+			return
+		}
+		writeDocument(writer, request, raw, mime)
+		return
+	}
 	claims, ok := svc.authenticateBearer(writer, request)
 	if !ok {
 		return
@@ -599,62 +614,6 @@ func (svc *service) getServiceConfig(writer http.ResponseWriter, request *http.R
 }
 
 // ------------------------------------------------------------------------------
-// TS 24.379 clause 6.3.3.1.19 (TS 24.281, TS 24.282 likewise) and TS 24.380 clause 11: getInternalServiceConfig
-// gives an MC service server the values of its service configuration document: the Resource-Priority header field
-// values by priority, for MCPTT the floor control timers, and the signalling protection as the document gives it to
-// its readers (absent = enabled, protectionValues).
-func (svc *service) getInternalServiceConfig(writer http.ResponseWriter, request *http.Request) {
-	if !svc.requireInternal(writer, request) {
-		return
-	}
-	sc := svc.cfg.ServiceConfig
-	values := func(rp ResourcePriorities) map[string]string {
-		return map[string]string{"emergency": rp.Emergency, "imminent": rp.Imminent, "imminent_peril": rp.Imminent, "normal": rp.Normal}
-	}
-	switch request.URL.Query().Get("service") {
-	case "mcptt":
-		conf := sc.mcptt()
-		between := conf.ProtectionBetweenServers
-		if between == nil {
-			between = &MCPTTServerProtection{}
-		}
-		// <floor-control-queue>/<depth> as the CMS publishes it to the clients (TS 24.484 clause 8.4.2.7 step 10).
-		out := map[string]any{"resource_priority": values(conf.ResourcePriority),
-			"transmit_time_limit_ms": conf.TransmitTimeLimitMs, "floor_queue": conf.FloorQueue,
-			"floor_queue_depth": max(conf.FloorQueueDepth, 1), "fc_timers_counters": conf.FloorTimers,
-			"organization": svc.cfg.organization()}
-		maps.Copy(out, protectionValues(conf.SignallingProtection, between.AllowSignalling,
-			map[string]bool{"allow_floor_control": enabled(between.AllowFloorControl)}))
-		writeJSON(writer, http.StatusOK, out)
-	case "mcvideo":
-		conf := sc.mcvideo()
-		between := conf.ProtectionBetweenServers
-		if between == nil {
-			between = &MCVideoServerProtection{}
-		}
-		out := map[string]any{"resource_priority": values(conf.ResourcePriority), "organization": svc.cfg.organization()}
-		maps.Copy(out, protectionValues(conf.SignallingProtection, between.AllowSignalling,
-			map[string]bool{"allow_transmission_control": enabled(between.AllowTransmissionControl)}))
-		writeJSON(writer, http.StatusOK, out)
-	case "mcdata":
-		conf := sc.mcdata()
-		between := conf.ProtectionBetweenServers
-		if between == nil {
-			between = &MCDataServerProtection{}
-		}
-		out := map[string]any{"resource_priority": values(conf.ResourcePriority),
-			"default_file_availability_s": conf.DefaultFileAvailabilityS, "max_file_availability_s": conf.MaxFileAvailabilityS}
-		if conf.TxRxControl != nil {
-			out["tx_and_rx_control"] = conf.TxRxControl
-		}
-		maps.Copy(out, protectionValues(conf.SignallingProtection, between.AllowSignalling, nil))
-		writeJSON(writer, http.StatusOK, out)
-	default:
-		writeJSON(writer, http.StatusNotFound, map[string]string{"error": "unknown service"})
-	}
-}
-
-// ------------------------------------------------------------------------------
 // TS 24.484 clauses 8.4.2.3, 9.4.2.3 and 10.4.2.3: checkServiceConfigDocuments validates the service configuration
 // documents the CMS generates against their schemas.
 func (svc *service) checkServiceConfigDocuments() error {
@@ -667,5 +626,120 @@ func (svc *service) checkServiceConfigDocuments() error {
 			return fmt.Errorf("%s service configuration document: %w", auid, err)
 		}
 	}
+	return nil
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clauses 6.3.4.3 and 8.4.2.9 (9.4.2.9, 10.4.2.9) with RFC 4825 section 8.2: putServiceConfig: an
+// authorised CMC (an MC service user whose site entry grants configuration management, as for the user profiles)
+// replaces a service configuration document, under the configuration management scope of its MC service. The body is
+// the document of the AUID's MIME type and schema (RFC 4825 section 8.2.5); the replaced document is kept in the
+// CMS's data directory and served in place of the one of the site's service_config, and the MC servers that
+// subscribe to it are notified (the SIP front of the CMS follows its entity tag).
+func (svc *service) putServiceConfig(writer http.ResponseWriter, request *http.Request) {
+	claims, ok := svc.authenticateBearer(writer, request)
+	if !ok {
+		return
+	}
+	auid := request.PathValue("auid")
+	scope, known := serviceConfigScopes[auid]
+	if !known || request.PathValue("document") != serviceConfigDocument {
+		writeJSON(writer, http.StatusNotFound, map[string]string{"error": http.StatusText(http.StatusNotFound)})
+		return
+	}
+	if !requireScope(writer, claims, scope) {
+		return
+	}
+	if !svc.configManager(claims.MCPTTID) {
+		writeJSON(writer, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
+	current, mime, schema, _ := svc.serviceConfigDocument(auid)
+	if match := request.Header.Get("If-Match"); match != "" && match != "*" && match != documentETag(current) {
+		writeJSON(writer, http.StatusPreconditionFailed, map[string]string{"error": "precondition_failed"})
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, 64<<10))
+	if err != nil {
+		writeJSON(writer, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large"})
+		return
+	}
+	if mediaType(request.Header.Get("Content-Type")) != mime {
+		writeJSON(writer, http.StatusUnsupportedMediaType, map[string]string{"error": "unsupported_media_type"})
+		return
+	}
+	if err := schemaError(schema.validate(raw)); err != nil {
+		svc.logEvent("service_config_refused", map[string]any{"auid": auid, "by": claims.MCPTTID, "error": err.Error()})
+		writeXCAPError(writer, err)
+		return
+	}
+	svc.serviceConfigMu.Lock()
+	previous, had := svc.serviceConfigDocs[auid]
+	if svc.serviceConfigDocs == nil {
+		svc.serviceConfigDocs = map[string][]byte{}
+	}
+	svc.serviceConfigDocs[auid] = raw
+	if err := svc.saveServiceConfigDocumentsLocked(); err != nil {
+		// Not stored: the document served stays the previous one.
+		if had {
+			svc.serviceConfigDocs[auid] = previous
+		} else {
+			delete(svc.serviceConfigDocs, auid)
+		}
+		svc.serviceConfigMu.Unlock()
+		svc.logEvent("service_config_save_failed", map[string]any{"auid": auid, "error": err.Error()})
+		writeJSON(writer, http.StatusInternalServerError, map[string]string{"error": "storage_unavailable"})
+		return
+	}
+	svc.serviceConfigMu.Unlock()
+	svc.logEvent("service_config_updated", map[string]any{"auid": auid, "by": claims.MCPTTID, "etag": documentETag(raw)})
+	writer.Header().Set("ETag", documentETag(raw))
+	writer.WriteHeader(http.StatusOK)
+}
+
+// ------------------------------------------------------------------------------
+// Helper: the replaced service configuration documents persist in the CMS's data directory (atomically); the caller
+// holds svc.serviceConfigMu.
+func (svc *service) saveServiceConfigDocumentsLocked() error {
+	if svc.dataDir == "" {
+		return nil
+	}
+	raw, err := json.Marshal(svc.serviceConfigDocs)
+	if err != nil {
+		return fmt.Errorf("service configuration documents: %w", err)
+	}
+	return writeFileAtomic(filepath.Join(svc.dataDir, "service-config-documents.json"), raw)
+}
+
+// ------------------------------------------------------------------------------
+// Helper: loads the replaced service configuration documents from the CMS's data directory; none stored is not an
+// error, a file that cannot be read or decoded is, and so is a document no longer valid against its schema.
+func (svc *service) loadServiceConfigDocuments() error {
+	if svc.dataDir == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(svc.dataDir, "service-config-documents.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("service configuration documents: %w", err)
+	}
+	docs := map[string][]byte{}
+	if err := json.Unmarshal(raw, &docs); err != nil {
+		return fmt.Errorf("service configuration documents: %w", err)
+	}
+	for auid, doc := range docs {
+		_, _, schema, known := svc.serviceConfigDocument(auid)
+		if !known {
+			return fmt.Errorf("service configuration documents: unknown AUID %s", auid)
+		}
+		if err := schemaError(schema.validate(doc)); err != nil {
+			return fmt.Errorf("service configuration documents: %s: %w", auid, err)
+		}
+	}
+	svc.serviceConfigMu.Lock()
+	svc.serviceConfigDocs = docs
+	svc.serviceConfigMu.Unlock()
 	return nil
 }

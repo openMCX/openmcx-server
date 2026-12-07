@@ -158,6 +158,58 @@ int main() {
         "incoming_any ignored");
   check(bool(authorize_private_callee({{"incoming_from", nlohmann::json::array()}}, carol)),
         "empty incoming list restricted callers");
+
+  // TS 24.379 clauses 11.1.1.3.2 steps 4 and 6 and 6.3.2.5 with TS 24.484 clause 8.3.2.7: the called user's call
+  // forwarding needs <allow-call-forwarding>, <call-forwarding-on>, a defined <call-forwarding-condition> and a target.
+  {
+    nlohmann::json forwarding = {{"allow_forwarding", true},
+                                 {"forwarding_on", true},
+                                 {"forwarding_condition", "immediate"},
+                                 {"forwarding_target", carol}};
+    const auto immediate = call_forwarding_of(forwarding);
+    check(immediate && immediate->condition == "immediate" && immediate->target == carol &&
+              !immediate->to_functional_alias && immediate->no_answer_timeout_ms == 20000,
+          "immediate forwarding not read (TNP1 20 s by default, clause B.2.2)");
+    for (const auto *key : {"allow_forwarding", "forwarding_on"}) {
+      auto off = forwarding;
+      off[key] = false;
+      check(!call_forwarding_of(off), "forwarding without <allow-call-forwarding> or <call-forwarding-on>");
+      off.erase(key);
+      check(!call_forwarding_of(off), "absent <allow-call-forwarding> or <call-forwarding-on> taken as true");
+    }
+    auto other = forwarding;
+    other["forwarding_condition"] = "busy";
+    check(!call_forwarding_of(other), "a condition TS 24.484 does not define forwards");
+    other = forwarding;
+    other.erase("forwarding_target");
+    check(!call_forwarding_of(other), "forwarding without a target");
+    other = forwarding;
+    other["forwarding_condition"] = "no-answer";
+    other["forward_to_functional_alias"] = true;
+    other["forward_no_answer_timeout_ms"] = 3000;
+    const auto no_answer = call_forwarding_of(other);
+    check(no_answer && no_answer->condition == "no-answer" && no_answer->to_functional_alias &&
+              no_answer->no_answer_timeout_ms == 3000,
+          "no-answer forwarding to a functional alias not read");
+    check(!call_forwarding_of(nlohmann::json()), "forwarding without a policy");
+
+    // Steps 4 a) and 6 a), clause 6.3.2.5 1): warning 174 from the forwarding lists of the request.
+    McpttInfo first;
+    check(!forwardings_exceeded("immediate", first, 1) && !forwardings_exceeded("no-answer", first, 1),
+          "a call without forwarding lists refused");
+    McpttInfo forwarded;
+    forwarded.forwarding_immediate_list = std::vector<ForwardingEntry>{};
+    forwarded.forwarding_other_list = std::vector<ForwardingEntry>{};
+    check(!forwardings_exceeded("immediate", forwarded, 1) && !forwardings_exceeded("no-answer", forwarded, 1),
+          "empty forwarding lists refused");
+    forwarded.forwarding_immediate_list->push_back({bob, "", {{"forwarding-sequence-number", "1"}}});
+    check(forwardings_exceeded("immediate", forwarded, 1), "<max-immediate-forwardings> 1 reached but forwarded");
+    check(!forwardings_exceeded("immediate", forwarded, 2), "<max-immediate-forwardings> 2 not reached but refused");
+    check(!forwardings_exceeded("no-answer", forwarded, 1), "an immediate forwarding stops a no-answer forwarding");
+    forwarded.forwarding_other_list->push_back({dave, "", {{"forwarding-reason", "manual-input"}}});
+    check(forwardings_exceeded("no-answer", forwarded, 5), "a second no-answer forwarding allowed");
+    check(!forwardings_exceeded("immediate", forwarded, 5), "the other list limits immediate forwarding");
+  }
   // Emergency private call and alert authorisation (TS 24.379 clause 6.3.3.1.13.1 and clause 6.3.3.1.13.2).
   check(!authorize_emergency_private(nlohmann::json::object(), bob), "absent emergency permission accepted");
   check(!authorize_emergency_private({{"emergency_any", true}}, bob), "recipient scope without permission accepted");
@@ -212,6 +264,12 @@ int main() {
               warning_text(mcptt_service, Warning::alias_caller_not_allowed) ==
                   "172 functional alias not allowed to be called from this functional alias",
           "warning 171 or 172 text wrong");
+    // TS 24.281 table 4.4.2-2 (clauses 10.2.2.3.1.1 step 11A and 10.2.2.3.2 step 6B): the same codes and texts.
+    check(warning_text(mcvideo_service, Warning::alias_call_not_allowed) ==
+                  "171 functional alias not allowed to call this particular functional alias" &&
+              warning_text(mcvideo_service, Warning::alias_caller_not_allowed) ==
+                  "172 functional alias not allowed to be called from this functional alias",
+          "MCVideo warning 171 or 172 text wrong");
   }
   check(authorize_private_alert({{"alert", true}, {"alert_recipients", {carol}}}, carol),
         "listed alert recipient rejected");

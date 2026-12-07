@@ -55,6 +55,10 @@ type SecurityConfig struct {
 	// public parameters of that KMS as the key tool writes them ({"period": {"kms_uri", "seconds", "offset"},
 	// "authentication_key", "encryption_key"}, hexadecimal points).
 	ExternalKMSCertificates []json.RawMessage `json:"external_kms_certificates,omitempty"`
+	// TS 33.180 clause 5.3.1.2: the key period of the identity keys the KMS issues, in seconds (0: 30 days), when it
+	// generates its authority; at least minKMSKeyPeriodSeconds. A short period is for labs (the renewal of the CSK at
+	// the end of the period, clause 9.2.1.4).
+	KMSKeyPeriodSeconds uint64 `json:"kms_key_period_seconds,omitempty"`
 }
 
 type Config struct {
@@ -141,6 +145,9 @@ type User struct {
 	GroupCall *GroupCallPolicy `json:"group_call,omitempty"`
 	// <allow-takeover-functional-alias-other-user>.
 	FunctionalAliasTakeover bool `json:"functional_alias_takeover,omitempty"`
+	// <allow-query-functional-alias-other-user>: subscribe to the users of a functional alias (TS 24.379 clause
+	// 9A.2.2.2.10 step 1).
+	FunctionalAliasQuery bool `json:"functional_alias_query,omitempty"`
 	// <allow-functional-alias-binding-with-group> (TS 24.484 clause 8.3.2.7, TS 24.379 clause 9A.4).
 	FunctionalAliasBinding bool `json:"functional_alias_binding,omitempty"`
 	// <allow-regroup>: create and remove a regroup using a preconfigured group
@@ -257,6 +264,13 @@ type MCDataPolicy struct {
 	// <allow-adhoc-group-data-comn> and <allow-adhoc-group-data-comn-participation>.
 	Adhoc              bool `json:"adhoc,omitempty"`
 	AdhocParticipation bool `json:"adhoc_participation,omitempty"`
+	// <allow-request-affiliated-groups> (TS 24.484 table 10.3.2.7-5): the user may determine another user's
+	// affiliation status (TS 24.282 clause 8.3.2.4 step 4).
+	RequestAffiliatedGroups bool `json:"request_affiliated_groups,omitempty"`
+	// <allow-request-to-affiliate-other-users> (TS 24.484 table 10.3.2.7-6): the user may ask other users to affiliate
+	// or de-affiliate (TS 24.282 clause 8.3.2.8 step 3, negotiated mode) and change their affiliations (clause 8.3.2.3
+	// step 4, mandatory mode).
+	AffiliateOthers bool `json:"affiliate_others,omitempty"`
 	// <ImplicitAffiliations> in <OnNetwork> (TS 24.282 clause 8.3.2.15): groups the user is
 	// affiliated to after service authorisation.
 	ImplicitAffiliations []string `json:"implicit_affiliations,omitempty"`
@@ -412,22 +426,52 @@ type PrivateCallPolicy struct {
 	AlertCancel         bool     `json:"alert_cancel,omitempty"`
 	// Private call services (TS 24.379 clauses 11.1.5 to 11.1.9): <allow-request-private-call-call-back>,
 	// <allow-cancel-private-call-call-back>, <allow-request-remote-init-private-call>,
-	// <allow-call-transfer>, <allow-call-fwd-manual-any>, an immediate forwarding target, and
-	// a no-answer forwarding target with its <call-forwarding-no-answer-timeout> (TNP1,
-	// TS 24.379 clause 6.3.2.5; 20 s by default).
-	Callback         bool   `json:"callback,omitempty"`
-	CallbackCancel   bool   `json:"callback_cancel,omitempty"`
-	RemoteInit       bool   `json:"remote_init,omitempty"`
-	Transfer         bool   `json:"transfer,omitempty"`
-	ForwardManual    bool   `json:"forward_manual,omitempty"`
-	ForwardImmediate string `json:"forward_immediate,omitempty"`
-	ForwardNoAnswer  string `json:"forward_no_answer,omitempty"`
-	NoAnswerTimeout  uint   `json:"forward_no_answer_timeout_ms,omitempty"`
+	// <allow-call-transfer> and <allow-call-forward-manual-input>.
+	Callback       bool `json:"callback,omitempty"`
+	CallbackCancel bool `json:"callback_cancel,omitempty"`
+	RemoteInit     bool `json:"remote_init,omitempty"`
+	Transfer       bool `json:"transfer,omitempty"`
+	ForwardManual  bool `json:"forward_manual,omitempty"`
+	// Call forwarding at the terminating participating function (TS 24.379 clauses 11.1.1.3.2 steps 4 and 6 and
+	// 6.3.2.5), TS 24.484 clause 8.3.2.7: <allow-call-forwarding> of the ruleset, and in the <anyExt> of <OnNetwork>
+	// <call-forwarding-on>, <call-forwarding-condition> ("immediate" or "no-answer"), <call-forwarding-target> (an
+	// MCPTT ID, or a functional alias with <forward-to-functional-alias>) and <call-forwarding-no-answer-timeout>
+	// (TNP1, 20 s without it, TS 24.379 clause B.2.2).
+	AllowForwarding          bool   `json:"allow_forwarding,omitempty"`
+	ForwardingOn             bool   `json:"forwarding_on,omitempty"`
+	ForwardingCondition      string `json:"forwarding_condition,omitempty"`
+	ForwardingTarget         string `json:"forwarding_target,omitempty"`
+	ForwardToFunctionalAlias bool   `json:"forward_to_functional_alias,omitempty"`
+	NoAnswerTimeout          uint   `json:"forward_no_answer_timeout_ms,omitempty"`
 	// Ambient listening calls (TS 24.379 clause 11.1.6): <allow-request-remote-initiated-ambient-listening>
 	// (listen to another user) and <allow-request-locally-initiated-ambient-listening>
 	// (be listened to by another user).
 	AmbientRemote bool `json:"ambient_remote,omitempty"`
 	AmbientLocal  bool `json:"ambient_local,omitempty"`
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clause 8.3.2.7: checkForwarding checks the call forwarding settings of the user id: a
+// <call-forwarding-condition> of the two values the clause defines, a <call-forwarding-target> that is another user
+// (one of known) or, with <forward-to-functional-alias>, one of the functional aliases, and a
+// <call-forwarding-no-answer-timeout> of 1 s to 5 min.
+func (private *PrivateCallPolicy) checkForwarding(id string, known map[string]bool, aliases []FunctionalAlias) error {
+	if condition := private.ForwardingCondition; condition != "" && condition != "immediate" && condition != "no-answer" {
+		return fmt.Errorf("user %q has invalid call forwarding condition %q", id, condition)
+	}
+	if target := private.ForwardingTarget; target != "" {
+		valid := known[target] && target != id
+		if private.ForwardToFunctionalAlias {
+			valid = slices.ContainsFunc(aliases, func(alias FunctionalAlias) bool { return alias.ID == target })
+		}
+		if !valid {
+			return fmt.Errorf("user %q has invalid call forwarding target %q", id, target)
+		}
+	}
+	if timeout := private.NoAnswerTimeout; timeout != 0 && (timeout < 1000 || timeout > 300000) {
+		return fmt.Errorf("user %q has an invalid no-answer forwarding timeout", id)
+	}
+	return nil
 }
 
 // ------------------------------------------------------------------------------
@@ -574,9 +618,24 @@ func LoadConfig(path string) (Config, error) {
 	}
 	var presence struct {
 		Groups []map[string]json.RawMessage `json:"groups"`
+		Users  []struct {
+			MCPTTID     string                     `json:"mcptt_id"`
+			PrivateCall map[string]json.RawMessage `json:"private_call"`
+		} `json:"users"`
 	}
 	if err := json.Unmarshal(raw, &presence); err != nil {
 		return Config{}, err
+	}
+	// The forwarding keys of before the profile settings (TS 24.484 clause 8.3.2.7) are refused rather than ignored:
+	// ignored, a site file written for them would forward nothing, or keep the forwarding it meant to remove.
+	for _, user := range presence.Users {
+		for _, key := range []string{"forward_immediate", "forward_no_answer"} {
+			if _, ok := user.PrivateCall[key]; ok {
+				return Config{}, fmt.Errorf("user %q: private_call.%s is no longer read; set allow_forwarding, "+
+					"forwarding_on, forwarding_condition (\"immediate\" or \"no-answer\") and forwarding_target instead",
+					user.MCPTTID, key)
+			}
+		}
 	}
 	for index, group := range presence.Groups {
 		if _, ok := group["protect_media"]; !ok {
@@ -596,6 +655,9 @@ func LoadConfig(path string) (Config, error) {
 // Helper: checks the configuration: the required values, unique and known identities (MCPTT, MCData and MCVideo
 // IDs, functional aliases), the users' rulesets, the groups and their protection.
 func (cfg Config) Validate() error {
+	if period := cfg.Security.KMSKeyPeriodSeconds; period != 0 && period < minKMSKeyPeriodSeconds {
+		return fmt.Errorf("security.kms_key_period_seconds must be at least %d", minKMSKeyPeriodSeconds)
+	}
 	if len(cfg.Security.TransportKeys) > 0 && cfg.Security.KMSRequestWindowSeconds <= 0 {
 		return errors.New("security.kms_request_window_seconds is required with security.transport_keys (TS 33.180 annex D.2.2)")
 	}
@@ -705,14 +767,8 @@ func (cfg Config) Validate() error {
 				return fmt.Errorf("user %q has invalid emergency private call recipient %q", user.MCPTTID, recipient)
 			}
 		}
-		if forward := user.PrivateCall.ForwardImmediate; forward != "" && (!known[forward] || forward == user.MCPTTID) {
-			return fmt.Errorf("user %q has invalid immediate forwarding target %q", user.MCPTTID, forward)
-		}
-		if forward := user.PrivateCall.ForwardNoAnswer; forward != "" && (!known[forward] || forward == user.MCPTTID) {
-			return fmt.Errorf("user %q has invalid no-answer forwarding target %q", user.MCPTTID, forward)
-		}
-		if timeout := user.PrivateCall.NoAnswerTimeout; timeout != 0 && (user.PrivateCall.ForwardNoAnswer == "" || timeout < 1000 || timeout > 300000) {
-			return fmt.Errorf("user %q has an invalid no-answer forwarding timeout", user.MCPTTID)
+		if err := user.PrivateCall.checkForwarding(user.MCPTTID, known, cfg.FunctionalAliases); err != nil {
+			return err
 		}
 		for _, caller := range user.PrivateCall.IncomingFrom {
 			if !known[caller] || caller == user.MCPTTID {

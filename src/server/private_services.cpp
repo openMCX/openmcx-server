@@ -215,6 +215,9 @@ std::optional<SipResponse> McServer::authorize_private_service(const User &user,
     }
     info.service["forwarded-by-mcptt-id"] = user.id;
     info.service["forwarding-target-id"] = destination;
+    // TS 24.379 clause 11.1.9.4 8) b) v), vi) and c): whether the target was resolved from a functional alias.
+    info.service["forwarding-target-is-functional-alias"] = info.call_to_functional_alias == true ? "true" : "false";
+    if (info.call_to_functional_alias) info.call_to_functional_alias = false;
     forwarding_mappings_[target] = {destination, deadline};
   }
   return std::nullopt;

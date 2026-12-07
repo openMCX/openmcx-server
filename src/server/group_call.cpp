@@ -304,6 +304,10 @@ void McServer::invite_member(const std::shared_ptr<Session> &session, const std:
   }
   release_listened_to(id, ambient_reason("for"));
   auto leg = make_leg(id, session);
+  // TS 24.380 clause 6.3.4.8.1: in 'G: Initialising' the final SIP response of each constituent group invited is
+  // awaited. This function invites the constituent group's members itself, so the group's answer is that of the
+  // invitations sent for it.
+  if (session->floor_initialising) leg->constituent = associated.empty() ? session->group : associated;
   McpttInfo info;
   info.session_type = session->chat ? "chat" : "prearranged";
   info.request_uri = id;
@@ -484,6 +488,7 @@ void McServer::complete_setup(const std::shared_ptr<Session> &session) {
           info.service["replaces-header-value"] = session->replaces_value;
           part.body = service_info_xml_(info);
         }
+    grant_implicit_in_answer(origin, session, origin->answer);
     answer_leg(origin, origin->answer);
     event("call_admitted", {{"session_uri", session->uri}, {"accepted", accepted}});
   } else if (!pending || monotonic_ms() - session->created >= session->policy.value("setup_timeout_ms", 30000u)) {

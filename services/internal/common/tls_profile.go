@@ -22,8 +22,13 @@ var TLS12CipherSuites = []uint16{
 }
 
 // TLSProfile applies the profile to a client or server configuration and returns it.
+// It also checks the revocation of the peer's certificates by the CRLs of their distribution points (TS 33.310
+// clause 6.3.1; crl_distribution.go), unless the configuration has a VerifyConnection of its own.
 func TLSProfile(config *tls.Config) *tls.Config {
 	config.MinVersion = tls.VersionTLS12
 	config.CipherSuites = TLS12CipherSuites
+	if config.VerifyConnection == nil {
+		config.VerifyConnection = verifyRevocation
+	}
 	return config
 }

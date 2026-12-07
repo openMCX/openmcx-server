@@ -15,6 +15,7 @@
 #include <cctype>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace mcx {
@@ -1250,6 +1251,8 @@ FloorArbitrator::FloorArbitrator(std::vector<std::string> authorized, FloorArbit
 // (cause #1); an unauthorized participant is denied (cause #255).
 std::vector<FloorNotice> FloorArbitrator::request(std::string_view participant, std::uint64_t now_ms,
                                                   std::uint8_t priority, bool queue_capable, std::uint8_t preemptive) {
+  // TS 24.380 clause 6.3.4.1: 'G: Initialising' has no procedure for a Floor Request: it is discarded.
+  if (initialising_) return {};
   const std::string id(participant);
   if (!is_authorized(participant)) {
     return {{FloorNoticeKind::Denied, id, owner_.value_or(""), 255}};
@@ -1352,6 +1355,7 @@ std::vector<FloorNotice> FloorArbitrator::finish_owner(std::uint64_t now_ms) {
 // TS 24.380 clauses 6.3.4.4.6 and 6.3.4.5.4: a Floor Release from the permitted participant enters 'G: Floor
 // Idle'; from a queued participant it removes its queued request.
 std::vector<FloorNotice> FloorArbitrator::release(std::string_view participant, std::uint64_t now_ms) {
+  if (initialising_) return {}; // TS 24.380 clause 6.3.4.1: discarded in 'G: Initialising'
   std::erase_if(queue_, [&](const auto &entry) { return entry.participant == participant; });
   if (!owner_ || *owner_ != participant) return {};
   return finish_owner(now_ms);
@@ -1420,6 +1424,82 @@ std::vector<FloorNotice> FloorArbitrator::revoke(std::string_view participant, s
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.8.2: enter 'G: Initialising' (from 'Start-stop', clause 6.3.4.2.2 step 4): nobody has the
+// floor, no Floor Idle is sent and no timer runs (clause 6.3.4.8.1).
+void FloorArbitrator::initialise() {
+  initialising_ = true;
+  constituent_requests_.clear();
+  idle_sent_ms_.reset();
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.8.3: in 'G: Initialising', the floor request of a constituent MCPTT group is cached (a later
+// body for the same user takes the place of the earlier one) and the state is kept; outside it, it is discarded.
+void FloorArbitrator::cache_constituent_request(const ConstituentFloorRequest &request) {
+  if (!initialising_ || request.participant.empty()) return;
+  const auto found = std::find_if(constituent_requests_.begin(), constituent_requests_.end(), [&](const auto &cached) {
+    return cached.participant == request.participant && cached.dual == request.dual;
+  });
+  if (found != constituent_requests_.end())
+    *found = request;
+  else
+    constituent_requests_.push_back(request);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.8.4: all invited constituent MCPTT groups have sent a final SIP response.
+//   Step 1: with cached "general" floor requests, the floor participant with the highest priority (clause 4.1.1.4:
+//   here the pre-emption level, then the floor priority) among them and the initiator, when it negotiated an implicit
+//   floor request (step 1a), is granted the floor ('G: Floor Taken', clause 6.3.4.4.2, step 1c); the cached ones not
+//   granted get Floor Revoke with cause #4, Media Burst pre-empted (step 1b). Equal priorities go to the initiator,
+//   then to the request cached first (local policy).
+//   Step 2: "dual" floor requests need the dual floor control of clause 6.3.6, which this arbitration does not have:
+//   they are not acted on.
+//   Step 3: without cached floor requests, 'G: Floor Taken' for the initiator's implicit floor request (step 3a), or
+//   'G: Floor Idle' with Floor Idle to every participant and T7 started (step 3b, clause 6.3.4.3.2).
+// Outside 'G: Initialising' nothing happens.
+std::vector<FloorNotice> FloorArbitrator::initialised(const std::optional<InitiatorFloorRequest> &initiator,
+                                                      std::uint64_t now_ms) {
+  if (!initialising_) return {};
+  initialising_ = false;
+  const auto cached = std::exchange(constituent_requests_, {});
+
+  struct Candidate {
+    std::string participant;
+    std::uint8_t priority, preemptive;
+  };
+
+  std::vector<Candidate> candidates;
+  if (initiator && is_authorized(initiator->participant))
+    candidates.push_back({initiator->participant, initiator->priority, initiator->preemptive});
+  const bool general = std::any_of(cached.begin(), cached.end(), [](const auto &request) { return !request.dual; });
+  for (const auto &request : cached)
+    if (!request.dual) candidates.push_back({request.participant, request.priority, request.preemptive});
+  if (candidates.empty()) {
+    start_idle(now_ms);
+    return idle_notices();
+  }
+  // The first of the highest (pre-emption level, floor priority).
+  auto selected = candidates.begin();
+  for (auto candidate = candidates.begin(); candidate != candidates.end(); ++candidate)
+    if (std::tie(candidate->preemptive, candidate->priority) > std::tie(selected->preemptive, selected->priority))
+      selected = candidate;
+  const auto chosen = *selected;
+  std::vector<FloorNotice> notices;
+  if (general)
+    for (const auto &request : cached)
+      if (!request.dual && request.participant != chosen.participant)
+        notices.push_back({FloorNoticeKind::Revoke, request.participant, request.participant, 4, request.priority});
+  // The participant granted through its constituent group takes part in the call's floor control from now on.
+  if (!is_authorized(chosen.participant))
+    authorized_.insert(std::lower_bound(authorized_.begin(), authorized_.end(), chosen.participant),
+                       chosen.participant);
+  auto granted = request(chosen.participant, now_ms, chosen.priority, false, chosen.preemptive);
+  notices.insert(notices.end(), granted.begin(), granted.end());
+  return notices;
+}
+
+//------------------------------------------------------------------------------
 // Helper: a participant joins the call and is told the floor state (Floor Taken or Floor Idle), as on entering
 // the basic state machine of TS 24.380 clause 6.3.5.
 std::vector<FloorNotice> FloorArbitrator::add(std::string_view participant) {
@@ -1427,6 +1507,9 @@ std::vector<FloorNotice> FloorArbitrator::add(std::string_view participant) {
   const auto found = std::lower_bound(authorized_.begin(), authorized_.end(), participant);
   if (found != authorized_.end() && *found == participant) return {};
   authorized_.insert(found, std::string(participant));
+  // TS 24.380 clause 6.3.4.8: in 'G: Initialising' nobody has the floor and it is not idle yet; the participant is
+  // told the state the call enters on leaving it (clause 6.3.4.8.4).
+  if (initialising_) return {};
   if (owner_) return {{FloorNoticeKind::Taken, std::string(participant), *owner_, 0, owner_priority_}};
   return {{FloorNoticeKind::Idle, std::string(participant), "", 0}};
 }
@@ -1496,15 +1579,17 @@ FloorNotice FloorArbitrator::queue_position(std::string_view participant) const 
 //------------------------------------------------------------------------------
 // TS 24.380 clause 6.3.4.3.2: starts T7 (Floor Idle) and counter C7 when the floor becomes idle.
 void FloorArbitrator::start_idle(std::uint64_t now_ms) {
-  if (!owner_ && !idle_sent_ms_) {
+  if (!owner_ && !idle_sent_ms_ && !initialising_) {
     idle_sent_ms_ = now_ms;
     idle_transmissions_ = 1;
   }
 }
 
 //------------------------------------------------------------------------------
-// TS 24.380 clause 6.3.4: the general state: 'G: Floor Idle', 'G: Floor Taken' or 'G: pending Floor Revoke'.
+// TS 24.380 clause 6.3.4: the general state: 'G: Floor Idle', 'G: Floor Taken', 'G: pending Floor Revoke' or
+// 'G: Initialising'.
 FloorState FloorArbitrator::state() const {
+  if (initialising_) return FloorState::Initialising;
   if (!owner_) return FloorState::Idle;
   return revoked_at_ms_ ? FloorState::PendingRevoke : FloorState::Taken;
 }
@@ -1518,6 +1603,7 @@ std::vector<FloorNotice> FloorArbitrator::tick(std::uint64_t now_ms) {
   const auto elapsed = [now_ms](std::uint64_t start, std::uint64_t interval) {
     return now_ms >= start && now_ms - start >= interval;
   };
+  if (initialising_) return {}; // TS 24.380 clause 6.3.4.8.1: no timers run in 'G: Initialising'
   if (!owner_) {
     if (idle_sent_ms_ && options_.idle_retry_ms && idle_transmissions_ < options_.max_idle_transmissions &&
         elapsed(*idle_sent_ms_, options_.idle_retry_ms)) {

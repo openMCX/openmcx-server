@@ -363,6 +363,16 @@ struct KeyClient::Impl {
     return (identity.period_number + 1) * period.seconds + period.offset - ntp_epoch;
   }
 
+  // Helper: the Unix time at which the key period that contains the Unix time given ends (at least the end of the
+  // identity keys' period).
+  std::uint64_t period_end_unix(std::uint64_t unix_time) const {
+    const auto &period = parameters.period;
+    const auto ntp = unix_time + ntp_epoch;
+    if (ntp < period.offset) return identity_expiry_unix();
+    return std::max(identity_expiry_unix(),
+                    ((ntp - period.offset) / period.seconds + 1) * period.seconds + period.offset - ntp_epoch);
+  }
+
   // RFC 3830 section 6.11: "RAND len ... SHOULD be at least 16"; a shorter RAND is accepted (a SHOULD, not a MUST)
   // and reported.
   void check_random(const keying::KeyMessage &key, std::string_view sender) const {
@@ -524,8 +534,11 @@ std::string KeyClient::kms_uri_of(std::string_view /*identity*/) const {
 
 //------------------------------------------------------------------------------
 // TS 33.180 clause 5.4 and annex E.4: creates a CSK (purpose tag 2) with its key parameters (valid to the end of the
-// identity key period) and the MIKEY-SAKKE I_MESSAGE to the recipient, base64 encoded.
-std::pair<keying::KeyMessage, std::string> KeyClient::make_csk(std::string_view recipient) {
+// identity key period) and the MIKEY-SAKKE I_MESSAGE to the recipient, base64 encoded. Annex E.6.10 bounds a CSK's
+// use by its own Expiry time only (no clause ties it to the identity key period): a CSK that replaces one before its
+// Expiry time (clause 9.2.1.4, outlive_unix that Expiry time) is valid to the end of the key period that contains
+// that Expiry time, so that the renewal does not expire with the key it replaces.
+std::pair<keying::KeyMessage, std::string> KeyClient::make_csk(std::string_view recipient, std::uint64_t outlive_unix) {
   std::lock_guard lock(impl_->mutex);
   auto now = now_ntp();
   impl_->ensure_provisioned(now);
@@ -539,10 +552,18 @@ std::pair<keying::KeyMessage, std::string> KeyClient::make_csk(std::string_view 
   key.csb_id =
       0x20000000U |
       ((std::uint32_t(id[0]) << 24 | std::uint32_t(id[1]) << 16 | std::uint32_t(id[2]) << 8 | id[3]) & 0x0fffffffU);
-  key.properties = keying::KeyProperties{2, 1, now - ntp_epoch, impl_->identity_expiry_unix(), {}, {}};
+  key.properties = keying::KeyProperties{2, 1, now - ntp_epoch, impl_->period_end_unix(outlive_unix), {}, {}};
   keying::require_active(key, {}, now - ntp_epoch);
   const auto message = keying::create_mikey(impl_->parameters, impl_->identity, recipient, key, &impl_->profile);
   return {key, encode_base64(message)};
+}
+
+//------------------------------------------------------------------------------
+// TS 33.180 clause 5.3.1.2 and annex F.2.1.1: the length of the Home KMS's key period, in seconds.
+std::uint64_t KeyClient::key_period_seconds() const {
+  std::lock_guard lock(impl_->mutex);
+  require(impl_->provisioned, "KMS identity has not been provisioned");
+  return impl_->parameters.period.seconds;
 }
 
 //------------------------------------------------------------------------------

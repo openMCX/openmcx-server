@@ -103,8 +103,11 @@ SipResponse DataServer::dispatch(const SipMessage &request) {
       return response;
     }
     if (request.method == "OPTIONS") return response;
-    if (request.method == "NOTIFY" && get_header(request.headers, "Event") == "xcap-diff")
+    if (request.method == "NOTIFY" && get_header(request.headers, "Event") == "xcap-diff") {
       if (auto notified = group_documents_notified(request)) return *notified;
+      // TS 24.484 clause 6.3.13.2.3: a NOTIFY of the subscription to the MCData service configuration document.
+      if (auto notified = service_config_client_.notified(request)) return *notified;
+    }
     const auto event_name = std::string(get_header(request.headers, "Event"));
     if (request.method == "PUBLISH" && event_name == "poc-settings") return authorise(request);
     // TS 24.282 clause 7.3.2: the SIP core's third-party REGISTER.
@@ -124,6 +127,8 @@ SipResponse DataServer::dispatch(const SipMessage &request) {
     if (request.method == "INFO" && get_header(request.headers, "Info-Package") == mcdata::com_release_package)
       return com_release_info(request);
     if (request.method == "MESSAGE") {
+      // TS 24.282 clause 8.3.2.8: an affiliation status change request in negotiated mode.
+      if (is_affiliation_command(request)) return negotiated_affiliation(request);
       if (auto handled = location_.from_client(request)) return *handled;
       return message(request);
     }
@@ -152,14 +157,16 @@ SipResponse DataServer::dispatch(const SipMessage &request) {
         if (mcdata::parse_info(info_part->body).request_type == "functional-alias-status-determination")
           return alias_status_subscribe(request, *user);
       // An initial SUBSCRIBE targets the PSI; an in-dialog one the server's contact.
-      if (request.request_uri != service_uri_ && request.dialog_id != user->subscription)
+      if (request.request_uri != service_uri_ && request.dialog_id != user->subscription &&
+          !other_affiliation_subscriptions_.find(request.dialog_id))
         return reject(404, "", asserted, "affiliation-subscription");
       return affiliation_subscribe(request, *user);
     }
     if (request.method == "PUBLISH" && event_name == "presence") {
       auto *user = sender();
       if (!user) return reject(403, "", asserted, "affiliation");
-      // A functional alias status change (TS 24.282 clause 22.2.2.2.3) or an affiliation (clause 8.3.2.3).
+      // A functional alias status change (TS 24.282 clause 22.2.2.2.3) or an affiliation (clause 8.3.2.3: the
+      // sender's own, or another user's in mandatory mode).
       for (const auto &body : request.parts)
         if (body.content_type == "application/pidf+xml" && is_functional_alias_pidf(body.body))
           return functional_alias_publish(request, *user, body);

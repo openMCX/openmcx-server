@@ -567,9 +567,16 @@ def main():
         '6.3.3.1.4: no repeated BYE with a different CSeq on a dialog direction',
         all(len(cseqs) == 1 for cseqs in byes.values()),
     )
+    # TS 24.484 clause 6.3.13.2.3 items c) and d): the subscription of the MCVideo server to its service
+    # configuration document at the CMS carries the MCPTT ICSI; that dialog is not MCVideo signalling.
+    service_config = {
+        message['call_id']
+        for message in from_server
+        if message['request'] and message['method'] == 'SUBSCRIBE' and '.service-config' in message['line']
+    }
     each(
-        'the server sends no MCPTT ICSI, feature tag or mcptt-info body',
-        from_server,
+        'the server sends no MCPTT ICSI, feature tag or mcptt-info body outside its service-config subscription',
+        [message for message in from_server if message['call_id'] not in service_config],
         lambda message: (
             'icsi.mcptt' not in message['line'] + json.dumps(message['headers'])
             and '+g.3gpp.mcptt' not in json.dumps(message['headers'])

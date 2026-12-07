@@ -12,6 +12,7 @@
 // Specifications: RFC 3261, RFC 3986, RFC 5875, TS 24.379 V19.7.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19).
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -123,6 +124,28 @@ inline std::optional<ConfigDocument> config_document_reference(std::string_view 
   out.xui = *user;
   out.document = *document;
   return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.484 clauses 6.3.13.2.3 a) and 6.3.13.3.2.4 b): the "auid" parameter of a SIP URI (RFC 3261 section 19.1.1,
+// a uri-parameter), percent-decoded, or std::nullopt when it has none or a malformed one; and the base URI, without
+// its parameters and headers.
+inline std::optional<std::string> request_uri_auid(std::string_view uri) {
+  if (const auto headers = uri.find('?'); headers != std::string_view::npos) uri = uri.substr(0, headers);
+  for (auto at = uri.find(';'); at != std::string_view::npos; at = uri.find(';', at + 1)) {
+    auto parameter = uri.substr(at + 1);
+    parameter = parameter.substr(0, parameter.find(';'));
+    constexpr std::string_view name = "auid=";
+    if (parameter.size() <= name.size() || parameter.substr(0, name.size()) != name) continue;
+    auto value = percent_decode(parameter.substr(name.size()));
+    if (!value || value->empty()) return std::nullopt;
+    return value;
+  }
+  return std::nullopt;
+}
+
+inline std::string request_uri_base(std::string_view uri) {
+  return std::string(uri.substr(0, std::min(uri.find(';'), uri.find('?'))));
 }
 
 //------------------------------------------------------------------------------

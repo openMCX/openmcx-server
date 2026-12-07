@@ -72,6 +72,9 @@ type service struct {
 	// entity tag of the configured profile each was uploaded over (uploadedMCVideoProfile).
 	mcvideoProfileDocs  map[string][]byte
 	mcvideoProfileBases map[string]string
+	// Service configuration documents replaced through the CMS (TS 24.484 clause 6.3.4.3), by AUID.
+	serviceConfigMu   sync.RWMutex
+	serviceConfigDocs map[string][]byte
 	notifications       *notificationServer
 	// Requests to other services of this system (the content server, the
 	// notification server); replaced in tests.
@@ -189,7 +192,11 @@ func (svc *service) routes(mux *http.ServeMux) error {
 		if err := svc.checkLocationDocuments(); err != nil {
 			return err
 		}
+		// The site's documents are checked before the replaced ones are loaded in their place.
 		if err := svc.checkServiceConfigDocuments(); err != nil {
+			return err
+		}
+		if err := svc.loadServiceConfigDocuments(); err != nil {
 			return err
 		}
 		if err := svc.checkMCPTTUEConfigDocuments(); err != nil {

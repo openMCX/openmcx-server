@@ -9,13 +9,14 @@ The procedures under test, all of TS 24.379: private call call-back (clause 11.1
 11.1.5.2.1), remotely initiated private call (clause 11.1.7, with <ric-app-level-priority> of clause 11.1.7.2.2 step 3
 b)), unannounced and announced private call transfer (clause 11.1.8, clause 11.1.8.2.3), private call forwarding on
 manual input (clause 11.1.9.2.1), immediate and no-answer forwarding at the terminating participating function (clause
-11.1.1.3.2 steps 4 and 6) and the no answer timer TNP1 (clause 6.3.2.5), with the warning texts 151, 158, 170 and 175 of
-table 4.4.2-2.
+11.1.1.3.2 steps 4 and 6) and the no answer timer TNP1 (clause 6.3.2.5), from the call forwarding settings of the user
+profile (TS 24.484 clause 8.3.2.7), the forwarding lists against <max-immediate-forwardings> (steps 4 a) and 6 a),
+clause 6.3.2.5 step 1)), with the warning texts 151, 158, 170, 174 and 175 of table 4.4.2-2.
 
 Run against a separate four-client fixture prepared with --private-call --private-services. IDs match
 tests/mcptt/PRIVATE_CALL_TEST.md.
 
-Specifications: TS 24.379 V19.7.0 (Rel-19).
+Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19).
 """
 
 import argparse
@@ -31,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # ------------------------------------------------------------------------------
 def main():
-    """Run the checks PS-01 to PS-13 (and PS-06b) and write integration/private-services-results.json."""
+    """Run the checks PS-01 to PS-16 (and PS-06b) and write integration/private-services-results.json."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compose', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
@@ -451,6 +452,99 @@ def main():
         )
         command('client-b', 'hangup')
         wait('PS-13 released', idle)
+
+        # PS-14 to PS-16: warning 174, "maximum number of allowed forwardings exceeded", from the forwarding lists the
+        # forwarded call's client sends (TS 24.379 clause 11.1.1.2.1.1 14C) b), c)) and <max-immediate-forwardings>
+        # (1 in this fixture, TS 24.484 clause 8.4.2.1 item 13 c)).
+        limit = '174 maximum number of allowed forwardings exceeded'
+
+        def failure(role):
+            """The role's last call failure (an empty dict when none)."""
+            return status(role).get('last_call_failure') or {}
+
+        def refused_174(role):
+            """A predicate: the role's last call failure (cleared by its next call) is 403 with warning 174."""
+            return lambda: failure(role).get('status') == 403 and limit in failure(role).get('warning', '')
+
+        def exceeded(by, condition):
+            """A predicate: the server reports a call to by refused with warning 174 for the condition."""
+            return lambda: any(
+                event.get('by') == by and event.get('condition') == condition
+                for event in events('mcptt-server', 'private_call_forwardings_exceeded')
+            )
+
+        def forwarded_by(by):
+            """The server's private_call_forwarded reports of calls forwarded by the user by."""
+            return [event for event in events('mcptt-server', 'private_call_forwarded') if event.get('by') == by]
+
+        # PS-14 TNP1 expiry for a call already forwarded (TS 24.379 clause 6.3.2.5 step 1)): client-b forwards
+        # client-a's call to client-d by manual input, so the call to client-d has an entry in its
+        # <forwarding-other-list>; client-d forwards on no answer, and after TNP1 the caller gets 403 with warning 174
+        # instead of a second forwarding.
+        forwarded_by_d = len(forwarded_by(ids['client-d']))
+        command('client-a', f"private {ids['client-b']} manual")
+        wait('PS-14 callee ringing', lambda: status('client-b').get('call_state') == 'ringing')
+        command('client-b', f"forward {ids['client-d']}")
+        wait(
+            'PS-14 the manually forwarded call rings client-d',
+            lambda: status('client-d').get('call_state') == 'ringing',
+            20,
+        )
+        started = time.monotonic()
+        wait('PS-14 after TNP1 the caller gets 403 with warning 174', refused_174('client-a'), 20)
+        observations['ps14_tnp1_seconds'] = round(time.monotonic() - started, 1)
+        assert observations['ps14_tnp1_seconds'] >= 2, 'refused before TNP1 expired'
+        checks.append('PS-14 the refusal waited for TNP1')
+        wait(
+            'PS-14 the unanswered invitation to client-d is cancelled',
+            lambda: status('client-d').get('call_state') == 'idle',
+        )
+        wait('PS-14 the server reports warning 174 for the no-answer forwarding', exceeded(ids['client-d'], 'no-answer'))
+        assert len(forwarded_by(ids['client-d'])) == forwarded_by_d, 'the call was forwarded a second time'
+        checks.append('PS-14 client-d does not forward the call again')
+        wait('PS-14 released', idle)
+
+        # PS-15 immediate forwarding past <max-immediate-forwardings> (TS 24.379 clause 11.1.1.3.2 step 4 a)): "relay"
+        # forwards immediately to client-c, and client-b's forwarded call to client-c, whose
+        # <forwarding-immediate-list> has one entry, reaches the maximum of 1 at client-c's immediate forwarding.
+        relay = ids['client-d'].replace('client-d', 'relay')
+        forwarded_by_c = len(forwarded_by(ids['client-c']))
+        command('client-b', f"private {relay} auto")
+        wait(
+            'PS-15 the call to "relay" is forwarded immediately to client-c',
+            lambda: any(
+                event.get('reason') == 'immediate' and event.get('to') == ids['client-c'] for event in forwarded_by(relay)
+            ),
+            10,
+        )
+        wait('PS-15 the forwarded call to client-c gets 403 with warning 174', refused_174('client-b'), 20)
+        wait('PS-15 the server reports warning 174 for the immediate forwarding', exceeded(ids['client-c'], 'immediate'))
+        assert len(forwarded_by(ids['client-c'])) == forwarded_by_c and holds(
+            lambda: status('client-c').get('call_state') == 'idle' and status('client-b').get('call_state') == 'idle', 1
+        ), 'the call went on past the maximum'
+        checks.append('PS-15 neither client-c nor its forwarding target client-b is rung again')
+        wait('PS-15 released', idle)
+
+        # PS-16 an unregistered user with forwarding on no answer refuses a call already forwarded on no answer (TS
+        # 24.379 clause 11.1.1.3.2 step 6 a)): "chain" forwards client-b's call to "offline" at once, and "offline"
+        # refuses the forwarded call, whose <forwarding-other-list> has an entry, instead of forwarding it to client-a.
+        chain = ids['client-d'].replace('client-d', 'chain')
+        forwarded_by_offline = len(forwarded_by(offline))
+        command('client-b', f"private {chain} auto")
+        wait(
+            'PS-16 the call to the unregistered "chain" is forwarded on no answer to "offline"',
+            lambda: any(
+                event.get('reason') == 'no-answer' and event.get('to') == offline for event in forwarded_by(chain)
+            ),
+            10,
+        )
+        wait('PS-16 the forwarded call to "offline" gets 403 with warning 174', refused_174('client-b'), 20)
+        wait('PS-16 the server reports warning 174 for the unregistered user', exceeded(offline, 'no-answer'))
+        assert len(forwarded_by(offline)) == forwarded_by_offline and holds(
+            lambda: status('client-a').get('call_state') == 'idle', 1
+        ), '"offline" forwarded the call again'
+        checks.append('PS-16 "offline" does not forward the call to client-a')
+        wait('PS-16 released', idle)
 
         assert status('mcptt-server')['instance_id'] == instance, 'server restarted during scenario'
         checks.append('server instance unchanged')

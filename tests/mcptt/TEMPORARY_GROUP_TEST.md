@@ -16,6 +16,7 @@ Back to the [MCPTT test index](../MCPTT_TEST.md).
   - the function controlling each constituent group marks that group regrouped, and a call on it is refused with warning **148**;
   - each function tells the affiliated members of its own constituent groups with the regroup notice of §16.2.4.1.
 - **Calls.** A call on the temporary group is a group regroup call (§10.1.2.4.1 steps 5 and 6b). Its members are those of the constituent groups, and its configuration comes from the temporary group's own document. A document typed chat carries a chat group call.
+- **Floor control** (TS 24.380 V19.2.0 §6.3.4.8). The call is a temporary group session: its floor control is in 'G: Initialising' until the initiator's leg is active and every invitation the server sent for a constituent group's members has a final response. Then the initiator's implicit floor request is granted, or the floor goes idle. Every floor control message of the call carries the Floor Indicator bit H (§8.2.3.15). In the lab client-a's T101 is 2 s, so that its implicit floor request outlasts the wait.
 - **Keys.** A protected temporary group is keyed by the GMS that formed it, with the constituent groups' members as its members (TS 33.180 §5.7).
 - **Tear down** (§6.3.15). The requester or a manager sends `DELETE` of the temporary group's document. The GMS removes each constituent group's `<on-network-regrouped>` and then the document. The servers end any call on the temporary group, tell the members and free the constituent groups.
 
@@ -56,12 +57,17 @@ tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =re
 | TG-02 | Client-a forms a temporary group of north and south | 200 with `<temporary-group-document-ETag>`; the server holds it as a controlling temporary group and marks both groups regrouped; all four members are told, with both constituents named |
 | TG-03 | The same document again; a new temporary group with north | 409; 403 (north is already combined) |
 | TG-04 | A call on north while it is combined | Refused with warning 148 |
-| TG-05 | A group call on the temporary group | Every member reads its document and uses it; alice's call reaches bob and a member of south |
+| TG-05 | A group call on the temporary group, with an implicit floor request; the members of south answer by hand | Every member reads its document and uses it; alice's call reaches bob while client-c and client-d ring, and the call stays in 'G: Initialising' (TS 24.380 §6.3.4.8): no floor owner, alice not granted, bob's Floor Request discarded (§6.3.4.1). Once client-c answers and client-d refuses, alice's implicit floor request is granted (§6.3.4.8.4 step 3a); the server log shows the state entered, bob's message discarded and the state left after the last final response |
 | TG-06 | Tear down by client-b, then by client-a | Client-b is refused; client-a is answered 200; the call is released, every member is told, and both groups are free |
 | TG-07 | A call on north afterwards | Answered |
 | TG-08 | A chat temporary group | Alice's chat call is accepted, and client-c joins the same session from south; tear down frees both groups |
 
 The Go unit tests cover formation and tear down (authorisation, an identity of another provider, a constituent already combined and the protected marks), and the GMOP and group document elements.
+
+The wire verifier `verify_temporary_group_floor.py` (SIP over TCP only) reads the capture at the MCPTT server: the
+initiator's 200 (OK) comes before the last final response of south's members, nobody gets a floor message until that
+last final response although bob sent a Floor Request, alice then gets Floor Granted and the others Floor Taken, and
+every floor message of the call has the Floor Indicator bit H.
 
 ## Coverage gaps
 
@@ -69,5 +75,6 @@ The Go unit tests cover formation and tear down (authorisation, an identity of a
 |---|---|
 | Emergency | A constituent group in an emergency state is not refused (warning 166, TS 24.379 §10.1.1.5.2.3 step 2A). |
 | Non-controlling mode | Merging ongoing calls of the constituent groups into the temporary group's call (§10.1.1.5.2.3, §10.1.1.5.5) is not implemented. The controlling function invites the members as for a group regroup. |
+| Floor requests of constituent groups | No non-controlling function sends a floor request (SIP INFO, TS 24.379 §10.1.2.4.1.1A), so the selection among them in TS 24.380 §6.3.4.8.4 steps 1 and 2 is covered by the unit tests only. |
 | MCData | An MCData server does not apply temporary groups. |
 | Several marks | A group in a temporary group cannot join another one at the same time. |

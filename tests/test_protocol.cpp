@@ -535,6 +535,50 @@ int main() {
     both.mcdata = true;
     rejects([&] { (void)affiliation_xml(both, false); });
   }
+  {
+    // TS 24.379 clause 9.2.2.2.6 step 10 with clause 9.3.1.2 (per-group affiliation information): the group in
+    // "entity", the user's tuple, one <affiliation> per client, the <p-id>, no "expires"; read back as clause 9.2.2.3.3
+    // reads it. A per-user document is refused; MCVideo (TS 24.281 clause 8.3.1.2) has its own namespace.
+    GroupAffiliation group{"sip:rescue@mcx.test", "sip:medic@mcx.test", "p-1", {"urn:uuid:client-a"}};
+    const auto xml = group_affiliation_xml(group);
+    check(xml.find("entity=\"sip:rescue@mcx.test\"") != std::string::npos &&
+              xml.find("<tuple id=\"sip:medic@mcx.test\">") != std::string::npos &&
+              xml.find("client=\"urn:uuid:client-a\"") != std::string::npos && xml.find("expires") == std::string::npos,
+          "per-group affiliation document");
+    const auto back = parse_group_affiliation(xml);
+    check(back.group_id == group.group_id && back.user_id == group.user_id && back.clients == group.clients &&
+              back.publication_id == "p-1" && !back.mcvideo,
+          "per-group affiliation round trip");
+    group.clients.clear();
+    group.mcvideo = true;
+    const auto removed = parse_group_affiliation(group_affiliation_xml(group));
+    check(removed.clients.empty() && removed.mcvideo && removed.publication_id == "p-1",
+          "per-group de-affiliation keeps its service");
+    rejects([&] { parse_group_affiliation(affiliation_xml(affiliation, false)); });
+    // TS 24.379 clauses 6.3.2.1.3 and 10.1.1.3.1.1 step 5: the calling user set in a copy of the service information,
+    // the other elements kept; an element already there is replaced.
+    McpttInfo call;
+    call.session_type = "prearranged";
+    call.request_uri = "sip:rescue@mcx.test";
+    call.client_id = "urn:uuid:client-a";
+    auto relayed =
+        parse_mcptt_info(service_info_with_calling_user(mcptt_info_xml(call), "sip:medic@mcx.test", mcptt_service));
+    check(service_info_with_calling_user(mcptt_info_xml(call), "sip:medic@mcx.test", mcptt_service)
+                  .find("<mcptt-calling-user-id type=\"Normal\"><mcpttURI>sip:medic@mcx.test</mcpttURI>") !=
+              std::string::npos,
+          "calling user written as a Normal contentType");
+    check(relayed.calling_user == "sip:medic@mcx.test" && relayed.request_uri == call.request_uri &&
+              relayed.session_type == "prearranged" && relayed.client_id == call.client_id,
+          "calling user added to the service information");
+    call.calling_user = "sip:spoofed@mcx.test";
+    relayed =
+        parse_mcptt_info(service_info_with_calling_user(mcptt_info_xml(call), "sip:medic@mcx.test", mcptt_service));
+    check(relayed.calling_user == "sip:medic@mcx.test", "calling user replaced");
+    McpttInfo empty;
+    check(parse_mcptt_info(service_info_with_calling_user(mcptt_info_xml(empty), "sip:a@x", mcptt_service))
+                  .calling_user == "sip:a@x",
+          "calling user in empty service information");
+  }
 
   // TS 24.379 clause 6.2.1 and TS 24.380 clause 12.1.2.3: the SDP offer with the "mc_priority" and "mc_floor_ssrc"
   // fmtp attributes (TS 24.380 clauses 14.2.3 and 14.2.7).

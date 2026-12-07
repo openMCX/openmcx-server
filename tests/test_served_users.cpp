@@ -6,7 +6,8 @@
 // affiliation documents in each service's namespace, the list membership, and the PUBLISH for the service settings
 // only (TS 24.379 clause 7.3.4): which procedure a poc-settings PUBLISH starts, the binding, RFC 3903 and the settings.
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19).
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 33.180
+// V19.4.0 (Rel-19).
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -196,6 +197,17 @@ void Clause_7_3_4_Settings() {
   assert(group_answer_mode(fresh, now, "Auto").empty());
   fresh.settings = read_service_settings(poc_settings_xml("c1", 0, true), "c1", now + 60);
   assert(group_answer_mode(fresh, now, "Auto") == "Manual");
+  // TS 24.379 clause 17.3.2.1.2 step 7 ii: an ad hoc group call commences automatically by local policy, whatever the
+  // member's Answer-Mode Indication; without the policy steps 7 i and 8 (group_answer_mode); a member of a peer keeps
+  // no Answer-Mode either way.
+  assert(adhoc_answer_mode(fresh, now, "Auto", false) == "Manual");
+  assert(adhoc_answer_mode(fresh, now, "Auto", true) == "Auto");
+  assert(adhoc_answer_mode(user, now, "Manual", true) == "Auto");
+  ServedUser unset;
+  assert(adhoc_answer_mode(unset, now, "Manual", false) == "Manual");
+  assert(adhoc_answer_mode(unset, now, "Manual", true) == "Auto");
+  unset.peer = "mcptt.partner.example";
+  assert(adhoc_answer_mode(unset, now, "Manual", true).empty());
 }
 } // namespace
 
@@ -215,10 +227,29 @@ void Section_4_2_2_UnprotectableNotify() {
   assert(!notify_without_body("terminatedx"));
   assert(!notify_without_body(""));
 }
+
+//------------------------------------------------------------------------------
+// TS 33.180 clause 9.2.1.4 and annex E.6.10: a CSK is due for renewal within the lead of its Expiry time (and past
+// it), the lead at most half the key period; a CSK without Expiry time (0) or without key parameters never is.
+void Clause_9_2_1_4_CskRenewalDue() {
+  std::optional<keying::KeyMessage> csk = keying::KeyMessage{};
+  assert(!csk_renewal_due(csk, 1000, 600, 2592000));
+  csk->properties = keying::KeyProperties{2, 1, 0, 0, {}, {}};
+  assert(!csk_renewal_due(csk, 1000, 600, 2592000));
+  csk->properties->expiry_unix_seconds = 2000;
+  assert(!csk_renewal_due(csk, 1399, 600, 2592000));
+  assert(csk_renewal_due(csk, 1400, 600, 2592000));
+  assert(csk_renewal_due(csk, 2500, 600, 2592000));
+  // A key period of 120 s: the lead is 60 s, not 600 s.
+  assert(!csk_renewal_due(csk, 1939, 600, 120));
+  assert(csk_renewal_due(csk, 1940, 600, 120));
+  assert(!csk_renewal_due(std::nullopt, 5000, 600, 120));
+}
 } // namespace
 
 int main() {
   Clause_7_3_3_ByIdentity();
+  Clause_9_2_1_4_CskRenewalDue();
   Clause_9_3_1_AffiliationDocuments();
   Listed();
   Clause_7_3_4_Dispatch();

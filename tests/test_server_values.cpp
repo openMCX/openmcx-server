@@ -9,7 +9,7 @@
 // (src/server/talking_location.hpp); whether a group call is still ongoing for a new request
 // (src/server/group_session.hpp); which procedure a re-INVITE in a pre-established session's dialog belongs to, the
 // SDP answer to a call's re-INVITE in it, and the dialog a priority state change reaches a participant over such a
-// session in (src/server/pre_session_rules.hpp); the KMS of a user from the site configuration and the KRR decision
+// session in, and the announced private call transfer's rules (src/server/pre_session_rules.hpp); the KMS of a user from the site configuration and the KRR decision
 // of an MCX server in the path (src/server/user_kms.hpp).
 //
 // Specifications: RFC 3261, RFC 3986, RFC 5875, TS 24.379 V19.7.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19),
@@ -27,6 +27,7 @@
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <map>
 #include <optional>
 using namespace mcx;
 
@@ -128,6 +129,21 @@ static void Clause_6_3_5_2_2_ImplicitFloorOutcome() {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 14.3.4 with clause 6.3.4.2.2 step 3b: the 200 (OK) grants the implicit floor request with
+// "mc_granted" only when configured, accepted, offered "mc_granted", the floor free, and not in a temporary group
+// session ("shall not"), an ambient listening call or a call over a pre-established session.
+static void Clause_14_3_4_GrantInAnswer() {
+  assert(implicit_grant_in_answer(true, true, true, false, false, false, true));
+  assert(!implicit_grant_in_answer(false, true, true, false, false, false, true)); // the default: Floor Granted
+  assert(!implicit_grant_in_answer(true, false, true, false, false, false, true)); // no accepted implicit request
+  assert(!implicit_grant_in_answer(true, true, false, false, false, false, true)); // no "mc_granted" offered
+  assert(!implicit_grant_in_answer(true, true, true, true, false, false, true));   // temporary group session
+  assert(!implicit_grant_in_answer(true, true, true, false, true, false, true));   // ambient listening call
+  assert(!implicit_grant_in_answer(true, true, true, false, false, true, true));   // pre-established session
+  assert(!implicit_grant_in_answer(true, true, true, false, false, false, false)); // another participant talks
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clauses 6.3.2.1.3 step 9, 10.1.1.3.1.1 steps 7 and 9, 11.1.1.3.1.1 step 21, 17.3.2.1.1 step 17 and
 // TS 24.484 clause 8.3.2.7: the location towards the controlling function.
 static void Clause_6_3_2_1_3_TalkingLocation() {
@@ -183,6 +199,23 @@ static void Clause_10_1_1_3_1_3_PreSessionReinvite() {
   assert(pre_session_reinvite_kind(true, false) == PreSessionReinvite::session_modification);
   assert(pre_session_reinvite_kind(false, true) == PreSessionReinvite::session_modification);
   assert(pre_session_reinvite_kind(false, false) == PreSessionReinvite::session_modification);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 11.1.8.2.3 steps 2 a) i), 2 b) and 3 a) i): <transfer-announced-ind> "true" announces a transfer;
+// over a pre-established session the REFER of a private call announcing one waits for the call's answer, to carry the
+// target's <replaces-header-value> (clause 11.1.1.3.1.2 step 15 has it for a call to a functional alias only).
+static void Clause_11_1_8_2_3_AnnouncedTransfer() {
+  struct Info {
+    std::string session_type;
+    std::map<std::string, std::string> service;
+  };
+  assert(transfer_announced(Info{"private", {{"transfer-announced-ind", "true"}}}));
+  assert(!transfer_announced(Info{"private", {{"transfer-announced-ind", "false"}}}));
+  assert(!transfer_announced(Info{"private", {{"call-transfer-ind", "true"}}}));
+  assert(pre_session_refer_waits(Info{"private", {{"transfer-announced-ind", "true"}}}));
+  assert(!pre_session_refer_waits(Info{"private", {}}));
+  assert(!pre_session_refer_waits(Info{"first-to-answer", {{"transfer-announced-ind", "true"}}}));
 }
 
 //------------------------------------------------------------------------------
@@ -291,10 +324,12 @@ int main() {
   Clause_14_3_5_ImplicitFloorAccepted();
   Clause_14_3_6_McSsrc();
   Clause_6_3_5_2_2_ImplicitFloorOutcome();
+  Clause_14_3_4_GrantInAnswer();
   Clause_6_3_2_1_3_TalkingLocation();
   Clause_10_1_1_4_2_GroupCallOngoing();
   Clause_10_1_1_3_1_3_PreSessionReinvite();
   Clause_6_3_3_1_6_PriorityReinviteDialog();
+  Clause_11_1_8_2_3_AnnouncedTransfer();
   Clause_6_4_UpgradeImplicitFloorAccepted();
   Clause_6_3_4_3_6_UpgradeFloorOutcome();
   Clause_6_3_2_1_5_2_PreSessionCallAnswer();

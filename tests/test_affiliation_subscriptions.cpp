@@ -7,9 +7,11 @@
 // with RFC 6665 section 4.2), the authorisation of another user's subscription (clause 9.2.2.2.4 step 4) and of a
 // request in negotiated mode (clause 9.2.2.2.8 step 3) by the user profile (TS 24.484 tables 8.3.2.7-24 and
 // 8.3.2.7-25), the granted Expires, the affiliation command MIME type (annex F.4) and the route of a request about
-// another user (clauses 9.2.2.2.8 to 9.2.2.2.10).
+// another user (clauses 9.2.2.2.8 to 9.2.2.2.10); and the same decisions of the MCData server (TS 24.282 clauses 8.3.2.3,
+// 8.3.2.4 and 8.3.2.8 with TS 24.484 tables 10.3.2.7-5 and 10.3.2.7-6, annex D.3).
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19), RFC 6665.
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 24.484 V19.6.0
+// (Rel-19), RFC 6665.
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -159,6 +161,29 @@ void Section_4_2_1_1_Expires() {
 void AnnexF4_AffiliationCommandMime() {
   assert(affiliation_command_mime(mcptt_service) == "application/vnd.3gpp.mcptt-affiliation-command+xml");
   assert(affiliation_command_mime(mcvideo_service) == "application/vnd.3gpp.mcvideo-affiliation-command+xml");
+  assert(affiliation_command_mime(mcdata_service) == "application/vnd.3gpp.mcdata-affiliation-command+xml");
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clauses 8.3.2.3 step 4, 8.3.2.4 step 4 and 8.3.2.8 step 3 with TS 24.484 tables 10.3.2.7-5 and 10.3.2.7-6:
+// the MCData server reads the rights from the "mcdata" object of the user's record (the MCData user profile), not from
+// the MCPTT rights beside it: a user with the MCPTT rights alone may neither determine nor change another MCData
+// user's affiliation.
+void Clause_8_3_2_MCDataAuthorisation() {
+  const Json record{{"request_affiliated_groups", true},
+                    {"affiliate_others", true},
+                    {"mcdata", {{"request_affiliated_groups", true}}}};
+  const auto mcdata = record.value("mcdata", Json::object());
+  assert(may_determine_affiliation(mcdata));
+  assert(!may_request_affiliation(mcdata));
+  assert(affiliation_subscribe_status(alice, bob, may_determine_affiliation(mcdata)) == 200);
+  assert(affiliation_publish_status(alice, bob, may_request_affiliation(mcdata)) == 403);
+  const Json mcptt_only{{"request_affiliated_groups", true}, {"affiliate_others", true}};
+  const auto none = mcptt_only.value("mcdata", Json::object());
+  assert(!may_determine_affiliation(none) && !may_request_affiliation(none));
+  const Json both{{"request_affiliated_groups", false}, {"affiliate_others", true}};
+  assert(may_determine_affiliation(both) && may_request_affiliation(both));
+  assert(affiliation_publish_status(alice, bob, may_request_affiliation(both)) == 200);
 }
 
 //------------------------------------------------------------------------------
@@ -190,6 +215,7 @@ int main() {
   Clause_9_2_2_2_3_MandatoryModeEntityTag();
   Section_4_2_1_1_Expires();
   AnnexF4_AffiliationCommandMime();
+  Clause_8_3_2_MCDataAuthorisation();
   Clause_9_2_2_2_10_Route();
   std::cout << "affiliation subscriptions tests passed\n";
   return 0;

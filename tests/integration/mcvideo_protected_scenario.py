@@ -277,6 +277,58 @@ def main():
         def pck(role):
             return status(role).get('mcvideo_private_key_id')
 
+        # MV-SE-10 TS 24.281 clause 4.7.1 with TS 33.180 clause 5.7: a call on a group the clients are affiliated to
+        # besides their selected group (video-field, as a monitored group) is keyed with that group's own GMK, obtained
+        # through its own GKTP subscription, not with the selected group's.
+        selected = json.loads((generated / 'client-a.json').read_text())['mcvideo']['group_id']
+        field = f"sip:video-field@{selected.split('@', 1)[1]}"
+        pair = ('client-a', 'client-b')
+        for role in pair:
+            command(role, f'mcvideo-affiliate {field}')
+        wait(
+            'MV-SE-10 client-a and client-b affiliated to video-field besides their group, each with its GMK',
+            lambda: all(
+                field in (status(role).get('mcvideo_affiliations') or [])
+                and field in (status(role).get('mcvideo_group_keys') or {})
+                for role in pair
+            ),
+            30,
+        )
+        held = {role: status(role)['mcvideo_group_keys'] for role in pair}
+        observations['field_keys'] = held
+        check(
+            'MV-SE-10 video-field\'s GMK is the same for both and not the selected group\'s',
+            held['client-a'][field] == held['client-b'][field]
+            and held['client-a'][field] != status('client-a').get('mcvideo_group_key_id'),
+            held,
+        )
+        command('client-a', f'mcvideo-call group={field}')
+        wait(
+            'MV-SE-10 client-a and client-b in the protected call on video-field',
+            lambda: all(status(role).get('mcvideo_call_state') == 'active' for role in pair),
+        )
+        check('MV-SE-10 client-c and client-d, not affiliated to video-field, stay out', idle('client-c', 'client-d'))
+        command('client-a', 'mcvideo-transmit')
+        wait('MV-SE-10 client-a is granted', lambda: status('client-a').get('mcvideo_transmitting') is True)
+        before = status('client-b').get('mcvideo_frames_received', 0)
+        wait(
+            'MV-SE-10 client-b decodes client-a\'s video under video-field\'s GMK',
+            lambda: status('client-b').get('mcvideo_frames_received', 0) >= before + 15,
+            40,
+        )
+        received, equal, common = matching('client-a', 'client-b')
+        observations['field_b_from_a'] = dict(received=received, equal=equal, compared=common)
+        check(
+            'MV-SE-10 client-b\'s pictures equal client-a\'s',
+            common >= 10 and equal == common,
+            observations['field_b_from_a'],
+        )
+        command('client-a', 'mcvideo-end')
+        for role in pair:
+            if status(role).get('mcvideo_call_state') not in (None, 'idle'):
+                command(role, 'mcvideo-hangup')
+        wait('MV-SE-10 the call ended', lambda: idle(*pair), 30)
+
         # MV-SE-06 TS 24.281 clause 10.2.2.2.1 with TS 33.180 clause 7.4: a protected private call
         # with transmission control. client-a's PCK for client-b goes in a=key-mgmt; both select it (purpose
         # tag 1), and client-b decodes client-a's video under it.

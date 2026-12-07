@@ -155,8 +155,8 @@ bool McServer::implicitly_affiliate(User &user, const std::string &group, const 
 // <forbidden-deaffiliation-FAs> a functional alias the user has activated, or in <forbidden-deaffiliation-if-last-FAs>
 // one the user has activated and is the last user to have bound to the group (clause 9A.4). It is the controlling
 // function's step, taken here only when this server controls the groups: a participating function of split servers
-// holds neither the bindings nor the decision (the per-user PUBLISH of the split link, docs/LIMITATIONS.md). MCPTT only:
-// TS 24.281 and TS 24.282 have no such step.
+// holds neither the bindings nor the decision, and learns it from the 403 to its PUBLISH of clause 9.2.2.2.6
+// (PeerRegistration::receive, registration_refused). MCPTT only: TS 24.281 and TS 24.282 have no such step.
 std::set<std::string> McServer::deaffiliation_forbidden(const User &user, const std::set<std::string> &leaving) {
   std::set<std::string> kept;
   if (svc_.service != Service::mcptt || !call_controller().empty()) return kept;

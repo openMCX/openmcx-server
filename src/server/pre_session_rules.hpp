@@ -4,8 +4,9 @@
 
 // Which procedure a re-INVITE in the dialog of a pre-established session belongs to, the SDP answer to a call's
 // re-INVITE sent in it, and the dialog a priority state change reaches a participant of a call over such a session
-// in. Used by the MCPTT server (McServer, pre_session.cpp and
-// priority.cpp); free of server state, so that the unit tests reach them.
+// in; whether a call announces a private call transfer, and whether the REFER of such a call over a session waits for
+// the call's answer. Used by the MCPTT server (McServer, pre_session.cpp, private_call.cpp and priority.cpp); free of
+// server state, so that the unit tests reach them.
 //
 // Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19).
 #pragma once
@@ -66,6 +67,22 @@ template <typename Media> Media pre_session_call_answer(Media session, const std
 inline const std::string &priority_reinvite_dialog(const std::string &leg_dialog,
                                                    const std::string &pre_session_dialog) {
   return pre_session_dialog.empty() ? leg_dialog : pre_session_dialog;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 11.1.8.2.3 steps 2 a) i) and 3 a) i), annex F.1.3 ac): a call (or re-INVITE) whose MCPTT-Info has
+// <transfer-announced-ind> "true" announces a private call transfer; "false" or none does not. Info: McpttInfo.
+template <typename Info> bool transfer_announced(const Info &info) {
+  const auto found = info.service.find("transfer-announced-ind");
+  return found != info.service.end() && found->second == "true";
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 11.1.8.2.3 step 2 b) over a pre-established session: the 200 (OK) "received for the MCPTT call" is
+// the REFER's, which so waits for the call's answer (as clause 11.1.1.3.1.2 step 15 has it for a call to a functional
+// alias) when the REFER's entry is a private call announcing a transfer, to carry the target's <replaces-header-value>.
+template <typename Info> bool pre_session_refer_waits(const Info &entry) {
+  return entry.session_type == "private" && transfer_announced(entry);
 }
 
 } // namespace mcx

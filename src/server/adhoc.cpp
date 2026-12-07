@@ -30,6 +30,14 @@ Json McServer::adhoc_call_policy() const {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clause 17.3.2.1.2 step 7 ii: the terminating participating function commences an MCPTT ad hoc group call
+// automatically "based on local policy", whatever the member's Answer-Mode Indication: the configuration's
+// mcptt.adhoc_call.auto_commencement (default false: steps 7 i and 8 alone). TS 24.281 has no such step for MCVideo.
+bool McServer::adhoc_auto_commencement(const Session &session) const {
+  return session.adhoc && svc_.service == Service::mcptt && session.policy.value("auto_commencement", false);
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clause 17.4.2.2 step 10: a new ad hoc group identity, in the domain of the service URI.
 std::string McServer::adhoc_group_identity() const {
   const auto service = cfg_.at(svc_.name).at("service_uri").get<std::string>();
@@ -473,14 +481,15 @@ void McServer::invite_adhoc_member(const std::shared_ptr<Session> &session, cons
   else if (session->priority.imminent)
     info.imminent_peril = true;
   auto headers = priority_headers(cfg_.at(svc_.name), session->priority);
-  // TS 24.379 clause 17.3.2.1.2 steps 7 and 8: the member's own Answer-Mode Indication (group_answer_mode).
-  if (const auto mode = group_answer_mode(*user, std::time(nullptr), session->policy.value("answer_mode", "Auto"));
-      !mode.empty())
-    headers.push_back({"Answer-Mode", mode});
+  // TS 24.379 clause 17.3.2.1.2 steps 7 and 8: the member's own Answer-Mode Indication, or automatic commencement by
+  // local policy (step 7 ii, adhoc_auto_commencement).
+  const auto mode = adhoc_answer_mode(*user, std::time(nullptr), session->policy.value("answer_mode", "Auto"),
+                                      adhoc_auto_commencement(*session));
+  if (!mode.empty()) headers.push_back({"Answer-Mode", mode});
   headers.push_back({"Contact", focus_contact(*session)});
   leg->dialog = sip_.invite(user->sip, offer_media(*leg), service_parts(info), {}, user_route(*user, headers));
   add_leg(leg);
-  event("adhoc_call_invite", {{"user_id", id}, {"group_id", session->group}});
+  event("adhoc_call_invite", {{"user_id", id}, {"group_id", session->group}, {"answer_mode", mode}});
 }
 
 //------------------------------------------------------------------------------
@@ -686,8 +695,9 @@ void McServer::send_adhoc_alert(const AdhocAlert &alert, const std::string &grou
   // TS 24.379 clause 12.1A.3.3 1) d): to a user meeting the criteria, the <used-priority> (the original request's
   // <user-requested-priority>).
   if (active) info.used_priority = alert.used_priority;
-  // TS 24.379 clause 6.3.3.1.23 steps 3 and 4: the <mc-org> of the alert's originator (the system's organisation).
-  if (active) info.organization = service_config_.value("organization", std::string{});
+  // TS 24.379 clause 6.3.3.1.23 steps 3 and 4: the <mc-org> of the alert's originator, the
+  // <MissionCriticalOrganization> of its user profile.
+  if (active) info.organization = user_organization(alert.initiator);
   auto parts = service_parts(info);
   if (active && alert.location) parts.push_back({svc_.location_mime, service_location_xml(*alert.location, svc_)});
   const auto [type, body] = message_body(parts, "mcx-" + random_id());

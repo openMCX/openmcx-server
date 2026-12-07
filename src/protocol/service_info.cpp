@@ -54,6 +54,9 @@ const std::vector<std::pair<std::string, std::set<std::string>>> &service_elemen
       // TS 24.379 annex F.1.3 ah) and clause 11.1.9.2.1 2) d) i) D): the functional alias the forwarding user was
       // called at.
       {"forwarded-by-functional-alias", {}},
+      // TS 24.379 annex F.1.2 and clause 11.1.9.4 8) b) vi), c): whether the <forwarding-target-id> was resolved from
+      // a functional alias.
+      {"forwarding-target-is-functional-alias", {"true", "false"}},
       // Functional alias status determination (TS 24.379 clause 9A.2.1.3, TS 24.281 clause 20.2.1.3).
       {"req-type",
        {"mc-service-authorisation-notify-request", "functional-alias-status-determination",
@@ -641,6 +644,47 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
   }
 
   return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 6.3.2.1.3, 10.1.1.3.1.1 step 5 and 10.1.3.3 step 5 (TS 24.281 likewise): the document with
+// <mcptt-calling-user-id> (a contentType of type "Normal", wrapped in <mcpttURI>, annex F.1.2) set to the ID: an
+// element already there (also one with encrypted content) is replaced in place, else the new one follows
+// <mcptt-request-uri> (or the elements before it in the schema's order: <session-type>, <mcptt-access-token>), else it
+// is the first.
+std::string service_info_with_calling_user(std::string_view xml, const std::string &id, const ServiceProfile &service) {
+  const InfoNames names(service);
+  auto doc = document(xml);
+  auto root = xmlDocGetRootElement(doc.get());
+  if (!is(root, names.root.c_str(), names.ns.c_str())) invalid("wrong MCPTT root namespace");
+  auto params = unique_child(root, names.params.c_str(), names.ns.c_str());
+  const auto element = names.element("calling-user-id");
+  auto node = xmlNewDocNode(doc.get(), params->ns, reinterpret_cast<const xmlChar *>(element.c_str()), nullptr);
+  xmlNewProp(node, reinterpret_cast<const xmlChar *>("type"), reinterpret_cast<const xmlChar *>("Normal"));
+  xmlNewTextChild(node, params->ns, reinterpret_cast<const xmlChar *>(names.uri.c_str()),
+                  reinterpret_cast<const xmlChar *>(id.c_str()));
+  if (auto old = unique_child(params, element.c_str(), names.ns.c_str(), false)) {
+    xmlReplaceNode(old, node);
+    xmlFreeNode(old);
+  } else {
+    xmlNode *before = nullptr;
+    for (const auto &name : {names.element("request-uri"), std::string("session-type"), names.element("access-token")})
+      if (!before) before = unique_child(params, name.c_str(), names.ns.c_str(), false);
+    if (before)
+      xmlAddNextSibling(before, node);
+    else if (params->children)
+      xmlAddPrevSibling(params->children, node);
+    else
+      xmlAddChild(params, node);
+  }
+  xmlChar *out = nullptr;
+  int size = 0;
+  xmlDocDumpMemory(doc.get(), &out, &size);
+  if (!out) invalid("service information not written");
+  std::string written(reinterpret_cast<const char *>(out), static_cast<std::size_t>(size));
+  xmlFree(out);
+  bounded(written);
+  return written;
 }
 
 //------------------------------------------------------------------------------
