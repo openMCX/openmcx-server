@@ -152,6 +152,10 @@ int main() {
   assert(warning_text(mcptt_service, Warning::forwardings_exceeded) ==
          "174 maximum number of allowed forwardings exceeded");
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::forwardings_exceeded); }));
+  // TS 24.379 clause 10.1.1.5.2.3 step 2A, table 4.4.2-2: 166 (MCPTT only; 166 is another text in TS 24.281).
+  assert(warning_text(mcptt_service, Warning::constituent_emergency) ==
+         "166 constituent group is in an emergency call state");
+  assert(refused([] { (void)warning_text(mcvideo_service, Warning::constituent_emergency); }));
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::alias_status_not_authorised); }));
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::remote_user_not_in_emergency); }));
   assert(refused([] { (void)warning_text(mcptt_service, Warning::function_not_allowed); }));

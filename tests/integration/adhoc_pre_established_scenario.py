@@ -5,8 +5,9 @@
 
 """Ad hoc group calls over a pre-established session.
 
-client-a holds a pre-established session with the combined MCPTT server (the lab prepared with --pre-established
---private-call --adhoc); the others are reached the usual way. The scenario checks that
+client-a holds a pre-established session with the participating function serving it (the lab prepared with
+--pre-established --private-call --adhoc): the combined MCPTT server, or with --split mcptt-part-1, which relays the
+calls over the session to mcptt-server; the others are reached the usual way. The scenario checks that
   - AP-01 client-a's session is set up and confirmed (TS 24.379 clause 8.2);
   - AP-02 an ad hoc group call client-a starts with a list of users goes over the session: the participating function
     reads the REFER's own MCPTT-Info (<session-type> "adhoc", TS 24.379 clause 17.3.2.2.1 condition 2), answers the
@@ -50,7 +51,10 @@ def main():
     generated = args.compose.resolve().parent / 'generated'
     configs = {role: json.loads((generated / f'{role}.json').read_text()) for role in ROLES}
     ids = {role: configs[role]['mcptt']['user_id'] for role in ROLES}
-    server_cfg = json.loads((generated / 'mcptt-server.json').read_text())
+    # The participating function serving client-a: the combined server, or with --split mcptt-part-1 (mcptt-server then
+    # controls the calls).
+    part = 'mcptt-part-1' if (generated / 'mcptt-part-1.json').exists() else 'mcptt-server'
+    server_cfg = json.loads((generated / f'{part}.json').read_text())
     if server_cfg.get('mcptt', {}).get('resource_sharing', 'none') == 'none':
         parser.error('the fixture must be prepared with --pre-established --private-call --adhoc')
     site = json.loads((generated / 'site.json').read_text())
@@ -112,7 +116,8 @@ def main():
     def matching(name, fields):
         return [
             entry
-            for entry in events('mcptt-server', name)
+            for service in dict.fromkeys([part, 'mcptt-server'])
+            for entry in events(service, name)
             if entry.get('user_id', ids['client-a']) == ids['client-a']
             and all(entry.get(key) == value for key, value in fields.items())
         ]

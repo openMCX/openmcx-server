@@ -6,7 +6,8 @@
 // and the MCData server (TS 24.282 clause 22.2.2): which users have activated each alias, the per-alias admission of
 // an activation (the user list of the alias definition, the maximum number of simultaneous activations and the
 // take-over, TS 24.484 clauses 8.4.2.1 and 8.3.2.1), and the deactivation of a user's aliases. Each service keeps its
-// own PUBLISH procedure; each replaces the user's whole set, an alias listed again keeping its place.
+// own PUBLISH procedure; each replaces the user's whole set, an alias listed again keeping its place. On split servers,
+// the owning server's status applied to a served user's entry (TS 24.379 clause 9A.2.2.2.7).
 //
 // Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 24.484
 // V19.6.0 (Rel-19).
@@ -81,4 +82,18 @@ public:
 private:
   Activations activations_;
 };
+
+//------------------------------------------------------------------------------
+// Split servers, at the server serving the user (TS 24.379 clause 9A.2.2.2.7, TS 24.281 clause 20.2.2.2.7): what the
+// owning server's NOTIFY does to one functional alias information entry: its status ("activating", "activated" or
+// "deactivating"), whether the NOTIFY lists the user, the NOTIFY's <p-id-fa>, and the entry's current p-id-fa (of the
+// PUBLISH passed on) and the p-id-fa of the client's PUBLISH that set it.
+struct ServedAliasOutcome {
+  bool changed = false; // the user's status changed: notify its subscriptions (clause 9A.2.2.2.5)
+  bool removed = false; // the entry is deactivated (steps 2 and 3) and dropped
+  std::string handled;  // the p-id-fa for the user's NOTIFY: the client's PUBLISH this outcome answers, if any
+};
+
+ServedAliasOutcome served_alias_owner_status(const std::string &status, bool listed, const std::string &notify_pid,
+                                             const std::string &onward_pid, const std::string &publish_pid);
 } // namespace mcx

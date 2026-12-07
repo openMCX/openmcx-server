@@ -183,6 +183,11 @@ void McServer::pre_session_offer(const SipMessage &message, const User &user, Si
                 audio = leg->second->audio.get();
                 floor = leg->second->floor.get();
               }
+            // Or the relay of a call controlled elsewhere (pre_session_split.cpp).
+            if (const auto relay = pre_session_relay(*alive)) {
+              audio = relay->audio.get();
+              floor = relay->floor.get();
+            }
             auto *socket = stream == IceStream::Control ? floor : component == 2 ? alive->rtcp.get() : audio;
             if (socket) socket->send(packet, host, port);
           });
@@ -233,6 +238,11 @@ bool McServer::pre_session_call_reinvite(const SipMessage &message, User &user,
                                         [&](const BodyPart &part) { return part.content_type == svc_.info_mime; });
   if (pre_session_reinvite_kind(!session->call_leg.empty(), service_info) != PreSessionReinvite::call_request)
     return false;
+  // A call controlled elsewhere: the re-INVITE goes to the controlling function (pre_session_split.cpp).
+  if (const auto relay = pre_session_relay(*session)) {
+    pre_session_relay_reinvite(message, session, relay, response);
+    return true;
+  }
   const auto found = legs_.find(session->call_leg);
   if (found == legs_.end()) return false;
   const auto leg = found->second;
@@ -459,6 +469,13 @@ std::shared_ptr<McServer::PreSession> McServer::pre_session_by_uri(const std::st
 // control is: under the user's CSK when the client's floor control is protected (the policy of the call over the
 // session, or, outside a call, the group default of mcptt.protect_floor).
 bool McServer::pre_session_floor_protected(const PreSession &session) {
+  // A call relayed to a controlling function elsewhere: as the relay protects the client's floor control
+  // (relay_packets: under the CSK when the client's media are protected).
+  if (const auto relay = pre_session_relay(session)) {
+    const auto *user = by_id(session.user);
+    const auto *keys = user ? floor_keys(*user) : nullptr;
+    return relay->client_remote && relay->client_remote->protected_media && keys && keys->floor_ready();
+  }
   if (!session.call_leg.empty())
     if (const auto leg = legs_.find(session.call_leg); leg != legs_.end() && leg->second->session)
       return floor_protected(*leg->second);
@@ -485,6 +502,7 @@ void McServer::pre_session_send(PreSession &session, const PreEstablishedMessage
   UdpSocket *socket = session.floor.get();
   if (!session.call_leg.empty())
     if (const auto leg = legs_.find(session.call_leg); leg != legs_.end()) socket = leg->second->floor.get();
+  if (const auto relay = pre_session_relay(session)) socket = relay->floor.get();
   if (socket == nullptr) throw std::runtime_error("pre-established session without its control socket");
   try {
     socket->send(bytes, session.remote->floor_address, session.remote->floor_port);
@@ -595,6 +613,14 @@ void McServer::pre_session_unbind(const std::shared_ptr<PreSession> &session) {
   }
   session->adhoc_call = false;
   if (session->call_leg.empty()) return;
+  // The relay of a call controlled elsewhere gives the session's sockets back (pre_session_relay_bind); it keeps its
+  // name of the session, so that its end sends nothing more to the client (pre_session_relay_bye).
+  if (const auto relay = pre_session_relay(*session)) {
+    session->audio = std::move(relay->audio);
+    session->floor = std::move(relay->floor);
+    session->call_leg.clear();
+    return;
+  }
   if (const auto leg = legs_.find(session->call_leg); leg != legs_.end()) {
     std::swap(leg->second->audio, session->audio);
     std::swap(leg->second->floor, session->floor);
@@ -661,6 +687,9 @@ void McServer::pre_session_refer(const SipMessage &message, const User &user, Si
     const auto reason = std::string(get_header(message.headers, "Reason"));
     if (const auto leg = legs_.find(session->call_leg); leg != legs_.end() && adhoc_release_requested(reason))
       leg->second->release_requested = true;
+    // A call controlled elsewhere: the Reason goes with the BYE to the controlling function (pre_session_split.cpp).
+    if (const auto relay = pre_session_relay(*session); relay && adhoc_release_requested(reason))
+      relay->bye_headers = {{"Reason", reason}};
     event("pre_session_leave_requested",
           {{"user_id", user.id}, {"session_identity", refer.session_identity}, {"reason", reason}});
     schedule([this, dialog = session->dialog] {
@@ -1042,14 +1071,30 @@ void McServer::pre_session_dispatch(const std::shared_ptr<PreSession> &session, 
   SipResponse response;
   response.status_code = 200; // as incoming() starts every answer; the call procedures change it
   pre_session_call_setup_ = true;
+  // TS 24.379 clause 6.3.2.1.1.2 with separate controlling servers: the relay to the controlling function takes the
+  // session's media (relay_outgoing, pre_session_relay_bind); no ICE attributes go to it (RFC 8839), and no
+  // "mc_granted" (TS 24.380 clause 14.3.4: the client learns of a grant over the session by Floor Granted only, as the
+  // combined server grants it, group_call.cpp).
+  pre_session_relaying_ = session;
+  if (invite.remote_media) {
+    invite.remote_media->ice.reset();
+    invite.remote_media->granted = false;
+  }
   try {
     invite_request(invite, user, response);
   } catch (...) {
     pre_session_call_setup_ = false;
+    pre_session_relaying_.reset();
     throw;
   }
   pre_session_call_setup_ = false;
+  pre_session_relaying_.reset();
   const auto dialog = session->dialog;
+  if (const auto relay = relays_.find(invite.dialog_id);
+      relay != relays_.end() && relay->second->pre_session == session->dialog) {
+    event("pre_session_call", {{"user_id", user.id}, {"leg", invite.dialog_id}, {"target", target}, {"relayed", true}});
+    return;
+  }
   const auto leg = legs_.find(invite.dialog_id);
   if (leg == legs_.end()) {
     // Refused before a leg existed (TS 24.380 clause 9.3.2.4.11): Disconnect naming the session.

@@ -3,16 +3,20 @@
 //
 
 // Peer registration, both sides (peer_registration.hpp). The clauses are those of TS 24.379 clause 9.2.2; TS 24.281
-// clauses 8.2.2.2.6 and 8.2.2.3.3 are the same for MCVideo, without step 10 a0.
+// clauses 8.2.2.2.6 and 8.2.2.3.3 are the same for MCVideo, without step 10 a0, and TS 24.282 clauses 8.3.2.6 and
+// 8.3.3.3 for MCData, without step 10 a0, with the MCData service information (annex D.1).
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), RFC 3261, RFC 3856, RFC 3903.
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), RFC 3261,
+// RFC 3856, RFC 3903.
 
 #include "parts/peer_registration.hpp"
 
 #include "mcx/http.hpp"
+#include "mcx/mcdata.hpp"
 #include "request_values.hpp"
 
 #include <ctime>
+#include <tuple>
 
 namespace mcx {
 
@@ -27,6 +31,40 @@ std::string PeerRegistration::event_name(std::string_view suffix) const {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clause 9.2.2.2.6 step 2 (TS 24.281 clause 8.2.2.2.6, TS 24.282 clause 8.3.2.6 step 2): the service
+// information of a peer registration: the group in <...-request-uri>, the user in <...-calling-user-id>. MCData has its
+// own document (TS 24.282 annex D.1).
+std::string PeerRegistration::info_body(const std::string &group, const std::string &id) const {
+  if (service_.service == Service::mcdata) {
+    mcdata::Info info;
+    info.request_uri = group;
+    info.calling_user = id;
+    return mcdata::info_xml(info);
+  }
+  McpttInfo info;
+  info.request_uri = group;
+  info.calling_user = id;
+  return service_info_xml(info, service_);
+}
+
+//------------------------------------------------------------------------------
+// Helper: the group and the user of a received peer registration (info_body); throws when the body is missing.
+std::pair<std::string, std::string> PeerRegistration::info_of(const SipMessage &message) const {
+  if (service_.service != Service::mcdata) {
+    const auto info = message_info(message, service_);
+    return {info.request_uri, info.calling_user};
+  }
+  std::optional<mcdata::Info> found;
+  for (const auto &part : message.parts)
+    if (part.content_type == service_.info_mime) {
+      if (found) throw std::runtime_error("duplicate MCData info");
+      found = mcdata::parse_info(part.body);
+    }
+  if (!found) throw std::runtime_error("MCData information missing");
+  return {found->request_uri, found->calling_user};
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clause 9.2.2.2.6: the PUBLISH of one served user's (de-)affiliation to one group, to the peer owning the
 // group: the Request-URI its PSI (step 1); the service information with the group in <mcptt-request-uri> and the user
 // in <mcptt-calling-user-id> (step 2); the service's ICSI in P-Asserted-Service (step 3); Expires 4294967295 for an
@@ -37,22 +75,20 @@ std::string PeerRegistration::event_name(std::string_view suffix) const {
 // the user affiliated (registration_refused).
 void PeerRegistration::publish_group(const std::string &id, const std::string &client, const std::string &group,
                                      const std::string &name, bool affiliate, bool refresh) {
-  McpttInfo info;
-  info.request_uri = group;
-  info.calling_user = id;
   GroupAffiliation affiliation;
   affiliation.group_id = group;
   affiliation.user_id = id;
   affiliation.publication_id = random_id();
   if (affiliate) affiliation.clients = {client};
   affiliation.mcvideo = service_.service == Service::mcvideo;
+  affiliation.mcdata = service_.service == Service::mcdata;
   const std::string expires = affiliate ? "4294967295" : "0";
   std::vector<SipHeader> headers{{"Event", "presence"},
                                  {"Expires", expires},
                                  {"P-Asserted-Identity", "<" + host_.service_uri() + ">"},
                                  {"P-Asserted-Service", service_.icsi}};
   try {
-    const auto parts = host_.seal_for_peer(name, {{service_.info_mime, service_info_xml(info, service_)},
+    const auto parts = host_.seal_for_peer(name, {{service_.info_mime, info_body(group, id)},
                                                   {"application/pidf+xml", group_affiliation_xml(affiliation)}});
     const auto [type, body] = message_body(parts, "mcx-" + random_id());
     host_.publish(host_.peer_table().at(name).service_uri, type, body, host_.route_to(name, std::move(headers)),
@@ -139,10 +175,10 @@ SipResponse PeerRegistration::receive(const SipMessage &message, const std::stri
   SipResponse response;
   response.status_code = 403;
   if (!host_.registration_accepted()) return response;
-  McpttInfo info;
+  std::string group, id;
   std::optional<GroupAffiliation> document;
   try {
-    info = message_info(message, service_);
+    std::tie(group, id) = info_of(message);
     for (const auto &part : message.parts)
       if (part.content_type == "application/pidf+xml") {
         if (document) throw std::runtime_error("duplicate PIDF");
@@ -152,8 +188,7 @@ SipResponse PeerRegistration::receive(const SipMessage &message, const std::stri
     response.status_code = 400;
     return response;
   }
-  const auto &group = info.request_uri; // step 1
-  const auto &id = info.calling_user;   // step 2
+  // Step 1: the group, step 2: the user (info_of).
   if (group.empty() || id.empty() || !document) {
     response.status_code = 400;
     return response;
@@ -180,7 +215,8 @@ SipResponse PeerRegistration::receive(const SipMessage &message, const std::stri
   if (!host_.registration_group_allowed(group, id, peer)) return refuse("unknown group or not a member"); // 4, 5
   const bool removing = *expires == 0;
   const bool applies = document->group_id == group && document->user_id == id && // steps 7 and 8
-                       document->mcvideo == (service_.service == Service::mcvideo);
+                       document->mcvideo == (service_.service == Service::mcvideo) &&
+                       document->mcdata == (service_.service == Service::mcdata);
   if (removing && applies && host_.deaffiliation_refused(id, group)) return refuse("de-affiliation forbidden");
   response.status_code = 200; // step 6
   response.headers = {{"Expires", std::to_string(*expires)}};

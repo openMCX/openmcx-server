@@ -9,11 +9,11 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 |---|---|
 | Off-network (ProSe/PC5), relays, isolated operation (IOPS) | Not in present edition: the procedures need direct radio (MCPTT §10.2, §10.3, §11.2; MCData §9.3) |
 | Interconnection, MC gateways and migration | Not in present edition |
-| Separate participating and controlling servers of different vendors | Not tested against another vendor's server. The link follows TS 24.379 (TS 24.281 for MCVideo) for affiliation, one PUBLISH per user and group (§9.2.2.2.6, §9.2.2.3.3, step 10 a0 included), and for the requests the participating server passes on, which assert its PSI with the user in `<mcptt-calling-user-id>` (§6.3.2.1.3). Deviations left: the controlling server sends its requests for a user served by a peer to the user's MC service ID as Request-URI, routed to that peer, not to the participating server's PSI (§10.1.1.4.1.1 step 2, §6.3.3.1.7 step 2, §6.3.3.1.11 step 4); it knows which peer serves a user only from that user's affiliations and requests it received (how is out of the scope of TS 24.379, §10.1.1.4.1.1 NOTE 4), so a user who has neither affiliated to a group it controls nor sent a request through it cannot be called from it; a regroup request from a controlling peer counts as a function's (§16.2.3.1) unless it names in `<mcptt-calling-user-id>` a user that peer serves; the affiliation status subscription between servers (§9.2.2.2.7) is not used; a location request copied between participating servers (§13.2.2A step 7 b) keeps the user's identity |
+| Separate participating and controlling servers of different vendors | Not tested against another vendor's server. The link follows TS 24.379 (TS 24.281 for MCVideo, TS 24.282 for MCData, whose controlling server does address the participating server's PSI) for affiliation, one PUBLISH per user and group (§9.2.2.2.6, §9.2.2.3.3, step 10 a0 included), and for the requests the participating server passes on, which assert its PSI with the user in `<mcptt-calling-user-id>` (§6.3.2.1.3). Deviations left: the controlling server sends its requests for a user served by a peer to the user's MC service ID as Request-URI, routed to that peer, not to the participating server's PSI (§10.1.1.4.1.1 step 2, §6.3.3.1.7 step 2, §6.3.3.1.11 step 4); it knows which peer serves a user only from that user's affiliations and requests it received (how is out of the scope of TS 24.379, §10.1.1.4.1.1 NOTE 4), so a user who has neither affiliated to a group it controls nor sent a request through it cannot be called from it; a regroup request from a controlling peer counts as a function's (§16.2.3.1) unless it names in `<mcptt-calling-user-id>` a user that peer serves; the affiliation status subscription between servers (§9.2.2.2.7) is not used; a location request copied between participating servers (§13.2.2A step 7 b) keeps the user's identity |
 | Interworking with LMR, GSM-R, PSTN and other non-3GPP systems | Not in present edition |
 | FRMCS (railway) extensions | Not in present edition |
 | MBS and eMBMS delivery | Over pre-activated MBMS bearers emulated on the IP network (no BM-SC, no MB2, no radio): bearer announcement, listening status reports and MBMS subchannel control (TS 24.379 clause 14, TS 24.380 clause 10) for MCPTT and MCVideo group calls with the Linux client, over EPS MBMS bearers and 5G MBS sessions (TS 24.379 clause 14B): floor and transmission control over the subchannel, MSCCK and MuSiK, suspension and de-announcement, group dynamic data. Not covered: MB2/BM-SC or 5G MBSF interfaces, ROHC, FEC, IPv6, split servers, eMBMS/MBS co-existence in one announcement ([tests](../tests/mcptt/MULTICAST_TEST.md)) |
-| Pre-established sessions (TS 24.379 clause 8, TS 24.282 clause 18.3) | Implemented on a combined server only: not with separate participating and controlling servers. Resource sharing is declared by `mcptt.resource_sharing` and `mcdata.resource_sharing` (the cores of the tutorials, Open5GS and OAI, offer no PCRF or PCF resource sharing; `none` keeps the 403 with warning 100, MCData 226; MCData has no `sip-core` mode: it refuses as `none`). MCData: one-to-one and group standalone SDS over the media plane and SDS sessions over the session, both ways, emergency one-to-one, emergency group (with an alert) and imminent peril group communications among them, their refusal at the REFER, upgrade and cancellation by re-INVITE in the session (TS 24.282 §9.2.5, §9.2.5.2.2.3, §9.2.5.2.2.4, §6.3.7.1.17, §6.3.7.1.18); the correction of a priority request (warning 149 and the SIP INFO of §9.2.5.2.2.1, 2xx step 3) is carried in the re-INVITE "establish-success" itself (§6.2.8.1.16 2 b), and a correction of a priority re-INVITE within the session still goes by SIP INFO, which the Linux client does not take within a session; not done over an MCData session: ICE (the server's answer has no ICE attributes, which turns ICE off), file distribution, ad hoc groups, and the re-INVITEs without SDP of §9.2.5.1.2 (the server's re-INVITEs offer the session's unchanged SDP). Not done: the SIP INFO with a release reason of an ambient listening call over a session (§11.1.6.2.2.4), and MCVideo over a session. A session is bound to the service authorisation and the registration it was set up under (TS 24.379 §8.2.2 steps 2 and 5, TS 24.282 §18.3.2.2): the participating function releases it (BYE, its resources at once, §8.4.2.2 / §18.3.3.2.2) when the binding ends (deregistration, log-off, end of the authorisation), when an initial service authorisation PUBLISH (no SIP-If-Match) replaces it, when a third-party REGISTER of the user carries another Call-ID, and when the client no longer answers on it (MCPTT: no Acknowledge to the C55 Connects, TS 24.380 §9.3.2.4.9; a 408 or 481 to a re-INVITE in it, RFC 3261 §14.1). The call that finds the session dead still fails (TS 24.380 §9.3.2.4.9: call release, no fallback to an on-demand INVITE for that call); the next calls are offered on demand. A client that sends an initial service authorisation PUBLISH again while keeping its session loses the session. Fixed: a session used to outlive the client that set it up, and calls were offered over it unanswered. MCPTT priority over a session: a re-INVITE in the session's dialog with MC service information during a call over it (TS 24.379 §10.1.1.2.1.4 and §10.1.1.2.1.5 "cover both on-demand session and pre-established sessions", §10.1.1.3.1.3, §11.1.1.3.1.3) goes to the controlling function as the call's re-INVITE (§10.1.1.4.7): the cancel of the group's in-progress emergency or imminent peril state clears it exactly as in an on-demand call, an upgrade sets it, and the 200 (OK) carries the session's SDP (with `mc_implicit_request` and `mc_ssrc` when the upgrade's implicit floor request is accepted, TS 24.379 §6.4, TS 24.380 §14.3.5; the floor is then granted as on demand); outside a call such a re-INVITE stays a modification of the session (§8.3.2.1; the client cancels by MESSAGE then, §12.1.1.5). A participant whose call came over its session (Connect) is told of the call's priority changes by re-INVITE in the session's dialog (§6.3.3.1.6, §10.1.1.3.6). Fixed: both used to be lost: the cancel was answered as a session modification, so the group stayed in the emergency state (the next normal call of the user was an emergency call, its members invited with Replaces), and the notification was sent in a dialog the client does not have and retried without end. The lab scenario pre-established PE-10 covers the notification and the client's own upgrade and cancel over its session (a Linux client 346cf34 or later sends the re-INVITE in the session's dialog), the upgrade with an implicit floor request that is granted; the Android client's S85 covers the cancel |
+| Pre-established sessions (TS 24.379 clause 8, TS 24.282 clause 18.3) | MCPTT on a combined server and with separate participating and controlling servers; MCData on a combined server only: with separate participating and controlling MCData servers the participating server does not pass the communications over a session to the controlling server (TS 24.282 §18.3 with the participating procedures of §9.2.5 is not done there; no split lab sets up an MCData session). With separate MCPTT servers (pre_session_split.cpp), deviations and gaps: the first-to-answer call over the session whose answer carries the answering invitee's I_MESSAGE (§11.1.1.3.1.2 2xx step 3, a re-INVITE in the session before the Connect) is connected without that re-INVITE; a re-INVITE of the client modifying the session during a relayed call is not passed on (the relay keeps the media of the call's setup); the client's floor control on its session is passed on with the floor SSRC of the controlling server's SDP written into its RTCP header (TS 24.380 §4.3.3.1, §14.2.7: the session's answer gave the client another SSRC than the controlling server expects), which the floor control under the CSK allows since the relay re-protects it, and which clear floor control needs as well; a call offered over the session answers the controlling server with the session's speech SSRC and the floor SSRC the client offered for the session, so both servers' floor messages to the client keep the SSRC the client expects. An ad hoc group call is offered on demand also to a member holding a free session, on a combined server and with separate servers alike (the Connect has no session type for it, TS 24.380 §8.3.3.3). Resource sharing is declared by `mcptt.resource_sharing` and `mcdata.resource_sharing` (the cores of the tutorials, Open5GS and OAI, offer no PCRF or PCF resource sharing; `none` keeps the 403 with warning 100, MCData 226; MCData has no `sip-core` mode: it refuses as `none`). MCData: one-to-one and group standalone SDS over the media plane and SDS sessions over the session, both ways, emergency one-to-one, emergency group (with an alert) and imminent peril group communications among them, their refusal at the REFER, upgrade and cancellation by re-INVITE in the session (TS 24.282 §9.2.5, §9.2.5.2.2.3, §9.2.5.2.2.4, §6.3.7.1.17, §6.3.7.1.18); the correction of a priority request (warning 149 and the SIP INFO of §9.2.5.2.2.1, 2xx step 3) is carried in the re-INVITE "establish-success" itself (§6.2.8.1.16 2 b), and a correction of a priority re-INVITE within the session still goes by SIP INFO, which the Linux client does not take within a session; not done over an MCData session: ICE (the server's answer has no ICE attributes, which turns ICE off), file distribution, ad hoc groups, and the re-INVITEs without SDP of §9.2.5.1.2 (the server's re-INVITEs offer the session's unchanged SDP). Not done: the SIP INFO with a release reason of an ambient listening call over a session (§11.1.6.2.2.4), and MCVideo over a session. A session is bound to the service authorisation and the registration it was set up under (TS 24.379 §8.2.2 steps 2 and 5, TS 24.282 §18.3.2.2): the participating function releases it (BYE, its resources at once, §8.4.2.2 / §18.3.3.2.2) when the binding ends (deregistration, log-off, end of the authorisation), when an initial service authorisation PUBLISH (no SIP-If-Match) replaces it, when a third-party REGISTER of the user carries another Call-ID, and when the client no longer answers on it (MCPTT: no Acknowledge to the C55 Connects, TS 24.380 §9.3.2.4.9; a 408 or 481 to a re-INVITE in it, RFC 3261 §14.1). The call that finds the session dead still fails (TS 24.380 §9.3.2.4.9: call release, no fallback to an on-demand INVITE for that call); the next calls are offered on demand. A client that sends an initial service authorisation PUBLISH again while keeping its session loses the session. Fixed: a session used to outlive the client that set it up, and calls were offered over it unanswered. MCPTT priority over a session: a re-INVITE in the session's dialog with MC service information during a call over it (TS 24.379 §10.1.1.2.1.4 and §10.1.1.2.1.5 "cover both on-demand session and pre-established sessions", §10.1.1.3.1.3, §11.1.1.3.1.3) goes to the controlling function as the call's re-INVITE (§10.1.1.4.7): the cancel of the group's in-progress emergency or imminent peril state clears it exactly as in an on-demand call, an upgrade sets it, and the 200 (OK) carries the session's SDP (with `mc_implicit_request` and `mc_ssrc` when the upgrade's implicit floor request is accepted, TS 24.379 §6.4, TS 24.380 §14.3.5; the floor is then granted as on demand); outside a call such a re-INVITE stays a modification of the session (§8.3.2.1; the client cancels by MESSAGE then, §12.1.1.5). A participant whose call came over its session (Connect) is told of the call's priority changes by re-INVITE in the session's dialog (§6.3.3.1.6, §10.1.1.3.6). Fixed: both used to be lost: the cancel was answered as a session modification, so the group stayed in the emergency state (the next normal call of the user was an emergency call, its members invited with Replaces), and the notification was sent in a dialog the client does not have and retried without end. The lab scenario pre-established PE-10 covers the notification and the client's own upgrade and cancel over its session (a Linux client 346cf34 or later sends the re-INVITE in the session's dialog), the upgrade with an implicit floor request that is granted; the Android client's S85 covers the cancel |
 | QoS through N33 (NEF) and the SIP core as application function | Not in present edition |
 | Several devices of one user | Not in present edition: a user is logged in on one device at a time. The service configuration documents set `<max-simultaneous-authorizations>` to 1, a user profile above 1 is refused, and a second client of a logged-on user is answered 486 with warning 164 (MCVideo 166, MCData 228) until the first one logs off or its authorisation ends (TS 24.379 clause 7.3.3 steps 3a and 3b; the second binding of step 5b is what is left out) |
 | Group call options | Not in present edition: audio cut-in, multi-talker groups, override with simultaneous talkers, and the acknowledged group call options (TNG1: proceed or convert on timeout, the list of members who did not acknowledge; a call missing required members is abandoned) |
@@ -137,8 +137,15 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   key download, above, and no new MCData CSK in each MCData authorisation), so a client with MCData signalling or XML
   protection still loses its MCData service authorisation at the next token renewal after the end of its identity key
   period.
-- **MCData between servers.** The MCData server has no XML protection towards other MCData servers
-  (`<protection-between-mcdata-servers>` is read but not applied).
+- **MCData between servers.** The protection under the SPK towards the other MCData servers configured in
+  `mcdata.servers` (see the [feature list](FEATURES.md)) applies to the requests and responses between separate
+  participating and controlling MCData servers (lab mcdata-split-protected; not towards an interconnected MCData
+  system, which OpenMCX does not have). Choices where the texts leave it open: TS 24.282 clause 6.6.3.3
+  protects the MCData Data signalling between the functions "if protection is configured" without naming the
+  configuration; it is taken to be `<allow-signalling-protection>`, which TS 24.484 clause 10.4.2.7 item 12 describes
+  as the protection "of MCData signalling" between MCData servers. As the MCPTT and MCVideo servers do towards their
+  peers, content a peer sends in the clear is accepted (TS 24.282 clause 6.5 gives a receiver no check that protection
+  was applied), and the SPK is provisioned directly in the configuration (TS 33.180 clause 9.2.3), with no expiry.
 - **CRLs.** CRLs are retrieved from the CRL distribution point a certificate names (TS 33.310 clauses 6.3.1, 7.1 and
   7.6; see the [feature list](FEATURES.md)), with these deviations and choices. Only http URIs are fetched: LDAP, "the
   primary method" of clause 6.1a, is not supported, so a certificate whose distribution points are all LDAP fails the
@@ -161,9 +168,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   from the hierarchy call's invitation (no client-side document names the hierarchies its groups belong to), so it
   subscribes to the broadcast group's GKTP then (TS 33.180 clauses 7.3.4 and 7.3.5): the first call on the group is
   answered after that subscription's NOTIFY (183 meanwhile), keeps the subscription for later calls, and is refused with
-  488 when the GMS refuses it or no GMK comes within 10 s. Not done: the Android app does not key a protected call on a
-  regroup with its preconfigured group's GMK (TS 33.180 clauses 7.3.11 and 7.3.12): it waits for the regroup's own
-  GMK, which it does not subscribe to, and refuses the call.
+  488 when the GMS refuses it or no GMK comes within 10 s.
 - **SIP core access.** TS 33.180 clause 6.2.1 requires IMS AKA (TS 33.203) for SIP core access, also with a SIP core
   that is not an IMS, and TS 33.203 annexes N.1 and O.1.1 exclude SIP digest and TLS access security on access networks
   defined by 3GPP. OpenMCX chooses the scheme per private user identity, as the HSS stores it (TS 29.228 clause 6.3.1
@@ -301,9 +306,9 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   the negotiated-mode MESSAGE, so it is passed on as clause 9.2.2.2.9 (TS 24.282 clause 8.3.2.9) passes on a PUBLISH.
   Its From header is the server's; the requester is in `<mcptt-calling-user-id>` (`<mcdata-calling-user-id>`).
   Another MCPTT or MCVideo server is found by peer registration, or else the controlling server of a
-  participating-only server (clause 9.2.2.2.10 NOTE 4). The MCData server serves every MCData user of the system (no
-  separate participating servers), so the forwarding of TS 24.282 clauses 8.3.2.9 and 8.3.2.10 has no other server to
-  go to: a target that is not service authorised is answered 404, as an MCPTT target no server serves. A subscription
+  participating-only server (clause 9.2.2.2.10 NOTE 4). An MCData server does not forward these requests to another
+  MCData server (TS 24.282 clauses 8.3.2.9 and 8.3.2.10, also on split MCData servers): a target it does not serve is
+  answered 404, as an MCPTT target no server serves. A subscription
   to another user's status is granted at most 3600 s. MCData: a user's own client keeps one affiliation status
   subscription (a new one replaces it, granted the 4294967295 s that clause 8.2.3 asks for); the subscriptions of other
   users are as many as are made.
@@ -373,13 +378,38 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   (`functional_aliases[].allowed_to_call`, `allowed_called_from`), the same for every user of the alias, where
   TS 24.484 allows them per user profile entry; both checks are made at the server of the caller, also the 172 that
   TS 24.379 §11.1.1.3.2 step 10 (TS 24.281 §10.2.2.3.2 step 6B) places at the terminating participating function.
+  On separate servers the participating server's NOTIFY with the owning server's outcome of a PUBLISH (§9A.2.2.2.7)
+  carries that PUBLISH's `<p-id-fa>` again, which §9A.2.2.2.5 step 2c names only for the first NOTIFY (still
+  `activating`); the client learns which request the outcome answers (§9A.2.1.3).
   The subscription to the users of an alias is authorised at the server owning the alias by the local policy of
   TS 24.379 §9A.2.2.3.4 step 5: the users that may activate the alias; the application/simple-filter+xml body of the
   client's SUBSCRIBE (§9A.2.1.3 step 2b) is passed on but not required. TS 24.281 §20.2.2.2.10 step 3 names the users
   of the alias by the resolution procedure of §20.2.2.2.8 and gives no SUBSCRIBE to the owning server; the MCVideo
   server passes the subscription on as TS 24.379 §9A.2.2.2.10 does.
-- **Temporary groups** formed by the GMS (TS 24.481 6.3.14) are applied as group regroups; merging ongoing calls of the
-  constituent groups is not implemented.
+- **Temporary groups** formed by the GMS (TS 24.481 6.3.14) are applied as group regroups. A call on one reaches the
+  constituent groups controlled by another MCPTT server through that server's non-controlling function (TS 24.379
+  clauses 10.1.1.4.1.2 and 10.1.1.5, TS 24.380 clause 6.5; see the [feature list](FEATURES.md)); this server invites
+  the members of the constituent groups it controls itself, as for a group regroup, so only the calls of those other
+  servers' groups are joined to the temporary group session when in progress. Deviations: at the controlling function
+  each non-controlling function is one floor participant (the constituent group's identity), its Floor Requests are
+  ranked by the Floor Priority it relays capped by the negotiated `mc_priority`, without pre-emption, and not by the
+  temporary group's policy (local policy, TS 24.380 clause 4.1.1.4); the non-controlling function acknowledges a
+  client's Floor Release itself with Source 2 (TS 24.380 clause 8.2.3.11 has no value for a non-controlling function
+  answering its clients); a constituent group is in one temporary group session at a time (486 otherwise); a
+  participating server learns of a temporary group from the regroup notice of the function controlling the member's
+  constituent group, so with constituent groups controlled elsewhere its `group_controllers` names the temporary
+  group's controlling function (a configured controller takes precedence over a regroup record kept only to pass a
+  notice on); a participating server sends a call on a temporary group or group regroup straight to its controlling
+  function with `<mcptt-calling-group-id>` set from the client's `<associated-group-id>`, not through the constituent
+  group's non-controlling function (TS 24.379 clauses 10.1.1.3.1.1 and 6.3.4.1.4). Not done:
+  chat temporary group sessions through a non-controlling function (TS 24.379 clause 10.1.2.4.1.1A; the members of a
+  chat temporary group join at its controlling function as before); dual floor control (TS 24.380 clauses 6.3.6 and
+  6.5.4.2 step 3); moving the active floor request queue of a joined call (clause 6.5.2.3.2 step 1) and the TNG3 group
+  call timer stop and restart around it (TS 24.379 clauses 10.1.1.5.2.3 and 10.1.1.5.2.4); the end of the temporary
+  group session at the non-controlling function's request (clause 10.1.1.5.5); protected floor control and media on
+  the link between the functions (the lab runs it clear); the "SIP INVITE request for non-controlling MCPTT function"
+  over an emergency or imminent peril temporary group session. Not run in a lab: the refusal of a constituent group
+  in an emergency call state (403 with warning 166, clause 10.1.1.5.2.3 step 2A).
 - **Implicit floor request.** The MCPTT server accepts it in the answer to an initial INVITE that initiates a call (TS
   24.380 clause 14.3.5) and grants the floor with Floor Granted, or by `mc_granted` in the 200 (OK) (clause 14.3.4,
   `mcptt.implicit_grant_in_answer`, off by default). That grant is made as the 200 (OK) is sent, not when the session is
@@ -397,15 +427,13 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   queued or denied as a Floor Request would be. Fixed: such an upgrade used to be answered without `mc_implicit_request`
   and the floor was not granted (the client reported the implicit floor request not accepted).
 - **'G: Initialising' of a temporary group session** (TS 24.380 clause 6.3.4.8; see the [feature list](FEATURES.md)).
-  Deviations: this server invites the constituent groups' members itself instead of sending an INVITE to each
-  constituent group's non-controlling MCPTT function (TS 24.379 clause 10.1.2.4.1.1A, see Temporary groups above), so a
-  constituent group's "final SIP response" is the final response to every invitation sent for its members while the
-  state lasts, also for the constituent groups this server controls. A client's T101 (Floor Request) may run out while
-  the state lasts (the state relies on the SIP timers, clause 6.3.4.8.1); its implicit floor request is then given up by
-  the client and the grant is ignored. Not done: floor requests from constituent groups (the SIP INFO request with an
-  `application/vnd.3gpp.mcptt-floor-request+xml` body of TS 24.379 clauses 6.3.4.1.3 and 10.1.2.4.1.1A, which needs the
-  non-controlling function role), so steps 1 and 2 of clause 6.3.4.8.4 are covered by the floor arbitration's unit tests
-  only; "dual" floor requests (no dual floor control, clause 6.3.6); the Track Info of a cached request.
+  Deviations: for the constituent groups this server controls, it invites their members itself (see Temporary groups
+  above), so such a group's "final SIP response" is the final response to every invitation sent for its members while
+  the state lasts; a constituent group controlled elsewhere answers through its non-controlling function, whose floor
+  request (the SIP INFO request of TS 24.379 clause 6.3.4.1.3, announced by `<floor-state>` "floor-taken" in its
+  200 (OK)) is awaited before the state is left. A client's T101 (Floor Request) may run out while the state lasts (the
+  state relies on the SIP timers, clause 6.3.4.8.1); its implicit floor request is then given up by the client and the
+  grant is ignored. Not done: "dual" floor requests (no dual floor control, clause 6.3.6, step 2 of clause 6.3.4.8.4).
 
 ### MCData
 
@@ -456,6 +484,21 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   12.2.3 step 5) and relayed or aggregated to its originator; they used to be refused with 403 warning 216. A declined
   one-to-one FD over the media plane answers the originator's INVITE with the invited client's final response and its
   warning (480 with warning 110 or 231, TS 24.282 clause 10.2.5.4.4); it used to end with 487.
+- **Split MCData servers** (TS 23.282 clause 6.4.3.1.2; [feature list](FEATURES.md)). Not done across the servers:
+  functional aliases (TS 24.282 clause 22.2.2: a participating server decides its users' activations itself, as a
+  combined server, and does not pass them on to the server owning the alias, so the controlling server knows no
+  activated alias: an SDS, FD or IP connectivity request to an alias is refused there with 145, and a user's own alias
+  is presented only where the participating server finds it active; the alias checks of the sds, fd and ipconn
+  scenarios do not run on split servers), the affiliation of other users and its forwarding (clauses 8.3.2.3 to
+  8.3.2.10: answered by the server the requester is served by), pre-established sessions (above), and CSK-protected
+  MCData signalling over the media plane (the MSRP goes from the client to the controlling server, which holds no CSK
+  of a peer's user; signalling plane SDS and FD are protected towards each client by its participating server). The
+  controlling server learns which participating server serves a user from the user's affiliations and requests only
+  (TS 24.282 clause 9.2.2.4.1.1 NOTE 4 leaves it open), so a user who has done neither through it is answered 404. The
+  servers of a lab share one MCData PSI, the SIP core routing a user's requests for it to the user's participating
+  server; between the servers the requests go directly to the peer (a loose Route) and are trusted by its address.
+  Within a media plane communication the participating server passes on INFO, UPDATE and re-INVITE requests and ends
+  one dialog when the other ends, the BYE's Reason passed on.
 - **Message store.** Implemented from TS 24.282 clause 21 without the OMA NMS and NotificationChannel specifications:
   LongPolling notification channels only, answers in JSON only, no `listFilter` query. SDS and file distribution over
   HTTP are deposited, communications over the media plane are not.

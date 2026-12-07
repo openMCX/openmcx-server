@@ -17,7 +17,8 @@ start captures in the network namespace of the scenario's server (the participat
 single-server lab, or the MCData server) and returns once tcpdump listens; finish stops the capture, runs the
 verifier and prints one JSON line {"scenario": "S/wire", "passed": ..., "error": ...}; its exit status is that of the
 verifier. A scenario without a verifier, a lab with SIP over TLS (the SIP is not readable) and a split lab (the
-verifiers read a single server's capture) are skipped: finish prints "skipped" and exits 0.
+verifiers read a single server's capture; a split MCData lab has verify_mcdata_split.py only, the pre-established-split
+lab verify_pre_established_split.py at mcptt-part-1) are skipped: finish prints "skipped" and exits 0.
 
 The capture and the verifier's report are kept as integration/<scenario>-wire.pcap and -wire.json.
 """
@@ -71,7 +72,9 @@ def verifiers(scenario, flags):
     server = found[0] if found else SIGNED_SCENARIO_SERVERS.get(scenario)
     if not server:
         return found
-    return server, (found[1] if found else []) + [['verify_xml_signatures.py']]
+    # At the controlling server of split MCData servers no client authorises: the servers' own signed bodies only.
+    signatures = ['verify_xml_signatures.py'] + (['--users', '0'] if scenario == 'mcdata_split_scenario' else [])
+    return server, (found[1] if found else []) + [signatures]
 
 
 # The servers whose client requests verify_http_proxy.py requires through the proxy, per scenario (gms,cms otherwise).
@@ -106,6 +109,9 @@ def scenario_verifiers(scenario, flags):
     """The server to capture at and the scenario's own verifier command lines in a lab with flags; None when the
     scenario has no wire verifier."""
     protected = '--protected' in flags
+    # TS 24.379 clause 8 with separate servers: the session at mcptt-part-1 and the calls it relays over it.
+    if scenario == 'pre_established_scenario':
+        return ('mcptt-part-1', [['verify_pre_established_split.py']]) if '--split' in flags else None
     if scenario == 'prearranged_scenario':
         if '--mcvideo' in flags or '--admin' in flags:
             return None
@@ -193,6 +199,28 @@ def scenario_verifiers(scenario, flags):
             'mcptt-server',
             [['verify_temporary_group_floor.py', '--service', MCPTT, '--group', 'sip:operations-temp-1@mcx.test']],
         ),
+        # TS 24.379 clauses 10.1.1.4.1.2 and 6.3.4.1.3, TS 24.380 clause 6.5: the INVITEs to the non-controlling
+        # function of south, its SIP INFO floor request and the Track Info of the relayed floor control.
+        'temporary_group_merge_scenario': (
+            'mcptt-server',
+            [
+                [
+                    'verify_temporary_group_merge.py',
+                    '--service',
+                    MCPTT,
+                    '--south',
+                    'sip:operations-south@mcx.test',
+                    '--new',
+                    'sip:operations-temp-new@mcx.test',
+                    '--merge',
+                    'sip:operations-temp-merge@mcx.test',
+                    '--carol',
+                    'sip:client-c.mcptt@mcx.test',
+                    '--south-members',
+                    'sip:client-c.mcptt@mcx.test,sip:client-d.mcptt@mcx.test',
+                ]
+            ],
+        ),
         'location_scenario': ('mcptt-server', [['verify_location.py', '--service', MCPTT]]),
         'protected_private_scenario': ('mcptt-server', [['verify_protected_private.py']]),
         'register_authorisation_scenario': (
@@ -229,6 +257,12 @@ def scenario_verifiers(scenario, flags):
             [['verify_mcdata_pre_established.py', '--service', MCDATA]],
         ),
         'mcdata_protected_scenario': ('mcdata-server', [['verify_mcdata_protected.py', '--results', '{results}']]),
+        # TS 24.282 clauses 8.3.2.6, 9.2.2.3.1 and 9.2.2.4.1.1: the requests between split MCData servers, at the
+        # controlling one.
+        'mcdata_split_scenario': (
+            'mcdata-server',
+            [['verify_mcdata_split.py', '--service', MCDATA] + (['--protected'] if protected else [])],
+        ),
     }
     # TS 24.282 clause 8.3.2: the affiliation of other MCData users (the MCPTT part of the scenario runs in a split
     # lab, which is not captured).
@@ -269,7 +303,10 @@ def applicable(args, cli):
     found = verifiers(args.scenario, args.lab_flags.split())
     if not found:
         return None, 'no wire verifier'
-    if '--split' in args.lab_flags.split():
+    if '--split' in args.lab_flags.split() and args.scenario != 'pre_established_scenario':
+        return None, 'split lab'
+    # A split MCData lab is checked at its controlling server by its own verifier only.
+    if '--split-mcdata' in args.lab_flags.split() and args.scenario != 'mcdata_split_scenario':
         return None, 'split lab'
     # The MCData verifiers decode the clause 15 binary bodies, which protected signalling encrypts (TS 33.180 clause
     # 9.5); a protected lab is checked by verify_mcdata_protected.py and verify_location.py --protected instead.

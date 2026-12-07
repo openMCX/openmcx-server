@@ -136,6 +136,9 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
   flag("imminentperil-ind", info.imminent_peril);
   flag("broadcast-ind", info.broadcast);
   if (!info.organization.empty()) out += "<mc-org>" + xml_escape(info.organization) + "</mc-org>";
+  // TS 24.379 annex F.1.2: <floor-state> (xs:string) follows <mc-org> in <mcptt-Params>.
+  if (names.prefix == "mcptt" && !info.floor_state.empty())
+    out += "<floor-state>" + xml_escape(info.floor_state) + "</floor-state>";
 
   // TS 24.379 annex F.1.2: <associated-group-id> is a contentType (wrapped in <mcpttURI>); TS 24.281 annex F.1.2 types
   // it xs:string, so the MCVideo element holds the group identity as its text.
@@ -612,6 +615,7 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
   out.alert = info_flag(params, "alert-ind", names);
   out.broadcast = info_flag(params, "broadcast-ind", names);
   out.organization = info_value(params, "mc-org", false, names);
+  if (names.prefix == "mcptt") out.floor_state = info_value(params, "floor-state", false, names);
   out.alert_received = info_flag(params, "alert-ind-rcvd", names);
   // <emergency-ind-rcvd> in <mcptt-Params>, as older peers (and this codec before) send it; its schema position,
   // <anyExt> (TS 24.379 annex F.1.2, F.1.3 19) p)), is read below.

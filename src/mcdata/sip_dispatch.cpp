@@ -14,12 +14,36 @@ namespace mcx {
 // TS 24.282 clauses 6.6.3.3 and 6.5.2.4 (TS 33.180 clause 9.5): a SIP request as received: the MCData signalling of a
 // client is opened with its CSK, the protected XML is decrypted, and the XML of the answer is protected the same way.
 SipResponse DataServer::incoming(const SipMessage &request) {
+  // TS 24.282 clauses 6.5.3.4.2 steps 3 and 5 and 6.5.2.4.2 steps 1 and 3 between MCData servers: content from a
+  // peer that cannot be verified or decrypted under the SPK (unprotect_from_peer); a protected MCData Data signalling
+  // body that cannot be opened is refused without a warning (TS 24.282 gives none, as from a client).
+  if (!request.protection_error.empty() && request.source_address != core_address_ &&
+      !peer_at(peers_, request.source_address).empty()) {
+    ++peer_refused_;
+    const auto &error = request.protection_error;
+    event("mcdata_peer_protection_refused",
+          {{"method", request.method}, {"peer", peer_at(peers_, request.source_address)}, {"reason", error}});
+    const char *warning = error.starts_with("139 ")   ? "139 integrity protection check failed"
+                          : error.starts_with("140 ") ? "140 unable to decrypt XML content"
+                                                      : "";
+    return reject(403, warning, {}, "protection between servers");
+  }
   // TS 24.282 clause 6.5.3.4.2 steps 3 and 5: signatures that do not verify (verify_incoming).
   if (!request.protection_error.empty()) {
     ++xml_refused_;
     event("mcdata_xml_refused", {{"method", request.method}, {"reason", request.protection_error}});
     return reject(403, "139 integrity protection check failed", asserted_identity(request), "integrity");
   }
+  // TS 23.282 clause 6.4.3.1.2: a request of another MCData function of this system comes from it directly
+  // (split.cpp).
+  if (const auto peer = peer_of(request); !peer.empty()) try {
+      return peer_request(request, peer);
+    } catch (const std::exception &error) {
+      event("mcdata_request_rejected", {{"method", request.method}, {"peer", peer}, {"reason", error.what()}});
+      SipResponse response;
+      response.status_code = 400;
+      return response;
+    }
   // Only the SIP core is a trusted source (dispatch refuses any other).
   if (request.source_address != core_address_) return dispatch(request);
   // TS 24.282 clause 7.3.2: the SIP core's third-party REGISTER asserts no identity; third_party_register opens the
@@ -98,11 +122,13 @@ SipResponse DataServer::dispatch(const SipMessage &request) {
   SipResponse response;
   response.status_code = 200;
   try {
-    if (request.source_address != core_address_) {
+    if (request.source_address != core_address_ && peer_of(request).empty()) {
       response.status_code = 403;
       return response;
     }
     if (request.method == "OPTIONS") return response;
+    // A request within a dialog of a communication this participating function relays (split.cpp).
+    if (auto relayed = relay_in_dialog(request)) return *relayed;
     if (request.method == "NOTIFY" && get_header(request.headers, "Event") == "xcap-diff") {
       if (auto notified = group_documents_notified(request)) return *notified;
       // TS 24.484 clause 6.3.13.2.3: a NOTIFY of the subscription to the MCData service configuration document.

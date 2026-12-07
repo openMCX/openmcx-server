@@ -132,11 +132,11 @@ flowchart LR
 |---|---|---|
 | `include/mcx/` | Public headers of the libraries the servers and the client share | `sip.hpp` (SIP engine API), `floor.hpp` and `media_control.hpp` (floor control codec and arbitration), `transmission.hpp` (MCVideo transmission control codec), `mbms.hpp` (MBMS and 5G MBS subchannel control and notification messages, TS 24.380 clauses 8.4 to 8.6 and TS 24.581 clauses 9.3 to 9.5; the code points the specifications leave open are listed in its header), `mbms_usage.hpp` (MBMS usage information bodies of TS 24.379 and TS 24.281 annex F.2), `protocol.hpp` (SIP bodies), `mcdata.hpp`, `msrp.hpp`, `warning.hpp`, `service.hpp` (service profiles), `runtime.hpp` |
 | `src/sip/` | SIP user agent and application server core over reSIProcate's stack (`SipEngine`, private implementation `resip_impl.hpp`); the stack-independent helpers are in `src/sip_common/` | `lifecycle.cpp` (start, stop, poll, the SIP message log), `incoming.cpp` (received requests), `requests.cpp` (requests outside dialogs, registration), `dialogs.cpp` (INVITE and subscription dialogs, the engine's own dialog layer), `messages.cpp` (bodies and their protection hooks), `ims_aka.cpp` and `aka_transports.cpp` (IMS AKA), `tls_security.cpp` (the TLS profile) |
-| `src/server/` | `McServer`, the shared core of the MCPTT and MCVideo servers, one topic per file | `server.hpp` (the class), `server.cpp` (construction, run loop, tick, status), `sip_dispatch.cpp` (request dispatch), `group_call.cpp`, `private_call.cpp`, `adhoc.cpp`, `ambient.cpp`, `priority.cpp`, `affiliation.cpp`, `regroup.cpp`, `functional_alias.cpp`, `split.cpp`, `split_relay.cpp`, `pre_session.cpp` (pre-established sessions: setup, modification, release, REFER, Connect and Disconnect), `xml_protection.cpp`, `policy.cpp` |
-| `src/server/parts/` | Service parts shared by `McServer` and `DataServer`, reached through small host interfaces (`ServiceHost`) | `task_queue.hpp`, `served_users.hpp`, `location_service.*`, `peer_registration.*`, `peers.*`, `alias_registry.*`, `common_services.*`, `program.*` (shared `serve` entry point) |
+| `src/server/` | `McServer`, the shared core of the MCPTT and MCVideo servers, one topic per file | `server.hpp` (the class), `server.cpp` (construction, run loop, tick, status), `sip_dispatch.cpp` (request dispatch), `group_call.cpp`, `private_call.cpp`, `adhoc.cpp`, `ambient.cpp`, `priority.cpp`, `affiliation.cpp`, `regroup.cpp`, `functional_alias.cpp`, `split.cpp`, `split_relay.cpp`, `pre_session.cpp` (pre-established sessions: setup, modification, release, REFER, Connect and Disconnect), `pre_session_split.cpp` (calls over a pre-established session relayed to a controlling function elsewhere), `xml_protection.cpp`, `policy.cpp` |
+| `src/server/parts/` | Service parts shared by `McServer` and `DataServer`, reached through small host interfaces (`ServiceHost`) | `task_queue.hpp`, `served_users.hpp`, `location_service.*`, `peer_registration.*`, `peers.*`, `peer_protection.*`, `alias_registry.*`, `common_services.*`, `program.*` (shared `serve` entry point) |
 | `src/mcptt/` | `McpttServer`: the MCPTT service hooks of `McServer` and the floor control server interface | `mcptt_server.hpp`, `floor_control.cpp` |
 | `src/mcvideo/` | `McvideoServer`: transmission and reception control, video relay, video push and pull with the server, recording | `transmission_control.cpp`, `video_media.cpp`, `video_push_pull.cpp`, `recording.cpp` |
-| `src/mcdata/` | `DataServer`: the MCData server, one topic per file | `sip_dispatch.cpp`, `message.cpp`, `sds.cpp`, `delivery.cpp`, `file_distribution.cpp`, `media_session.cpp`, `media_delivery.cpp`, `release.cpp`, `ipconn.cpp`, `emergency_alert.cpp`, `protection.cpp` |
+| `src/mcdata/` | `DataServer`: the MCData server, one topic per file | `sip_dispatch.cpp`, `message.cpp`, `sds.cpp`, `delivery.cpp`, `file_distribution.cpp`, `media_session.cpp`, `media_delivery.cpp`, `release.cpp`, `ipconn.cpp`, `emergency_alert.cpp`, `protection.cpp`, `split.cpp` |
 | `src/media/` | Media plane codecs: floor control and its arbitrator, transmission control coding, AMR-WB and RTP, H.264, MSRP, GRE | `floor.cpp`, `transmission.cpp`, `media.cpp`, `video.cpp`, `msrp.cpp`, `ipconn.cpp` |
 | `src/protocol/` | XML and SDP documents of the MC services (libxml2) | `service_info.cpp` (mcptt-info, mcvideo-info), `sdp.cpp`, `mcdata.cpp` (mcdata-info and the binary messages of TS 24.282 clause 15), `affiliation.cpp`, `resource_lists.cpp`, `conference.cpp` |
 | `src/security/` | Keys and protection: MIKEY-SAKKE, ECCSI, SRTP/SRTCP, XML protection, the KMS client, HTTPS/OIDC client | `keying.cpp`, `security.cpp`, `xml_security.cpp`, `key_client.cpp`, `key_documents.cpp`, `http.cpp` |
@@ -278,6 +278,18 @@ and IP connectivity), `INFO` of the communication release package (`com_release_
 `Accept-Contact` and the binary message type of the `mcdata-signalling` body (SDS signalling, SDS notification, FD
 signalling, FD notification, FD HTTP termination). The answer's XML is protected again on the way out
 (`encrypt_xml`). An exception becomes 400 with the event `mcdata_request_rejected`.
+
+Separate participating and controlling MCData servers (`src/mcdata/split.cpp`): `mcdata.role` (`both`,
+`participating` or `controlling`), `mcdata.servers` (the other MCData servers, read by `configured_peer` as the MCPTT
+server's peers), `mcdata.controller` (required on a participating server, a configured controlling peer) and
+`mcdata.registration_refresh_ms` (60000). A request from a peer's address goes to `DataServer::peer_request`: a
+`PUBLISH presence` to the shared peer registration (TS 24.282 clause 8.3.3.3), an initial `MESSAGE` or `INVITE` to
+`peer_originating` (the controlling function: the user named in `<mcdata-calling-user-id>` gets an entry served by
+that peer, then `message_from` or `media_invite_from` as for a served user) or `peer_terminating` (the participating
+function: sent on to the user's client, the answer passed back). A participating server passes its users' requests on
+once its own checks are done (`relay_message`, `relay_invite`, with its PSI asserted) and keeps the two dialogs of a
+media plane communication paired (`DialogRelay`; the MSRP media go between the client and the controlling server).
+The controlling server sends to a user served by a peer at the peer's PSI (`request_target`, `request_headers`).
 
 ## 4. Walkthroughs
 
@@ -608,7 +620,11 @@ OpenMCX applies TS 33.180 in four layers. Where each applies in the request pipe
   server never opens (the protected bit of the DATA PAYLOAD), and XML integrity, both as the MCData service
   configuration document's `<signalling-protection>` enables them (`DataServer::signalling_protection_`): the SIP
   engine's body filters `DataServer::sign_outgoing` and `verify_incoming`,
-  the service authorisation that uploads the CSK verified in `authorise_csk`.
+  the service authorisation that uploads the CSK verified in `authorise_csk`. Towards the other MCData servers
+  configured in `mcdata.servers` (their SPKs, as the MCPTT server's peers) the same filters protect under the SPK as
+  `<protection-between-mcdata-servers>` enables it: XML encrypted and signed, MCData Data signalling sealed
+  (`protect_for_peer`, `unprotect_from_peer` in `src/server/parts/peer_protection.cpp`), for the requests between
+  separate participating and controlling MCData servers (`src/mcdata/split.cpp`).
 - **Signatures.** Every XML MIME body is signed (TS 33.180 clause 9.3.5), with Canonical XML 1.0; a verifier
   canonicalises SignedInfo in its document by its CanonicalizationMethod (Canonical XML 1.0 or 1.1, Exclusive XML
   Canonicalization, with or without comments), refuses a SignedInfo without one and an HMACOutputLength below 128
@@ -756,7 +772,7 @@ then reads:
 - `pcf`, `rx`: policy control ([QoS for call media](POLICY.md)).
 
 `DataServer` reads its own `mcdata` block (aggregation, redelivery, release, media, IP connectivity, protection
-switches, and `disposition_wait_ms`: how long a sent SDS waits for its disposition notifications, 86400000 (24 hours) by default;
+switches, `servers`: the other MCData servers with their SPKs, in the form of the MCPTT block's `servers`, and `disposition_wait_ms`: how long a sent SDS waits for its disposition notifications, 86400000 (24 hours) by default;
 a notification arriving later is refused 403 with warning 216, TS 24.282 clause 12.2.3 step 5).
 
 ### 7.3 What the servers read from the common services

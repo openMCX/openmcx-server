@@ -52,6 +52,11 @@ SipResponse McServer::incoming(const SipMessage &message) {
     if (const auto relay = gdd_relays_.find(message.dialog_id); relay != gdd_relays_.end())
       return relay_gdd_in_dialog(message, relay->second);
     if (message.method == "BYE") ambient_bye_from_participant(message);
+    // TS 24.379 clause 10.1.1.4.1.2: a floor request from the non-controlling function of a constituent group.
+    if (message.method == "INFO" && !peer.empty())
+      if (const auto link = legs_.find(message.dialog_id);
+          link != legs_.end() && link->second->function_link && !link->second->session->non_controlling)
+        return link_info(message, link->second);
     // Requests from a peer MCPTT/MCVideo server (another function of this system).
     if (!peer.empty() && peer_request(message, peer, event_name, response)) return response;
     if (message.method == "PUBLISH" && event_name == "poc-settings") {
@@ -79,6 +84,8 @@ SipResponse McServer::incoming(const SipMessage &message) {
     // BYE outside a relayed call: only the leg's own user may end it.
     if (message.method == "BYE") {
       const auto found = legs_.find(message.dialog_id);
+      // TS 24.379 clauses 10.1.1.4.4 and 10.1.1.5.2.4: the other function of a temporary group session ends the leg.
+      if (found != legs_.end() && found->second->function_link) return response;
       const auto *owner = found == legs_.end() ? nullptr : by_id(found->second->user);
       if (!owner || owner->sip != message.from_uri) response.status_code = 481;
       // TS 24.379 clause 6.3.3.2.4 3A): the Reason "User requested release" (client clause 17.2.3.1.1) of an ad hoc
@@ -204,6 +211,9 @@ bool McServer::peer_request(const SipMessage &message, const std::string &peer, 
     response = negotiated_affiliation(message, info.calling_user, info, peer);
     return true;
   }
+  // TS 24.379 clauses 10.1.1.5.2.2 and 10.1.1.5.2.3: the controlling function of a temporary group invites this
+  // function as the non-controlling function of a constituent group.
+  if (non_controlling_request(message, peer, response)) return true;
   if (terminating_request(message, peer, response)) return true;
   if (message.method == "PUBLISH" || (message.method == "SUBSCRIBE" && event_name != "conference")) {
     response.status_code = 403;

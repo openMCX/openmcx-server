@@ -214,11 +214,14 @@ void DataServer::deposit(Deposit entry) {
 
 //------------------------------------------------------------------------------
 // TS 24.282 clause 21.3.1: after an SDS or FD request has been passed on, the communication is stored for each user
-// who enabled it: the originator's copy, if it is served here, and each recipient's served here.
-void DataServer::store_communication(const User &originator, const std::vector<const User *> &targets,
+// who enabled it: the originator's copy, if it is served here, and each recipient's served here (the storage
+// preferences, storage_, are those of the users served here). With separate functions each participating function
+// stores its own users' copies (copies: the originator's at the originating one, the recipient's at the terminating
+// one; split.cpp).
+void DataServer::store_communication(const std::string &originator, const std::vector<std::string> &targets,
                                      const mcdata::Info &info, const std::vector<BodyPart> &binary,
                                      const std::string &message_id, const std::string &conversation_id,
-                                     const std::string &file_url) {
+                                     const std::string &file_url, Copies copies) {
   if (!msgstore_settings().contains("uri") || storage_.empty()) return;
   std::string text;
   for (const auto &body : binary)
@@ -231,30 +234,37 @@ void DataServer::store_communication(const User &originator, const std::vector<c
         // An undecodable payload adds no text to the stored copy.
       }
     }
-  std::vector<std::string> to;
-  for (const auto *target : targets) to.push_back(target->id);
+  const auto &to = targets;
   const auto group = info.calling_group;
   std::vector<BodyPart> parts;
   for (const auto &body : binary)
     if (body.content_type == mcdata::signalling_mime || body.content_type == mcdata::payload_mime)
       parts.push_back(body);
+  // TS 24.282 clause 21.3.1: each user's copies are kept by the participating function serving it; a controlling
+  // function keeps none for the users its peers serve.
+  const auto served_here = [this](const std::string &id) {
+    const auto *user = by_id(id);
+    return !user || user->peer.empty();
+  };
   std::vector<Deposit> deposits;
-  if (stores(originator.id, to.size() == 1 && group.empty() ? to.front() : std::string{}, group))
-    deposits.push_back({originator.id, "Out", info.request_type, originator.id, message_id, conversation_id, group,
-                        file_url, text, to, parts});
-  for (const auto *target : targets)
-    if (stores(target->id, originator.id, group))
-      deposits.push_back({target->id,
-                          "In",
-                          info.request_type,
-                          originator.id,
-                          message_id,
-                          conversation_id,
-                          group,
-                          file_url,
-                          text,
-                          {target->id},
-                          parts});
+  if (copies != Copies::incoming && served_here(originator) &&
+      stores(originator, to.size() == 1 && group.empty() ? to.front() : std::string{}, group))
+    deposits.push_back({originator, "Out", info.request_type, originator, message_id, conversation_id, group, file_url,
+                        text, to, parts});
+  if (copies != Copies::outgoing)
+    for (const auto &target : targets)
+      if (served_here(target) && stores(target, originator, group))
+        deposits.push_back({target,
+                            "In",
+                            info.request_type,
+                            originator,
+                            message_id,
+                            conversation_id,
+                            group,
+                            file_url,
+                            text,
+                            {target},
+                            parts});
   for (auto &entry : deposits) pending_.push_back([this, entry] { deposit(entry); });
 }
 

@@ -7,7 +7,8 @@
 // media plane (TS 24.582) and their security (TS 33.180).
 //
 // MCData server (TS 23.282 clause 6.4.3.1.2): combined participating and controlling
-// MCData functions with the SDS distribution function (TS 24.282).
+// MCData functions with the SDS distribution function (TS 24.282), or one of them apart from the other
+// (mcdata.role, split.cpp: TS 23.282 clause 6.4.3.1.2 with the participating and controlling procedures of TS 24.282).
 // Milestone 1 scope: service authorisation (TS 24.282 clause 7.3.3), affiliation (clause 8.3),
 // standalone SDS over the signalling control plane (clause 9.2.2) and SDS
 // disposition notifications (clause 12.2).
@@ -41,6 +42,9 @@
 #include "parts/counters.hpp"
 #include "parts/location_service.hpp"
 #include "parts/message_parts.hpp"
+#include "parts/peer_protection.hpp"
+#include "parts/peer_registration.hpp"
+#include "parts/peers.hpp"
 #include "parts/program.hpp"
 #include "parts/served_users.hpp"
 #include "parts/service_config_client.hpp"
@@ -151,6 +155,19 @@ class DataServer {
   bool gms_subscription(const SipTransmission &transmission) const;
 
   std::vector<BodyPart> verify_incoming(const SipTransmission &transmission, std::vector<BodyPart> parts);
+
+  // TS 24.282 clause 4.6 and TS 33.180 clauses 5.5 and 9.3.3: the protection under the SPK towards the other MCData
+  // servers of this MC system (peers_, below) as <protection-between-mcdata-servers> enables it (protection.cpp).
+  PeerProtectionCounts peer_protection_counts_;
+  unsigned peer_refused_ = 0;
+
+  PeerProtectionRules peer_protection_rules() const;
+
+  // TS 24.282 clauses 6.5.2.3.2 and 6.5.3.3.2: <allow-signalling-protection>, "true" when absent; nothing until the
+  // service configuration document has been read.
+  std::optional<bool> between_servers_protection() const {
+    return signalling_protection_ ? std::optional(signalling_protection_->between_servers) : std::nullopt;
+  }
 
   std::optional<SipResponse> verify_signatures(std::vector<BodyPart> &parts, const std::optional<xmlsec::Key> &key,
                                                const std::string &user);
@@ -545,7 +562,7 @@ class DataServer {
   SipResponse reject(int status, const std::string &warning, const std::string &user, const char *what);
 
   void deliver(const User &target, mcdata::Info info, const std::vector<BodyPart> &binary, const std::string &what,
-               const std::string &reason = {});
+               const std::string &reason = {}, SipResponseHandler answered = {});
 
   void hold(const std::string &recipient, const mcdata::Info &info, const std::vector<BodyPart> &binary);
 
@@ -733,6 +750,7 @@ class DataServer {
 
   // ---- Incoming SIP MESSAGE requests (message.cpp) ----
   SipResponse message(const SipMessage &sip_request);
+  SipResponse message_from(const SipMessage &sip_request, User &user);
 
   // message: an FD request, notification or termination over HTTP.
   SipResponse message_fd(const SipMessage &sip_request, const User &user, const mcdata::Info &info,
@@ -753,6 +771,7 @@ class DataServer {
   SipResponse media_group_reinvite(const std::shared_ptr<MediaSession> &leg, const mcdata::Info &info);
 
   SipResponse media_invite(const SipMessage &request);
+  SipResponse media_invite_from(const SipMessage &request, User &user);
 
   // The state of an initial media-plane INVITE (media_invite) as its steps determine it.
   struct MediaInvite {
@@ -1066,16 +1085,67 @@ class DataServer {
 
   void deposit(Deposit entry);
 
-  void store_communication(const User &originator, const std::vector<const User *> &targets, const mcdata::Info &info,
-                           const std::vector<BodyPart> &binary, const std::string &message_id,
-                           const std::string &conversation_id, const std::string &file_url);
+  // Which copies store_communication deposits: both (a combined server), the originator's only (its participating
+  // function) or the recipients' only (theirs).
+  enum class Copies { both, outgoing, incoming };
+
+  void store_communication(const std::string &originator, const std::vector<std::string> &targets,
+                           const mcdata::Info &info, const std::vector<BodyPart> &binary, const std::string &message_id,
+                           const std::string &conversation_id, const std::string &file_url,
+                           Copies copies = Copies::both);
+
+  // ---- Separate participating and controlling MCData functions (split.cpp) ----
+  // TS 23.282 clause 6.4.3.1.2 with TS 24.282 clauses 8.3.2.6, 8.3.3.3, 9.2.2.3, 9.2.2.4, 9.2.3.3 and 10.2.4.3: the
+  // role of this server (mcdata.role: "both", "participating" or "controlling"), the controlling server its users'
+  // communications go to (mcdata.controller) and the other MCData servers of the system (mcdata.servers: host,
+  // service_uri and the SPK provisioned for the pair, as the MCPTT server's peers; requests between them go
+  // directly, trusted by source address).
+  std::string role_ = "both", controller_;
+  PeerMap peers_;
+
+  [[nodiscard]] bool participating_only() const { return role_ == "participating"; }
+
+  [[nodiscard]] std::string peer_of(const SipMessage &request) const;
+  std::vector<SipHeader> towards_peer(const std::string &peer, std::vector<SipHeader> headers) const;
+  [[nodiscard]] std::string request_target(const User &user) const;
+  std::vector<SipHeader> request_headers(const User &user, std::vector<SipHeader> headers) const;
+  User &peer_served(const std::string &id, const std::string &peer, const std::string &client = {});
+  [[nodiscard]] PeerUser peer_user(const User &user) const;
+  void publish_affiliations();
+  void withdraw_affiliations(const User &user);
+  SipResponse peer_request(const SipMessage &request, const std::string &peer);
+  SipResponse peer_originating(const SipMessage &request, const std::string &peer);
+  SipResponse peer_terminating(const SipMessage &request, const std::string &peer);
+  std::vector<BodyPart> relayed_parts(const SipMessage &request, const User &user) const;
+  std::optional<SipResponse> relay_message(const SipMessage &request, const User &user, const mcdata::Info &info,
+                                           mcdata::MessageType type);
+  static SipResponse relayed_answer(const SipResponse &response);
+  void store_relayed(const SipMessage &request, const User &user, const mcdata::Info &info);
+
+  // TS 24.282 clauses 9.2.3.3, 9.2.4.3, 10.2.5.3 and 20.3: a media plane communication through the participating
+  // function: the SIP dialog with the client and the one with the controlling function, the requests of one passed to
+  // the other; the MSRP media go between the client and the controlling function (clause 9.2.3.3.1: the participating
+  // function replaces the media address only "if required").
+  struct DialogRelay {
+    std::string client_dialog, peer_dialog, peer, user;
+    std::string sent_dialog; // the dialog of the INVITE this server sent, until relay_answer has its final response
+    bool answered = false, ended = false;
+  };
+
+  std::map<std::string, std::shared_ptr<DialogRelay>> dialog_relays_; // by the dialog of either side
+
+  SipResponse relay_invite(const SipMessage &request, const User &user, const mcdata::Info &info);
+  SipResponse relay_invite_to_client(const SipMessage &request, const std::string &peer, const User &target);
+  void relay_answer(const std::shared_ptr<DialogRelay> &relay, const SipResponse &response, bool toward_peer);
+  std::optional<SipResponse> relay_in_dialog(const SipMessage &request);
+  void relay_ended(const std::string &dialog);
 
   // ---- The shared service parts (src/server/parts): location (TS 24.282 clause 17.2, with clauses 6.3.7.1.6 and
   // 6.3.7.1.7) ----
   //------------------------------------------------------------------------------
   // The host of this server's service parts (service_parts.cpp, location.cpp): the users,
   // mcdata-info and protection the shared procedures need, called per request.
-  class PartsGlue final : public LocationHost {
+  class PartsGlue final : public LocationHost, public PeerRegistrationHost {
   public:
     explicit PartsGlue(DataServer &server) : server_(server) {}
 
@@ -1089,6 +1159,24 @@ class DataServer {
                  const std::vector<SipHeader> &headers, SipResponseHandler handler) override;
     void respond(const std::string &transaction, const SipResponse &response) override;
     void schedule(std::function<void()> task) override;
+    // The peers (split.cpp): their bodies are protected in the SIP engine's body filter (sign_outgoing).
+    std::vector<BodyPart> seal_for_peer(const std::string &peer, std::vector<BodyPart> parts) override;
+    [[nodiscard]] bool peer_known(const std::string &peer) const override;
+    [[nodiscard]] std::string peer_uri(const std::string &peer) const override;
+    [[nodiscard]] std::vector<SipHeader> route_to(const std::string &peer,
+                                                  std::vector<SipHeader> headers) const override;
+    // PeerRegistrationHost (split.cpp).
+    [[nodiscard]] const PeerMap &peer_table() const override;
+    std::string registration_group_controller(const std::string &group) override;
+    [[nodiscard]] std::uint64_t registration_refresh_ms() const override;
+    void each_registration_user(const std::function<void(const PeerUser &)> &visit) override;
+    void registration_refused(const std::string &id, const std::string &group, bool deaffiliation) override;
+    [[nodiscard]] bool registration_accepted() const override;
+    std::optional<PeerUser> registration_user_by_id(const std::string &id) override;
+    bool registration_group_allowed(const std::string &group, const std::string &id, const std::string &peer) override;
+    bool deaffiliation_refused(const std::string &id, const std::string &group) override;
+    void peer_affiliation(const std::string &id, const std::string &client, const std::string &peer,
+                          const std::string &group, bool affiliated) override;
     // LocationHost (location.cpp).
     [[nodiscard]] Json location_settings() const override;
 
@@ -1111,6 +1199,7 @@ class DataServer {
 
   PartsGlue parts_glue_{*this};
   LocationService location_{parts_glue_, mcdata_service, mcdata_location_traits};
+  PeerRegistration peer_registration_{parts_glue_, mcdata_service};
 
   // ---- SIP dispatch (sip_dispatch.cpp) ----
   SipResponse incoming(const SipMessage &request);

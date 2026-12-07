@@ -105,6 +105,7 @@ SipResponse McServer::served_alias_publish(const SipMessage &message, const User
   for (auto &[alias, entry] : entries) {
     if (listed(alias) || entry.status == "deactivating") continue;
     entry.status = "deactivating";
+    entry.publish_id = request.publish_id;
     onward.emplace_back(alias, false);
   }
   // Step 12 a: an entry listed again stays, a deactivating one is activated again (step 15 c); step 12 c: a new entry
@@ -190,6 +191,7 @@ void McServer::onward_alias_answered(const std::string &id, const std::string &a
   if (users == served_aliases_.end()) return;
   const auto found = users->second.find(alias);
   if (found == users->second.end() || found->second.onward_id != pid) return; // a later change superseded it
+  const auto handled = found->second.publish_id; // the client's PUBLISH this outcome answers
   if (code >= 300) {
     // Clause 9A.2.2.2.6: the entry is removed.
     const bool offered = activation && !found->second.take_over && alias_takeover_offered(id, alias);
@@ -206,7 +208,7 @@ void McServer::onward_alias_answered(const std::string &id, const std::string &a
     return; // clause 9A.2.2.2.7: the owning server's NOTIFY tells whether the activation took effect
   }
   if (users->second.empty()) served_aliases_.erase(users);
-  alias_status_changed({id}, {});
+  alias_status_changed({id}, {}, id, handled);
 }
 
 //------------------------------------------------------------------------------
@@ -243,11 +245,15 @@ void McServer::subscribe_alias_owner(const std::string &id, const std::string &a
           std::erase_if(alias_upstream_,
                         [&](const auto &entry) { return entry.second.user == id && entry.second.alias == alias; });
           // Without the owning server's status the activation is not known to have taken effect.
+          std::string handled;
           if (auto users = served_aliases_.find(id); users != served_aliases_.end()) {
-            users->second.erase(alias);
+            if (const auto found = users->second.find(alias); found != users->second.end()) {
+              if (found->second.status == "activating") handled = found->second.publish_id;
+              users->second.erase(found);
+            }
             if (users->second.empty()) served_aliases_.erase(users);
           }
-          alias_status_changed({id}, {});
+          alias_status_changed({id}, {}, id, handled);
         });
       },
       "multipart/mixed; boundary=" + boundary,
@@ -278,7 +284,8 @@ void McServer::unsubscribe_alias_owner(const std::string &id, const std::string 
 // TS 24.379 clause 9A.2.2.2.7: the owning server's NOTIFY with the per-functional alias status of the served user.
 // Listed: an activating entry becomes "activated" (step 1). Not listed: an activated or deactivating entry becomes
 // "deactivated" (step 2), and so does an activating one when the NOTIFY carries its p-id-fa (step 3); a deactivated
-// entry is removed and its status sent to the user's subscriptions (clause 9A.2.2.2.5).
+// entry is removed and its status sent to the user's subscriptions (clause 9A.2.2.2.5), with the p-id-fa of the
+// client's PUBLISH whose outcome it is (served_alias_owner_status).
 SipResponse McServer::owner_alias_notify(const SipMessage &message) {
   SipResponse response;
   response.status_code = 200;
@@ -311,21 +318,19 @@ SipResponse McServer::owner_alias_notify(const SipMessage &message) {
   const auto found = users->second.find(alias);
   if (found == users->second.end()) return response;
   auto &entry = found->second;
-  bool changed = false;
-  if (listed && entry.status == "activating") {
-    entry.status = "activated";
-    changed = true;
-  } else if (!listed && (entry.status == "activated" || entry.status == "deactivating" ||
-                         (entry.status == "activating" && status.publish_id == entry.onward_id))) {
+  const auto outcome =
+      served_alias_owner_status(entry.status, listed, status.publish_id, entry.onward_id, entry.publish_id);
+  if (!outcome.changed) return response;
+  if (outcome.removed) {
     users->second.erase(found);
     if (users->second.empty()) served_aliases_.erase(users);
     unsubscribe_alias_owner(id, alias);
-    changed = true;
+  } else {
+    entry.status = "activated";
   }
-  if (changed) {
-    event("functional_alias_owner_status", {{"user_id", id}, {"alias", alias}, {"active", listed}});
-    schedule([this, id] { alias_status_changed({id}, {}); });
-  }
+  event("functional_alias_owner_status",
+        {{"user_id", id}, {"alias", alias}, {"active", listed}, {"p_id_fa", outcome.handled}});
+  schedule([this, id, handled = outcome.handled] { alias_status_changed({id}, {}, id, handled); });
   return response;
 }
 
@@ -335,7 +340,10 @@ SipResponse McServer::owner_alias_notify(const SipMessage &message) {
 void McServer::deactivate_served_aliases(const std::string &id) {
   const auto users = served_aliases_.find(id);
   if (users == served_aliases_.end()) return;
-  for (auto &[alias, entry] : users->second) entry.status = "deactivating";
+  for (auto &[alias, entry] : users->second) {
+    entry.status = "deactivating";
+    entry.publish_id.clear(); // no PUBLISH of the user's
+  }
   std::vector<std::string> aliases;
   for (const auto &[alias, entry] : users->second) aliases.push_back(alias);
   for (const auto &alias : aliases) send_alias_onward(id, alias, false);

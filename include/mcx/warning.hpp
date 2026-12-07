@@ -102,6 +102,8 @@ enum class Warning {
   // Added with the call forwarding of the terminating participating function (TS 24.379 clauses 6.3.2.5 and
   // 11.1.1.3.2 steps 4 a) and 6 a)).
   forwardings_exceeded, // code 174 in TS 24.379 table 4.4.2-2 (MCPTT only)
+  // Added with the non-controlling function of a constituent group (TS 24.379 clause 10.1.1.5.2.3 step 2A).
+  constituent_emergency, // code 166 in TS 24.379 table 4.4.2-2 (MCPTT only)
 };
 
 //------------------------------------------------------------------------------
@@ -220,6 +222,7 @@ constexpr WarningEntry mcptt_warning(Warning warning) {
   case Warning::alias_caller_not_allowed:
     return {172, "functional alias not allowed to be called from this functional alias"};
   case Warning::forwardings_exceeded: return {174, "maximum number of allowed forwardings exceeded"};
+  case Warning::constituent_emergency: return {166, "constituent group is in an emergency call state"};
   }
   return {};
 }
@@ -325,6 +328,7 @@ constexpr WarningEntry mcvideo_warning(Warning warning) {
   case Warning::remote_floor_not_authorised:
   // TS 24.281 has no private call forwarding.
   case Warning::forwardings_exceeded: return {};
+  case Warning::constituent_emergency: return {};
   }
   return {};
 }

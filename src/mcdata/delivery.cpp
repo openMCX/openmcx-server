@@ -58,9 +58,11 @@ SipResponse DataServer::reject(int status, const std::string &warning, const std
 
 //------------------------------------------------------------------------------
 // TS 24.282 clause 9.2.2.4.1.1 and clause 12.2.3 steps 7 to 14: SIP MESSAGE from the controlling MCData
-// function to a terminating client (combined with the terminating participating function).
+// function to a terminating client (combined with the terminating participating function), or to the terminating
+// participating function serving it (step 6, request_target; clause 9.2.2.3.2 step 4 there: the client's binding).
+// answered: the client's final response, which the terminating participating function passes on (clause 9.2.2.3.2).
 void DataServer::deliver(const User &target, mcdata::Info info, const std::vector<BodyPart> &binary,
-                         const std::string &what, const std::string &reason) {
+                         const std::string &what, const std::string &reason, SipResponseHandler answered) {
   if (what == "sds") hold(target.id, info, binary);
   info.request_uri = target.id;
   // TS 24.282 clause 9.2.2.4.1.1 step 5c: the requested application priority is delivered as the
@@ -91,14 +93,16 @@ void DataServer::deliver(const User &target, mcdata::Info info, const std::vecto
   // TS 24.282 clause 13.2.3.3.4 step 2a: the reason of a server-initiated release.
   if (!reason.empty()) headers.push_back({"Reason", "SIP ;cause=200 ;text=\"" + reason + "\""});
   const auto [type, body] = message_body(parts, boundary);
-  sip_.request("MESSAGE", target.sip, type, body, headers, [this, id = target.id, what](const SipResponse &response) {
-    if (response.status_code < 200) return;
-    if (response.status_code < 300 && what == "sds") count("sds_delivered");
-    event("mcdata_delivery_result", {{"user_id", id},
-                                     {"request", what},
-                                     {"status", response.status_code},
-                                     {"warning", std::string(get_header(response.headers, "Warning"))}});
-  });
+  sip_.request("MESSAGE", request_target(target), type, body, request_headers(target, std::move(headers)),
+               [this, id = target.id, what, answered](const SipResponse &response) {
+                 if (response.status_code < 200) return;
+                 if (response.status_code < 300 && what == "sds") count("sds_delivered");
+                 event("mcdata_delivery_result", {{"user_id", id},
+                                                  {"request", what},
+                                                  {"status", response.status_code},
+                                                  {"warning", std::string(get_header(response.headers, "Warning"))}});
+                 if (answered) answered(response);
+               });
 }
 
 //------------------------------------------------------------------------------

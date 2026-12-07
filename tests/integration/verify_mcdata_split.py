@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+#
+# OpenMCX Licence Information : AGPL-3.0-or-later
+#
+
+"""Check a capture at the controlling MCData server of a split lab (mcdata_split_scenario.py) against TS 24.282.
+
+Reads clear TCP/5060 SIP (debug SIP). The requests between the MCData servers are those routed to a server directly (a
+loose Route naming mcdata-server or an mcdata-part-N, RFC 3261 section 8.1.2), not through the SIP core. Checked:
+- the participating servers publish their users' affiliations to the controlling one, one PUBLISH per user and group
+  (TS 24.282 clause 8.3.2.6): Event presence, Expires 4294967295 or 0, the group in <mcdata-request-uri>, the user in
+  <mcdata-calling-user-id>, the PIDF of the MCData namespace (clause 8.4.1) naming that group and user;
+- every request between the servers is addressed to the MCData PSI and asserts the PSI of the server sending it in
+  P-Asserted-Identity (clauses 8.3.2.6 step 6, 9.2.2.3.1 step 14, 9.2.2.4.1.1 step 6 and 7);
+- a request of a participating server names its user in <mcdata-calling-user-id> (clause 9.2.2.3.1 step 12) and the
+  MCData subservice in P-Asserted-Service (step 13); a request of the controlling server names the terminating user in
+  <mcdata-request-uri> (clause 9.2.2.4.1.1 step 6);
+- the media plane INVITEs are passed on both ways (clauses 9.2.3.3.3 and 9.2.3.4.3).
+With --protected (TS 24.282 clauses 6.5 and 6.6.3.3, TS 33.180 clauses 9.3 and 9.5 between servers): every XML body of
+the MESSAGE and INVITE requests between the servers is protected: <mcdata-calling-user-id> and <mcdata-request-uri>
+are not readable, the PUBLISH requests carry their elements encrypted too, and the MCData signalling is sealed. A
+protected lab protects the MCData signalling with the clients' CSKs, so it has no media plane communication between
+the servers to check (docs/LIMITATIONS.md).
+
+Specifications: TS 24.282 V19.7.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19).
+"""
+
+import argparse
+import json
+import re
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from verify_mcdata_sds import header, parse, sip_messages, tcp_streams  # noqa: E402
+
+INFO = 'application/vnd.3gpp.mcdata-info+xml'
+SIGNALLING = 'application/vnd.3gpp.mcdata-signalling'
+PIDF = 'application/pidf+xml'
+PRES_NS = 'urn:3gpp:ns:mcdataPresInfo:1.0'
+MCDATA_ICSIS = (
+    'urn:urn-7:3gpp-service.ims.icsi.mcdata',
+    'urn:urn-7:3gpp-service.ims.icsi.mcdata.sds',
+    'urn:urn-7:3gpp-service.ims.icsi.mcdata.fd',
+)
+ENCRYPTED = re.compile(r'EncryptedData|xmlenc')
+
+
+# ------------------------------------------------------------------------------
+def between_servers(message):
+    """'up' for a request of a participating server to the controlling one, 'down' for the reverse, else ''."""
+    routes = ' '.join(message['headers'].get('route', []))
+    if 'mcdata-part-' in routes:
+        return 'down'
+    if 'mcdata-server' in routes:
+        return 'up'
+    return ''
+
+
+# ------------------------------------------------------------------------------
+def main():
+    """Decode the capture, run the checks and write the report; exit status 1 on any failure."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('capture', type=Path)
+    parser.add_argument('--service', required=True)
+    parser.add_argument('--protected', action='store_true')
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    requests, seen = [], set()
+    for _, stream in tcp_streams(args.capture):
+        for head, body in sip_messages(stream):
+            try:
+                message = parse(head, body)
+            except (ET.ParseError, AttributeError):
+                # Protected XML may not parse as the clear document: kept with its raw parts.
+                message = parse(head, b'')
+                message['raw'] = body
+            key = (message['call_id'], header(message, 'cseq'), message['line'])
+            if message['request'] and key not in seen:
+                seen.add(key)
+                message['direction'] = between_servers(message)
+                message.setdefault('raw', body)
+                requests.append(message)
+    peer = [message for message in requests if message['direction']]
+    initial = [
+        message
+        for message in peer
+        if message['method'] in ('MESSAGE', 'INVITE') and ';tag=' not in header(message, 'to')
+    ]
+    publishes = [message for message in peer if message['method'] == 'PUBLISH']
+    checks, failures = [], []
+
+    # ------------------------------------------------------------------------------
+    def check(label, condition):
+        """Record label as passed or failed."""
+        (checks if condition else failures).append(label)
+
+    psi = f'<{args.service}>'
+    check(
+        '8.3.2.6: the participating servers publish affiliations to the controlling server',
+        any(message['direction'] == 'up' for message in publishes),
+    )
+    check(
+        '8.3.2.6 steps 2 to 6: each PUBLISH is for one user and one group, Event presence, Expires 4294967295 or 0',
+        bool(publishes)
+        and all(
+            header(message, 'event') == 'presence' and header(message, 'expires') in ('4294967295', '0')
+            for message in publishes
+        ),
+    )
+    if not args.protected:
+        check(
+            '8.3.2.6 step 2 and 8.4.1: the group in <mcdata-request-uri>, the user in <mcdata-calling-user-id>, the '
+            'PIDF in the MCData namespace naming them',
+            bool(publishes)
+            and all(
+                message['info'].get('mcdata-request-uri')
+                and message['info'].get('mcdata-calling-user-id')
+                and PRES_NS.encode() in message['parts'].get(PIDF, b'')
+                and message['info']['mcdata-request-uri'].encode() in message['parts'].get(PIDF, b'')
+                for message in publishes
+            ),
+        )
+    check(
+        'the requests between the servers are addressed to the MCData PSI and assert the PSI of the sending server',
+        bool(peer)
+        and all(
+            header(message, 'p-asserted-identity') == psi
+            for message in peer
+            if message['method'] in ('MESSAGE', 'INVITE', 'PUBLISH') and ';tag=' not in header(message, 'to')
+        )
+        and all(message['target'] == args.service for message in initial + publishes),
+    )
+    up = [message for message in initial if message['direction'] == 'up']
+    down = [message for message in initial if message['direction'] == 'down']
+    check('9.2.2.3.1: participating servers pass requests on to the controlling server', bool(up))
+    check('9.2.2.4.1.1 step 6: the controlling server sends to the terminating participating servers', bool(down))
+    check(
+        '9.2.2.3.1 step 13: a participating server asserts the MCData service in P-Asserted-Service',
+        all(set(message['headers'].get('p-asserted-service', [])) & set(MCDATA_ICSIS) for message in up),
+    )
+    if not args.protected:
+        check(
+            '9.2.3.3.3 and 9.2.3.4.3: media plane INVITEs pass between the servers both ways',
+            any(message['method'] == 'INVITE' for message in up)
+            and any(message['method'] == 'INVITE' for message in down),
+        )
+    if args.protected:
+        check(
+            '6.5 between servers: the mcdata-info of every request between the servers is protected',
+            all(
+                INFO.encode() not in message['raw'] or ENCRYPTED.search(message['raw'].decode('utf-8', 'replace'))
+                for message in initial + publishes
+            ),
+        )
+        signalling = [
+            body
+            for message in initial
+            for body in message['signalling_bodies'] or [message['parts'].get(SIGNALLING, b'')]
+            if body
+        ]
+        check(
+            '6.6.3.3: the MCData signalling between the servers is sealed (TS 33.180 clause 8.5.1: the protected bit)',
+            bool(signalling) and all(body[0] & 0x40 for body in signalling),
+        )
+        check(
+            '6.5.2: no MCData ID of a user is readable in <mcdata-calling-user-id> or <mcdata-request-uri>',
+            not any(
+                re.search(rb'<mcdata-(calling-user-id|request-uri)[^>]*>\s*<mcdataURI>sip:', message['raw'])
+                for message in initial + publishes
+            ),
+        )
+    else:
+        check(
+            '9.2.2.3.1 step 12: a participating server names its user in <mcdata-calling-user-id>',
+            bool(up) and all(message['info'].get('mcdata-calling-user-id', '').startswith('sip:') for message in up),
+        )
+        check(
+            '9.2.2.4.1.1 step 6: the controlling server names the terminating user in <mcdata-request-uri>',
+            bool(down)
+            and all(
+                message['info'].get('mcdata-request-uri', '').startswith('sip:')
+                and message['info'].get('mcdata-request-uri') != args.service
+                for message in down
+            ),
+        )
+    report = dict(
+        capture=str(args.capture),
+        passed=not failures,
+        checks=checks,
+        failures=failures,
+        observations=dict(
+            publishes=len(publishes),
+            up=len(up),
+            down=len(down),
+            in_dialog=len(peer) - len(initial) - len(publishes),
+            methods=sorted({message['method'] for message in peer}),
+        ),
+    )
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2) + '\n')
+    print(json.dumps(report, indent=2))
+    return 0 if report['passed'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

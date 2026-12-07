@@ -57,6 +57,9 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
     event("floor_ssrc_learned", {{"user_id", leg.user}, {"ssrc", ssrc}});
   }
   const auto session = leg.session;
+  // TS 24.380 clause 6.5: at the non-controlling function of the group the floor control server interface relays the
+  // message (non_controlling.cpp).
+  if (session->non_controlling) return non_controlling_floor(leg, packet);
   auto &arbitrator = *session->arbitrator;
   std::string id;
   std::uint8_t priority = 0;
@@ -75,7 +78,14 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
                     {source_field(2), message_type_field(packet.type)}};
     transmit_floor(leg, ack);
   }
-  if (!id.empty() && id != leg.user) throw std::runtime_error("floor identity mismatch");
+  if (leg.function_link) {
+    // TS 24.380 clauses 6.5.4.2 to 6.5.4.5: a message the non-controlling function relays names the user behind it
+    // (User ID) and the way back (Track Info), which the answer returns (send_floor_notice).
+    if (!id.empty()) leg.link_talker = id;
+    for (auto &field : packet.fields)
+      if (field.id == static_cast<unsigned>(FloorFieldId::TrackInfo)) leg.link_track = read_track_info(field);
+  } else if (!id.empty() && id != leg.user)
+    throw std::runtime_error("floor identity mismatch");
   // TS 24.380 clause 6.3.4.1: 'G: Initialising' (clause 6.3.4.8) has no procedure for a floor control message from a
   // participant: it is discarded.
   if (arbitrator.state() == FloorState::Initialising) {
@@ -123,7 +133,8 @@ void McpttServer::floor_request(Leg &leg, const std::shared_ptr<Session> &sessio
   // A broadcast hierarchy reaches users through other groups; its membership
   // was resolved at setup.
   const bool member_now =
-      unprovisioned || (session->hierarchy.empty() ? member(policy, leg.user)
+      unprovisioned || leg.function_link ||
+      (session->hierarchy.empty() ? member(policy, leg.user)
                                                    : std::find(session->members.begin(), session->members.end(),
                                                                leg.user) != session->members.end());
   if (!member_now) {
@@ -192,6 +203,10 @@ void McpttServer::floor_request(Leg &leg, const std::shared_ptr<Session> &sessio
 std::optional<McpttServer::FloorRank> McpttServer::floor_rank(const Leg &leg, const Session &session,
                                                               const Json &policy, std::uint8_t priority, bool overrider,
                                                               bool implicit, const MediaPlaneController &arbitrator) {
+  // A constituent group's floor participant (non_controlling.cpp): the Floor Priority its non-controlling function
+  // relays, capped by the negotiated "mc_priority", without pre-emption (local policy, clause 4.1.1.4).
+  if (leg.function_link)
+    return FloorRank{leg.local.floor_priority ? std::min(priority, *leg.local.floor_priority) : std::uint8_t{0}, 0};
   const auto priority_policy = policy.value("priority_policy", Json::object());
   if (priority_allowed(priority_policy, "receive_only_users", leg.user)) return std::nullopt;
   const auto caps = priority_policy.value("floor_priority_caps", policy.value("floor_priority_caps", Json::object()));
@@ -282,7 +297,7 @@ void McpttServer::send_floor_notice(Leg &leg, const FloorNotice &notice) {
     leg.released_floor = false; // now 'U: not permitted and Floor Taken' (clause 6.3.5.4.2)
     packet.type = FloorType::Taken;
     packet.fields.push_back(message_sequence_field(++leg.floor_sequence));
-    packet.fields.push_back(granted_party_identity_field(notice.participant));
+    packet.fields.push_back(granted_party_identity_field(floor_party(*leg.session, notice.participant)));
     // TS 24.380 clause 6.3.4.4.2: Permission to Request the floor is '0' in a broadcast group call.
     // Nor may the listening user request it in an ambient listening call (TS 23.379 clause 10.14.1).
     packet.fields.push_back(permission_to_request_field(!leg.session->broadcast && leg.session->ambient.empty()));
@@ -310,6 +325,15 @@ void McpttServer::send_floor_notice(Leg &leg, const FloorNotice &notice) {
     break;
   }
   packet.ack_required = packet.type != FloorType::Revoke && cfg_.at(svc_.name).value("floor_ack", true);
+  if (leg.function_link) {
+    // TS 24.380 clauses 6.5.4.6 to 6.5.4.11: an answer to a request relayed by a non-controlling function carries the
+    // request's Track Info, by which that function finds the client; Floor Idle and Floor Taken without one go to all
+    // its clients, without asking it for an acknowledgement.
+    if (packet.type == FloorType::Taken || packet.type == FloorType::Idle)
+      packet.ack_required = false;
+    else if (leg.link_track)
+      packet.fields.push_back(track_info_field(*leg.link_track));
+  }
   if (packet.type == FloorType::Taken || packet.type == FloorType::Idle || packet.type == FloorType::Granted) {
     leg.floor_retries->cancel(FloorType::Taken);
     leg.floor_retries->cancel(FloorType::Idle);

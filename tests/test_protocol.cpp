@@ -554,6 +554,20 @@ int main() {
     const auto removed = parse_group_affiliation(group_affiliation_xml(group));
     check(removed.clients.empty() && removed.mcvideo && removed.publication_id == "p-1",
           "per-group de-affiliation keeps its service");
+    // TS 24.282 clauses 8.3.2.6 step 10 and 8.4.1: MCData in its own namespace, both ways.
+    group.mcvideo = false;
+    group.mcdata = true;
+    const auto data_removed = parse_group_affiliation(group_affiliation_xml(group));
+    check(data_removed.mcdata && !data_removed.mcvideo && data_removed.publication_id == "p-1",
+          "MCData per-group de-affiliation keeps its service");
+    group.clients = {"urn:uuid:client-a"};
+    const auto data_xml = group_affiliation_xml(group);
+    const auto data_back = parse_group_affiliation(data_xml);
+    check(data_xml.find("urn:3gpp:ns:mcdataPresInfo:1.0") != std::string::npos && data_back.mcdata &&
+              data_back.clients == group.clients,
+          "MCData per-group affiliation round trip");
+    group.mcvideo = true;
+    rejects([&] { (void)group_affiliation_xml(group); });
     rejects([&] { parse_group_affiliation(affiliation_xml(affiliation, false)); });
     // TS 24.379 clauses 6.3.2.1.3 and 10.1.1.3.1.1 step 5: the calling user set in a copy of the service information,
     // the other elements kept; an element already there is replaced.
@@ -921,6 +935,15 @@ int main() {
             std::string::npos,
         "mc-org not encoded in schema order");
   check(parse_mcptt_info(organization_xml).organization == "Alpha <Fire>", "mc-org lost");
+  // TS 24.379 annex F.1.2: <floor-state> of a non-controlling function's 200 (OK), between <mc-org> and
+  // <associated-group-id> (clause 6.3.4.2.2.2 step 8).
+  broadcast_info.floor_state = "floor-taken";
+  const auto floor_state_xml = mcptt_info_xml(broadcast_info);
+  check(floor_state_xml.find("</mc-org><floor-state>floor-taken</floor-state><associated-group-id") !=
+            std::string::npos,
+        "floor-state not encoded in schema order");
+  check(parse_mcptt_info(floor_state_xml).floor_state == "floor-taken", "floor-state lost");
+  broadcast_info.floor_state.clear();
   check(parse_mcptt_info(associated_xml).associated_group == "sip:subordinate@mcx.test", "associated-group-id lost");
   {
     // TS 24.281 annex F.1: the MCVideo <associated-group-id> is an xs:string (plain text, not <mcvideoURI>); it is

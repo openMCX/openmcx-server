@@ -20,6 +20,7 @@ namespace mcx {
 // and 6.3.5.4.6).
 void McServer::audio_packet(Leg &leg, const Datagram &datagram) {
   const auto session = leg.session;
+  if (session->non_controlling) return non_controlling_audio(leg, datagram); // TS 24.380 clauses 6.5.4.12, 6.5.4.13
   // Without floor control both parties speak at once (TS 24.379 clause 11.1.2).
   const bool open = session->no_media_control;
   if (!eligible(leg) || !UdpSocket::matches(datagram.source, leg.remote->address, leg.remote->audio_port)) {

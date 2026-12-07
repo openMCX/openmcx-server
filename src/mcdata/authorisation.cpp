@@ -272,6 +272,7 @@ void DataServer::remove_binding(std::map<std::string, User>::iterator found, con
   if (found == users_.end()) return;
   auto &user = found->second;
   user.groups.clear();
+  withdraw_affiliations(user); // TS 24.282 clause 8.3.2.6: de-affiliated at the servers owning the groups
   notify_affiliation(user, {}, true);
   end_other_affiliation_subscriptions(user);   // RFC 6665 section 4.2.2: those it holds to other users' status
   end_settings_subscriptions(user.id, reason); // TS 24.282 clause 7.3.6 with RFC 6665 section 4.2.2

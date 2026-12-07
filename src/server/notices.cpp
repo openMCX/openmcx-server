@@ -79,6 +79,9 @@ bool McServer::regroup_affiliated(const User &user, const std::string &group) co
 // its floor key ready. [receiving]: whether it receives the call's media, which a leg answered with a 2xx, its ACK
 // pending, already does (Leg::answer_sent).
 bool McServer::eligible(const Leg &leg, bool receiving) {
+  // The leg between the functions of a temporary group session has no user of its own (non_controlling.cpp).
+  if (leg.function_link)
+    return (leg.active || (receiving && leg.answer_sent)) && !leg.held && leg.remote && current_session(leg.session);
   auto *user = by_id(leg.user);
   return (leg.active || (receiving && leg.answer_sent)) && !leg.held && leg.remote && user && user->expires > std::time(nullptr) &&
          current_session(leg.session) &&

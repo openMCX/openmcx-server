@@ -6,7 +6,7 @@
 // configuration, the SPK, the source address match, the routes, and the affiliations between servers both ways
 // against a fake host.
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19), RFC 3261.
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19), RFC 3261.
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -233,7 +233,8 @@ private:
 //------------------------------------------------------------------------------
 // The service under test with its fake host: MCPTT on the core.
 struct Fixture {
-  Fixture() : profile(mcptt_service), service(host, profile) {
+  explicit Fixture(const ServiceProfile &service_profile = mcptt_service)
+      : profile(service_profile), service(host, profile) {
     host.peers["ctl"].service_uri = "sip:ctl@b.example";
     host.peers["ctl"].route = "sip:10.0.0.2:5061;transport=tls";
     host.peers["ctl"].controlling = true;
@@ -390,6 +391,55 @@ void Clause_9_2_2_3_3_Receive() {
   fixture.host.accepts = false;
   assert(fixture.service.receive(peer_publish("group-1", bob, "4294967295", {"client-b"}), "part").status_code == 403);
 }
+
+//------------------------------------------------------------------------------
+// TS 24.282 clauses 8.3.2.6 and 8.3.3.3: MCData peer registration: the MCData service information (annex D.1: the
+// group in <mcdata-request-uri>, the user in <mcdata-calling-user-id>), the MCData ICSI and the PIDF in the MCData
+// namespace (clause 8.4.1); received the same way, and a document of another service changes nothing (as step 8).
+void Clause_8_3_2_6_McdataPublish() {
+  Fixture fixture(mcdata_service);
+  EventLog events;
+  fixture.service.publish(fixture.alice);
+  assert(fixture.host.published.size() == 1U);
+  const auto sent = fixture.host.published.front();
+  assert(sent.uri == "sip:ctl@b.example" && sent.header("P-Asserted-Service") == mcdata::icsi);
+  assert(sent.header("P-Asserted-Identity") == "<sip:mcx@home.example>" && sent.header("Expires") == "4294967295");
+  std::optional<mcdata::Info> info;
+  for (const auto &part : parse_body_parts(sent.type, sent.body))
+    if (part.content_type == mcdata::info_mime) info = mcdata::parse_info(part.body);
+  assert(info && info->request_uri == "group-b" && info->calling_user == "sip:alice@mcx.example");
+  const auto pidf = sent.pidf();
+  assert(pidf.mcdata && !pidf.mcvideo && pidf.clients == std::vector<std::string>{"client-a"});
+
+  // The controlling side.
+  const std::string bob = "sip:bob@mcx.example";
+  mcdata::Info request;
+  request.request_uri = "group-1";
+  request.calling_user = bob;
+  GroupAffiliation document{"group-1", bob, "p-1", {"client-b"}};
+  document.mcdata = true;
+  SipMessage message;
+  message.method = "PUBLISH";
+  message.headers = {{"Event", "presence"}, {"Expires", "4294967295"}};
+  message.parts = {{mcdata::info_mime, mcdata::info_xml(request)},
+                   {"application/pidf+xml", group_affiliation_xml(document)}};
+  fixture.host.allowed_groups = {"group-1"};
+  assert(fixture.service.receive(message, "part").status_code == 200);
+  assert(fixture.host.users.at(bob).groups.contains("group-1") && fixture.host.users.at(bob).peer == "part");
+  assert(events.last("mcdata_peer_affiliation").at("affiliated") == true);
+  // An MCPTT document in an MCData registration: answered (step 6), nothing changed.
+  document.mcdata = false;
+  message.parts.back().body = group_affiliation_xml(document);
+  message.headers.back().value = "0";
+  fixture.host.calls.clear();
+  assert(fixture.service.receive(message, "part").status_code == 200 && fixture.host.calls.empty());
+  // The MCPTT service information is not the MCData one: refused as malformed.
+  McpttInfo mcptt;
+  mcptt.request_uri = "group-1";
+  mcptt.calling_user = bob;
+  message.parts.front() = {mcptt_service.info_mime, mcptt_info_xml(mcptt)};
+  assert(fixture.service.receive(message, "part").status_code == 400);
+}
 } // namespace
 
 //------------------------------------------------------------------------------
@@ -400,5 +450,6 @@ int main() {
   Clause_9_2_2_2_6_Publish();
   RegistrationRefresh();
   Clause_9_2_2_3_3_Receive();
+  Clause_8_3_2_6_McdataPublish();
   std::cout << "peers: all checks passed\n";
 }

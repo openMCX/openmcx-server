@@ -20,7 +20,16 @@ SipResponse DataServer::message(const SipMessage &sip_request) {
   if (asserted.empty() || asserted != sip_request.from_uri || found == users_.end() ||
       found->second.expires <= std::time(nullptr))
     return reject(404, "141 user unknown to the participating function", asserted, "message");
-  auto &user = found->second;
+  return message_from(sip_request, found->second);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clauses 9.2.2.3.1, 9.2.2.4.2, 10.2.4.4.2 and 12.2.3: the MESSAGE of a user: one served here (message), or
+// one a participating peer passed on (split.cpp, peer_originating). A participating function passes the user's
+// communications on to its controlling function once its own checks are done (relay_message); the procedures of the
+// participating function stay here: the discovery of the media storage function (clause 10.2.1.3.4), the control of
+// the message store (clause 21.3.3.2) and the UNDELIVERED notification (clause 12.2.2.1 step 5).
+SipResponse DataServer::message_from(const SipMessage &sip_request, User &user) {
   if (sip_request.request_uri != service_uri_)
     return reject(404, "142 unable to determine the controlling function", user.id, "message");
 
@@ -33,6 +42,7 @@ SipResponse DataServer::message(const SipMessage &sip_request) {
     if (alert_info.alert) {
       if (!alert_info.calling_user.empty() && alert_info.calling_user != user.id)
         return reject(403, "", user.id, "emergency-alert");
+      if (auto relayed = relay_message(sip_request, user, alert_info, mcdata::MessageType{})) return *relayed;
       return emergency_alert(sip_request, user, alert_info);
     }
   }
@@ -53,6 +63,18 @@ SipResponse DataServer::message(const SipMessage &sip_request) {
   auto info = *parsed_info;
   if (!info.calling_user.empty() && info.calling_user != user.id) return reject(403, "", user.id, "message");
   const auto type = mcdata::message_type(signalling->body);
+  // TS 24.282 clauses 9.2.2.2.1 and 10.2.4.2.1: a group request names the client it comes from, checked below for a
+  // combined server and here by a participating one, where the client is bound, before it passes the request on.
+  if (participating_only() &&
+      (info.request_type == "group-sds" || info.request_type == "ad-hoc-group-sds" ||
+       info.request_type == "group-fd") &&
+      info.client_id != user.client)
+    return reject(403, "", user.id, info.request_type.c_str());
+  // TS 24.282 clause 12.2.2.1 step 5: an UNDELIVERED notification stays with the participating function, which holds
+  // the message for re-delivery (notification).
+  if (type != mcdata::MessageType::SdsNotification ||
+      mcdata::decode_sds_notification(signalling->body).type != mcdata::DispositionNotification::Undelivered)
+    if (auto relayed = relay_message(sip_request, user, info, type)) return *relayed;
 
   // TS 24.282 clause 10.2.4.4.2 steps 3 to 5 and clause 12.2 for file distribution over HTTP.
   if (file || type == mcdata::MessageType::FdSignalling || type == mcdata::MessageType::FdNotification) {

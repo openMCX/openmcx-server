@@ -529,7 +529,7 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
     return pre->dialog;
   }
   const auto dialog = sip_.invite_sdp(
-      recipient->sip, leg->sdp, parts,
+      request_target(*recipient), leg->sdp, parts,
       [this, message_id, target, answered, weak = std::weak_ptr<MediaSession>(leg)](const SipResponse &response) {
         if (response.status_code < 200) return;
         if (response.status_code / 100 == 2)
@@ -558,7 +558,7 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
         // TS 24.282 clause 24.4.2.1.1 step 6: the public user identity of the inviting client.
         if (adhoc)
           if (const auto *inviting = by_id(originator)) headers.push_back({"Referred-By", "<" + inviting->sip + ">"});
-        return headers;
+        return request_headers(*recipient, std::move(headers));
       }());
   leg->dialog = dialog;
   media_[dialog] = leg;

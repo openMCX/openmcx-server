@@ -47,6 +47,9 @@ void DataServer::tick() {
   for (const auto &[sip, user] : users_)
     if (user.expires <= std::time(nullptr)) ended.push_back(sip);
   for (const auto &sip : ended) remove_binding(users_.find(sip), "service authorisation ended");
+  // TS 24.282 clause 8.3.2.6: the affiliation changes of the served users to the servers owning the groups.
+  publish_affiliations();
+  peer_registration_.refresh(now);
   if (now - last_save_ < 200) return;
   last_save_ = now;
   save_status();
@@ -102,10 +105,13 @@ void DataServer::file_transfer_timers(std::uint64_t now, unsigned indication) {
 void DataServer::save_status() {
   status_["ready"] = true;
   status_["users"] = Json::object();
-  for (const auto &[sip, user] : users_)
+  for (const auto &[sip, user] : users_) {
     status_["users"][user.id] = {{"client_id", user.client},
                                  {"groups", user.groups},
                                  {"csk_id", user.csk ? Json(user.csk->csb_id) : Json(nullptr)}};
+    if (!user.peer.empty()) status_["users"][user.id]["server"] = user.peer; // served by a participating peer
+  }
+  status_["dialog_relays"] = dialog_relays_.size() / 2;
   // TS 24.282 clause 8.3.2.4: the subscriptions of authorised users to other users' affiliation status.
   status_["affiliation_subscriptions"] = Json::array();
   for (const auto &[sip, user] : users_)
@@ -127,6 +133,17 @@ void DataServer::save_status() {
                                {"integrity", integrity_protection()},
                                {"signed", xml_signed_},
                                {"verified", xml_verified_}};
+  // TS 24.282 clauses 6.5.2.3.2, 6.5.3.3.2 and 6.6.3.3: the protection towards the other MCData servers (SPK).
+  const auto between = between_servers_protection();
+  status_["protection_between_servers"] = {{"enabled", between ? Json(*between) : Json(nullptr)},
+                                           {"peers", peers_.size()},
+                                           {"encrypted", peer_protection_counts_.encrypted},
+                                           {"decrypted", peer_protection_counts_.decrypted},
+                                           {"signed", peer_protection_counts_.signed_bodies},
+                                           {"verified", peer_protection_counts_.verified},
+                                           {"sealed", peer_protection_counts_.sealed},
+                                           {"opened", peer_protection_counts_.opened},
+                                           {"refused", peer_refused_}};
   status_["signalling_protection"] = {{"enabled", protect_signalling()},
                                       {"opened", signalling_opened_},
                                       {"sealed", signalling_sealed_},
@@ -231,6 +248,7 @@ DataServer::DataServer(Json cfg, bool disable_tls)
           {[this](const SipMessage &received) { return incoming(received); },
            [this](std::string_view dialog, SipCallState state, int) {
              if (state == SipCallState::disconnected) {
+               relay_ended(std::string(dialog)); // split.cpp; first: it passes the BYE's Reason on
                media_released(std::string(dialog));
                ipcon_released(std::string(dialog));
              }
@@ -246,7 +264,24 @@ DataServer::DataServer(Json cfg, bool disable_tls)
       core_address_(resolve_ipv4(cfg_.at("trusted_core"))) {
   service_uri_ = cfg_.at("mcdata").at("service_uri").get<std::string>();
   session_service_ = service_uri_;
-  status_ = {{"sip_transport", disable_tls ? "tcp" : "tls"}, {"instance_id", random_id()}, {"role", "mcdata-server"}};
+  // TS 23.282 clause 6.4.3.1.2: the participating and controlling functions together or apart (split.cpp), with the
+  // other MCData servers of the system and the SPKs provisioned with them (configured_peer, as the MCPTT server's;
+  // TS 33.180 clause 5.5).
+  const auto &mcdata = cfg_.at("mcdata");
+  role_ = mcdata.value("role", "both");
+  if (role_ != "both" && role_ != "participating" && role_ != "controlling")
+    throw std::runtime_error("mcdata.role must be both, participating or controlling");
+  const auto servers = mcdata.value("servers", Json::object());
+  for (const auto &[name, entry] : servers.items()) peers_[name] = configured_peer(name, entry, disable_tls);
+  controller_ = mcdata.value("controller", "");
+  if (role_ == "participating" && controller_.empty())
+    throw std::runtime_error("a participating MCData server needs mcdata.controller");
+  if (!controller_.empty() && (!peers_.contains(controller_) || !peers_.at(controller_).controlling))
+    throw std::runtime_error("mcdata.controller is not a configured controlling server");
+  status_ = {{"sip_transport", disable_tls ? "tcp" : "tls"},
+             {"instance_id", random_id()},
+             {"role", "mcdata-server"},
+             {"function", role_}};
 }
 
 //------------------------------------------------------------------------------

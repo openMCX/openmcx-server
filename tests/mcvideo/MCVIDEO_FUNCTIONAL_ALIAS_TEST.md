@@ -27,6 +27,7 @@ Back to the [MCVideo test index](../MCVIDEO_TEST.md). Acceptance: [MCVideo stand
     - As local policy (§20.2.2.3.4 step 5), only the users that may activate the alias may follow it. Others get 403, as does an unknown alias.
   - Every activation, take-over, deactivation or end of service authorisation sends a NOTIFY to the subscriptions it concerns.
     - The publisher's own per-user NOTIFY and the per-alias NOTIFYs carry the PUBLISH's `<p-id-fa>`.
+    - On split servers the serving server's first NOTIFY says `activating` (or `deactivating`); the NOTIFY with the owning server's outcome (§20.2.2.2.7) carries the same `<p-id-fa>`. Over TCP, MV-FA-09 checks both NOTIFYs in a capture at `mcvideo-part-1`.
     - A user whose alias was taken over learns it from its own subscription.
   - Expires 0 fetches the state once. An in-dialog SUBSCRIBE with Expires 0 ends the subscription.
 - **Aliases in calls.** The client presents the alias it chose (`mcvideo-fa use`) in `<functional-alias-URI>` while that alias is active.
@@ -103,7 +104,7 @@ Over debug TCP the wire checks run on the capture at `mcvideo-server` (MV-FA-12 
 | Status values | The per-user status reports `activated` and `take-over-possible`. The `activating` and `deactivating` states, and the `expires` attribute, are not sent: activation is decided at once. An offer stays until the user's next request for that alias |
 | Refresh and expiry | Activations do not expire, so there is no refresh near expiry (§20.2.1.2) and no automatic deactivation by expiry (§20.2.2.3.6). Deactivation by an administrator is not provided |
 | Other users' status | A subscription to another user's aliases (§20.2.2.2.4 step 4) is refused, since there is no policy for it |
-| Separate servers | MV-FA-12 is not run on split servers: the capture at `mcvideo-server` does not see the clients. MV-FA-09 does not check the `<p-id-fa>` there: the serving server's NOTIFY that carries it says `activating`, and the one after the owning server's outcome carries none |
+| Separate servers | MV-FA-12 is not run on split servers: the capture at `mcvideo-server` does not see the clients (a second capture at `mcvideo-part-1` checks only MV-FA-09's NOTIFYs) |
 | Location-based aliases | Activation by location (§20.2.1.4) and `<manual-deactivation-not-allowed-if-location-criteria-met>` are not implemented |
 | Alias-to-alias policy | The lists are per alias, not per user profile entry, and both checks are made at the caller's server (docs/LIMITATIONS.md) |
 | Warning 177 | Not exercised: the client always sends the alias and the groups |

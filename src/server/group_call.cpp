@@ -263,6 +263,7 @@ void McServer::invite_member(const std::shared_ptr<Session> &session, const std:
   if (!current_session(session)) return;
   auto *user = by_id(id);
   if (!user || has_leg(*session, id) || !policy_allows(session->policy, "join_members", id)) return;
+  if (via_non_controlling(*session, id)) return; // invited by its constituent group's non-controlling function
   std::string associated;
   if (!affiliated(id, session->group)) {
     if (session->hierarchy == "group-broadcast") {
@@ -294,7 +295,10 @@ void McServer::invite_member(const std::shared_ptr<Session> &session, const std:
       }
     }
   }
-  if (session->dialogs.size() >= session->policy.value("max_participants", session->members.size())) return;
+  // The leg of the controlling function of a temporary group session at its non-controlling function is no member.
+  if (session->dialogs.size() - (session->non_controlling ? 1 : 0) >=
+      session->policy.value("max_participants", session->members.size()))
+    return;
   if (!user->peer.empty() && !floor_keys(*user) && !session->private_call && !session->adhoc) {
     const auto group = group_profile(session->group);
     if (group.value("protect_media", false) || group.value("protect_floor", false)) {
@@ -316,6 +320,12 @@ void McServer::invite_member(const std::shared_ptr<Session> &session, const std:
   info.associated_group = associated;
   info.calling_group = session->group;
   info.calling_user = session->initiator;
+  // TS 24.379 clause 6.3.4.1.2 steps 6a and 6b: from the non-controlling function, the temporary group in
+  // <mcptt-calling-group-id> and the constituent group in <associated-group-id>.
+  if (!session->nc_temporary.empty()) {
+    info.calling_group = session->nc_temporary;
+    info.associated_group = session->group;
+  }
   const auto profile = group_profile(session->group);
   negotiate_priority(*leg, profile, std::uint8_t{99});
   const auto state = priorities_[session->group];
@@ -436,6 +446,9 @@ void McServer::invite_chat_members(const std::shared_ptr<Session> &session) {
 // required members (clause 6.3.3.3) first, then completes the setup.
 void McServer::fanout(const std::shared_ptr<Session> &session, const std::string &origin) {
   if (!current_session(session)) return;
+  // TS 24.379 clause 10.1.1.4.1.2: the constituent groups controlled elsewhere through their non-controlling
+  // functions, which invite their members.
+  if (session->temporary_group) invite_non_controlling(session);
   auto invitees = session->members;
   const auto required = session->policy.value("required_members", std::vector<std::string>{});
   std::stable_sort(invitees.begin(), invitees.end(), [&](const auto &left, const auto &right) {

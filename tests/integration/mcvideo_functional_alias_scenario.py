@@ -65,12 +65,15 @@ def main():
     sip_on_wire = '--disable-tls' in compose['services']['client-a']['command']
     ids = {role: json.loads((generated / f'{role}.json').read_text())['mcvideo']['user_id'] for role in ROLES}
     # Split servers: mcvideo-part-1 serves client-a and client-c, mcvideo-part-2 client-b and client-d, and
-    # mcvideo-server owns the aliases; the capture on mcvideo-server then sees only the traffic between the servers.
+    # mcvideo-server owns the aliases; the capture on mcvideo-server then sees only the traffic between the servers,
+    # and a second one on mcvideo-part-1 the traffic of client-a and client-c.
     split = (generated / 'mcvideo-part-1.json').exists()
     checks, observations = [], {}
     result = dict(scenario='mcvideo-functional-alias', passed=False, checks=checks, observations=observations)
     capture_file = args.artifacts / 'integration/mcvideo-functional-alias.pcap'
     capture_name = f'{args.project}-mcvideo-functional-alias-capture'
+    serving_file = args.artifacts / 'integration/mcvideo-functional-alias-part-1.pcap'
+    serving_name = f'{args.project}-mcvideo-functional-alias-part-1-capture'
 
     # ------------------------------------------------------------------------------
     def status(role):
@@ -145,21 +148,19 @@ def main():
         return all(status(role).get('mcvideo_call_state') == 'idle' for role in roles)
 
     # ------------------------------------------------------------------------------
-    def start_capture():
-        """Capture the SIP on mcvideo-server's network namespace with tcpdump in a container; return once it listens."""
-        server = subprocess.run(
-            cli + ['ps', '-q', 'mcvideo-server'], check=True, capture_output=True, text=True
-        ).stdout.strip()
-        capture_file.parent.mkdir(parents=True, exist_ok=True)
-        log = capture_file.with_suffix('.log')
-        with open(capture_file, 'wb') as out, open(log, 'wb') as err:
+    def start_capture(service='mcvideo-server', path=capture_file, name=capture_name):
+        """Capture the SIP on a server's network namespace with tcpdump in a container; return once it listens."""
+        server = subprocess.run(cli + ['ps', '-q', service], check=True, capture_output=True, text=True).stdout.strip()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        log = path.with_suffix('.log')
+        with open(path, 'wb') as out, open(log, 'wb') as err:
             subprocess.Popen(
                 [
                     'docker',
                     'run',
                     '--rm',
                     '--name',
-                    capture_name,
+                    name,
                     '--network',
                     f'container:{server}',
                     '--cap-drop',
@@ -243,6 +244,8 @@ def main():
             90,
         )
         start_capture()
+        if split:
+            start_capture('mcvideo-part-1', serving_file, serving_name)
 
         # MV-FA-01 TS 24.281 clause 20.2.1.3 and clause 20.2.2.2.4: client-c follows its own aliases
         # before changing them (clause 20.2.1.1); client-b follows the users of control-room
@@ -499,14 +502,14 @@ def main():
         # on receiving the SIP 300 (Multiple Choices) response).
         fa('client-c', 'activate', patrol_camera, 200, 'MV-FA-09 client-c\'s activation of patrol-car-12-camera is accepted with 200')
         pid = (status('client-c').get('mcvideo_functional_alias_result') or {}).get('p_id_fa')
-        # On split servers the serving server's NOTIFY with the p-id-fa says "activating"; the one after the owning
-        # server's outcome (TS 24.281 clause 20.2.2.2.7) carries none, and the client keeps only the last.
+        # On split servers the serving server's first NOTIFY with the p-id-fa says "activating"; the one with the
+        # owning server's outcome (clause 20.2.2.2.7) carries the same p-id-fa.
+        observations['patrol_camera_p_id_fa'] = pid
         wait(
-            'MV-FA-09 client-c\'s status NOTIFY lists patrol-car-12-camera'
-            + ('' if split else ' with the p-id-fa of its PUBLISH'),
+            'MV-FA-09 client-c\'s status NOTIFY lists patrol-car-12-camera with the p-id-fa of its PUBLISH',
             lambda: (
                 status('client-c').get('mcvideo_functional_aliases') == [patrol_camera]
-                and (split or (status('client-c').get('mcvideo_functional_alias_notified') or {}).get('p_id_fa') == pid)
+                and (status('client-c').get('mcvideo_functional_alias_notified') or {}).get('p_id_fa') == pid
             ),
         )
         command('client-a', f'mcvideo-private-fa {patrol_camera}')
@@ -661,7 +664,28 @@ def main():
         # annex F.1.
         time.sleep(3)
         subprocess.run(['docker', 'stop', '-t', '2', capture_name], capture_output=True)
+        subprocess.run(['docker', 'stop', '-t', '2', serving_name], capture_output=True)
         if sip_on_wire and split:
+            serving = [
+                message
+                for message in capture.split(capture.sip_text(serving_file))
+                if message.startswith('NOTIFY sip:')
+                and re.search(r'<(?:\w+:)?p-id-fa>' + re.escape(pid or '-') + '<', message)
+            ]
+            observations['patrol_camera_p_id_fa_notifies'] = len(serving)
+            check(
+                'MV-FA-09 mcvideo-part-1 notifies client-c of its PUBLISH twice with its p-id-fa: "activating"'
+                ' (clause 20.2.2.2.5 step 2c), then "activated" after mcvideo-server\'s outcome (clause 20.2.2.2.7)',
+                any(
+                    re.search(r'functionalAliasID="' + re.escape(patrol_camera) + r'" status="activating"', message)
+                    for message in serving
+                )
+                and any(
+                    re.search(r'functionalAliasID="' + re.escape(patrol_camera) + r'" status="activated"', message)
+                    for message in serving
+                ),
+                len(serving),
+            )
             sip = sip_text()
             subscribes = [message for message in capture.split(sip) if message.startswith('SUBSCRIBE sip:')]
             relayed = [
@@ -816,6 +840,7 @@ def main():
         result['error'] = str(error)
     finally:
         subprocess.run(['docker', 'stop', '-t', '2', capture_name], capture_output=True)
+        subprocess.run(['docker', 'stop', '-t', '2', serving_name], capture_output=True)
     output = args.artifacts / 'integration/mcvideo-functional-alias-results.json'
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, indent=2) + '\n')

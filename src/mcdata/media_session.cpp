@@ -238,7 +238,15 @@ SipResponse DataServer::media_invite(const SipMessage &request) {
   if (asserted.empty() || asserted != request.from_uri || found == users_.end() ||
       found->second.expires <= std::time(nullptr))
     return reject(404, "141 user unknown to the participating function", asserted, "media-sds");
-  auto &user = found->second;
+  return media_invite_from(request, found->second);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clauses 9.2.3.3.3, 9.2.3.4.3, 10.2.5.3.3, 10.2.5.4.3 and 20.3.1: the initial INVITE of a user served here
+// (media_invite) or passed on by a participating peer (split.cpp, peer_originating). A participating function passes
+// it on to its controlling function (relay_invite); a pre-established session stays with it (clause 18.3.2.2).
+SipResponse DataServer::media_invite_from(const SipMessage &request, User &user) {
+  SipResponse response;
   const BodyPart *sdp = nullptr, *info_part = nullptr, *resources = nullptr;
   for (const auto &part : request.parts) {
     if (part.content_type.starts_with("application/sdp"))
@@ -253,6 +261,7 @@ SipResponse DataServer::media_invite(const SipMessage &request) {
   // TS 24.282 clause 18.3.2.2: a "SIP INVITE request for establishing a pre-established session" (clause 18.3.2.1
   // step 9: <pre-established-session-ind> "true").
   if (info.pre_established_session == true) return pre_session_invite(request, user, *sdp);
+  if (participating_only()) return relay_invite(request, user, info);
   if (info.request_type == "one-to-one-ipconn") return ipcon_invite(request, user, info, *sdp, resources);
   MediaInvite invite;
   if (auto refused = media_invite_kind(user, info, *sdp, invite)) return *refused;

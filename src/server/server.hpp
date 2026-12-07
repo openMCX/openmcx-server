@@ -31,6 +31,7 @@
 #include "mcx/mbms_usage.hpp"
 #include "mcx/media.hpp"
 #include "mcx/multicast.hpp"
+#include "mcx/non_controlling.hpp"
 #include "mcx/pre_established.hpp"
 #include "mcx/priority_receipt.hpp"
 #include "mcx/refer.hpp"
@@ -245,6 +246,16 @@ protected:
     // given its final SIP response (floor_initialising_check). temporary_group: the call is a temporary group session
     // (its floor control messages carry the Floor Indicator bit H, TS 24.380 clause 8.2.3.15).
     bool floor_initialising = false, temporary_group = false;
+    // TS 24.379 clauses 10.1.1.5.2.2 and 10.1.1.5.2.3, TS 24.380 clause 6.5: this server acts as the non-controlling
+    // MCPTT function of the group in the temporary group session nc_temporary, whose controlling function is reached
+    // over the leg nc_link: the floor control server interface (non_controlling) relays the floor control of the
+    // group's clients, and the arbitrator is not used. nc_merged: the group's call was ongoing and was joined to the
+    // temporary group session (clause 10.1.1.5.2.3); it is split again when that session ends (clause 10.1.1.5.2.4).
+    // nc_speaker: the current speaker, sent in a SIP INFO request once the ACK arrives (clause 10.1.1.5.2.3 step 9).
+    std::unique_ptr<NonControllingFloor> non_controlling;
+    std::string nc_temporary, nc_link;
+    bool nc_merged = false;
+    std::optional<FloorRequestBody> nc_speaker;
   };
 
   //------------------------------------------------------------------------------
@@ -269,6 +280,18 @@ protected:
     // TS 24.380 clause 6.3.4.8.1: the constituent group of a temporary group session this leg's invitation was sent
     // for while the call was in 'G: Initialising'; its final SIP response is awaited there.
     std::string constituent;
+    // TS 24.379 clauses 10.1.1.4.1.2 and 10.1.1.5: a leg between two MCPTT functions of a temporary group session. At
+    // the controlling function, the leg to a constituent group's non-controlling function (user: the constituent
+    // group's ID, its floor participant in the arbitration); at the non-controlling function, the leg from the
+    // controlling function (user: the temporary group's ID). link_talker and link_track (controlling function): the
+    // user behind the non-controlling function who last asked for the floor and the Track Info of that request,
+    // returned with the arbitration's answer (TS 24.380 clauses 6.3.4.8.4 step 1c i and 6.5.4.6).
+    // awaiting_floor_info: its 200 (OK) said "floor-taken", and the SIP INFO with the floor request is awaited
+    // (TS 24.379 clause 10.1.1.4.1.2, 2xx step 3).
+    bool function_link = false, awaiting_floor_info = false;
+    std::string link_peer; // the other function's server (peers_), for its SDP address
+    std::string link_talker;
+    std::optional<TrackInfo> link_track;
     // This server answered the user's INVITE with a 2xx and waits for its ACK: the user, which offered, is ready to
     // receive media (RFC 3264 section 5.1), and this server, having sent its answer, may send it media at once
     // (section 6.1). The leg receives the call's media from then on; it takes part in it once confirmed (active).
@@ -414,6 +437,8 @@ protected:
     // session stays.
     if (const auto found = legs_.find(std::string(dialog)); found != legs_.end() && !found->second->pre_session.empty())
       return pre_session_end_call(found->second);
+    // The same for the client side of a call relayed over a pre-established session (pre_session_split.cpp).
+    if (pre_session_relay_bye(dialog)) return;
     sip_.bye(dialog, std::move(handler), headers, parts);
   }
 
@@ -462,8 +487,9 @@ protected:
   std::map<std::string, AliasSubscription> alias_subscriptions_;
 
   // Split servers (TS 24.379 clause 9A.2.2.2.2): the functional alias information entries of each served user whose
-  // aliases another server owns: user -> alias -> status ("activating", "activated", "deactivating"), the client's
-  // p-id-fa, the take-over request and the current p-id-fa of the status change passed on (clause 9A.2.2.2.6 step 7).
+  // aliases another server owns: user -> alias -> status ("activating", "activated", "deactivating"), the p-id-fa of
+  // the client's PUBLISH that set it (clause 9A.2.2.2.2 item 4; empty for a change of the server's own), the take-over
+  // request and the current p-id-fa of the status change passed on (clause 9A.2.2.2.6 step 7).
   struct ServedAlias {
     std::string status, publish_id, onward_id;
     bool take_over = false;
@@ -568,6 +594,15 @@ protected:
     // (TS 24.379 clause 11.1.6.4.3, TS 24.281 clause 15.4.3); what waits for its release.
     bool ambient_party = false, ambient_releasing = false, client_released = false;
     std::vector<std::function<void()>> after_release;
+    // TS 24.379 clauses 10.1.1.3.1.2, 11.1.1.3.1.2 and 6.3.2.2.5.3 / 6.3.2.2.6.3 with separate controlling servers: the
+    // client side of the relay is the served user's pre-established session (the dialog of PreSession), not a SIP
+    // dialog: client_dialog is a local name, the relay holds the session's speech and control sockets while the call
+    // is over it (pre_session_split.cpp), and the call is set up and released by the media plane call control of
+    // TS 24.380 clause 9.3.2 (Connect, Disconnect). Empty for a call on demand.
+    std::string pre_session;
+    // The header fields of the BYE to the controlling function when the relay ends: the Reason of the client's REFER
+    // "BYE" over the session (TS 24.379 clause 6.3.2.1.7, the release of an ad hoc group call, clause 17.3.3.2.1).
+    std::vector<SipHeader> bye_headers;
   };
 
   std::map<std::string, std::shared_ptr<Relay>> relays_; // by either dialog
@@ -1112,6 +1147,37 @@ protected:
   // its free pre-established session; false when it has none (or the call needs what is not implemented here).
   bool pre_session_invite_member(const std::shared_ptr<Session> &session, const std::shared_ptr<Leg> &leg,
                                  const User &user, const McpttInfo &info);
+
+  // ---- Calls over a pre-established session with separate controlling servers (pre_session_split.cpp) ----
+  // The session whose REFER's INVITE is being relayed to the controlling function (pre_session_dispatch): the relay
+  // relay_outgoing makes for it takes the session's media (pre_session_relay_bind).
+  std::shared_ptr<PreSession> pre_session_relaying_;
+  void pre_session_relay_bind(const std::shared_ptr<PreSession> &session, const std::shared_ptr<Relay> &relay);
+  // The relay of the call over the session, or null.
+  std::shared_ptr<Relay> pre_session_relay(const PreSession &session) const;
+  // TS 24.380 clauses 9.3.2.4.10 and 9.3.2.4.11: the controlling function's answer relayed to the client as Connect or
+  // Disconnect; `answer` as relay_answer passes it on, `response` as received.
+  void pre_session_relay_answered(const std::shared_ptr<Relay> &relay, const SipResponse &response,
+                                  const SipResponse &answer);
+  // TS 24.380 clause 9.3.2.4.5: bye() of the client side of a relay over a session: Disconnect; true when dialog is
+  // such a side.
+  bool pre_session_relay_bye(std::string_view dialog);
+  // TS 24.379 clauses 6.3.2.2.5.3 and 6.3.2.2.6.3: a call the controlling function offers to a served user with a free
+  // session goes over it; false when it goes on demand (Replaces added to headers where the clauses ask for it).
+  bool pre_session_relay_incoming(const std::shared_ptr<Relay> &relay, const User &user, const McpttInfo &info,
+                                  std::vector<SipHeader> &headers, const std::vector<BodyPart> &parts,
+                                  const std::string &contact);
+  // TS 24.379 clauses 6.3.2.1.9 and 10.1.1.3.6: an in-dialog request of the controlling function for the client of a
+  // relay over a session (a re-INVITE, INFO or MESSAGE) goes in the session's dialog.
+  SipResponse pre_session_relay_request(const SipMessage &message, const std::shared_ptr<Relay> &relay);
+  // TS 24.379 clauses 10.1.1.3.1.3 and 11.1.1.3.1.3: the client's re-INVITE for the call relayed over its session.
+  void pre_session_relay_reinvite(const SipMessage &message, const std::shared_ptr<PreSession> &session,
+                                  const std::shared_ptr<Relay> &relay, SipResponse &response);
+  // TS 24.380 clause 4.1.2.1: a pre-established session call control message from the client on a relay's control
+  // socket (an Acknowledge) goes to the session's state machine; true when the datagram is one.
+  bool pre_session_relay_control(const Relay &relay, std::span<const std::uint8_t> bytes, bool clear);
+  // RFC 8445 section 7.3: STUN on a relay's socket over a session goes to the session's ICE agent.
+  bool pre_session_relay_stun(const Relay &relay, RelayStream stream, const Datagram &datagram);
 
   // ---- Group calls (group_call.cpp): TS 24.379 clause 10.1 ----
 
@@ -2219,6 +2285,36 @@ protected:
   void initial_floor_state(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session);
   // TS 24.380 clause 6.3.4.8.4: a temporary group session leaves 'G: Initialising' once all final responses are in.
   void floor_initialising_check(const std::shared_ptr<Session> &session);
+
+  // ---- Temporary group sessions through non-controlling functions (non_controlling.cpp) ----
+  // TS 24.379 clause 10.1.1.4.1.2: whether the controlling function of a temporary group session reaches the user
+  // through the non-controlling function of a constituent group controlled elsewhere, and the INVITE to that function.
+  bool via_non_controlling(const Session &session, const std::string &id);
+  void invite_non_controlling(const std::shared_ptr<Session> &session);
+  // TS 24.379 clause 10.1.1.4.1.2: a SIP INFO request with a floor request from a non-controlling function.
+  SipResponse link_info(const SipMessage &message, const std::shared_ptr<Leg> &leg);
+  // TS 24.379 clauses 10.1.1.5.2.2 and 10.1.1.5.2.3: the "SIP INVITE request for non-controlling MCPTT function of an
+  // MCPTT group" from the controlling function of a temporary group.
+  bool non_controlling_request(const SipMessage &message, const std::string &peer, SipResponse &response);
+  SipResponse non_controlling_invite(const SipMessage &message, const std::string &peer, const McpttInfo &info);
+  // The leg between the functions confirmed (ACK or 2xx), or gone (TS 24.379 clause 10.1.1.5.2.4).
+  void link_confirmed(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session);
+  void link_gone(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session);
+  // TS 24.380 clause 6.5.5.2.2: a client of the group joins the non-controlling function's floor participant
+  // interfaces and is told the last floor state the controlling function gave.
+  void non_controlling_joined(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session);
+  // TS 24.380 clauses 6.5.4 and 6.5.5: a floor control message at the non-controlling function, from a client
+  // (from_client) or from the controlling function; the relayed messages are sent on.
+  void non_controlling_floor(Leg &leg, const FloorPacket &packet);
+  void non_controlling_output(const Session &session, NonControllingFloor::Output output);
+  // TS 24.380 clauses 6.5.4.12 and 6.5.4.13: RTP media at the non-controlling function.
+  void non_controlling_audio(Leg &leg, const Datagram &datagram);
+  // A floor control message sent on the leg as it is, with the server's SSRC of the leg (TS 24.380 clause 4.3.3.1).
+  void send_floor_packet(Leg &leg, FloorPacket packet);
+  // TS 24.380 clause 8.2.3.6: the identity a Floor Taken names for a participant of the arbitration: the user behind
+  // a non-controlling function for its leg.
+  std::string floor_party(const Session &session, const std::string &participant) const;
+  void validate_link_media(const Leg &leg, const MediaDescription &media, bool uncontrolled_allowed) const;
   // TS 24.379 clause 6.3.8.1: a disconnected leg leaves its call.
   void leg_disconnected(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session, int code,
                         bool ended_here);

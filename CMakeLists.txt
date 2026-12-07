@@ -61,14 +61,14 @@ target_link_libraries(mcx_keying PUBLIC mcx_dependencies)
 target_compile_options(mcx_keying PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(mcx-keytool src/keytool/keytool.cpp)
 target_link_libraries(mcx-keytool PRIVATE mcx_keying)
-add_library(mcx_core src/media/floor.cpp src/media/mbms.cpp src/media/pre_established.cpp src/media/media.cpp src/media/video.cpp src/media/transmission.cpp src/protocol/affiliation.cpp src/protocol/bodies.cpp src/protocol/conference.cpp src/protocol/functional_alias.cpp src/protocol/group_dynamic_data.cpp src/protocol/mbms_usage.cpp src/protocol/location.cpp src/protocol/profiles.cpp src/protocol/reginfo.cpp src/protocol/resource_lists.cpp src/protocol/refer.cpp src/protocol/ice_sdp.cpp src/protocol/sdp.cpp src/protocol/service_info.cpp src/protocol/xml_support.cpp src/protocol/mcdata.cpp src/media/msrp.cpp src/media/ipconn.cpp src/security/http.cpp src/security/crl.cpp src/security/security.cpp src/security/xml_security.cpp src/security/c14n11.cpp src/security/transport_keys.cpp src/security/kms_xml_signature.cpp src/location/location.cpp src/location/seal_location.cpp)
+add_library(mcx_core src/media/floor.cpp src/media/non_controlling.cpp src/media/mbms.cpp src/media/pre_established.cpp src/media/media.cpp src/media/video.cpp src/media/transmission.cpp src/protocol/affiliation.cpp src/protocol/bodies.cpp src/protocol/conference.cpp src/protocol/functional_alias.cpp src/protocol/group_dynamic_data.cpp src/protocol/mbms_usage.cpp src/protocol/location.cpp src/protocol/profiles.cpp src/protocol/reginfo.cpp src/protocol/resource_lists.cpp src/protocol/refer.cpp src/protocol/ice_sdp.cpp src/protocol/sdp.cpp src/protocol/service_info.cpp src/protocol/xml_support.cpp src/protocol/mcdata.cpp src/media/msrp.cpp src/media/ipconn.cpp src/security/http.cpp src/security/crl.cpp src/security/security.cpp src/security/xml_security.cpp src/security/c14n11.cpp src/security/transport_keys.cpp src/security/kms_xml_signature.cpp src/location/location.cpp src/location/seal_location.cpp)
 target_link_libraries(mcx_core PUBLIC mcx_dependencies PkgConfig::OPENH264)
 # TS 33.180 annex D: the KMS documents sign, verify and unwrap with the transport keys of mcx_core.
 target_link_libraries(mcx_keying PUBLIC mcx_core)
 target_link_libraries(mcx-keytool PRIVATE mcx_core)
 target_compile_options(mcx_core PRIVATE -Wall -Wextra -Wpedantic)
 if(BUILD_TESTING)
-    foreach(component floor pre_established refer ice_sdp media video transmission protocol mcdata msrp ipconn http http_crl security protected_call private_call adhoc_call xml_security transport_keys location warning seal_location srtcp_index floor_rekey group_dynamic_data priority_receipt remote_floor)
+    foreach(component floor pre_established refer ice_sdp media video transmission protocol mcdata msrp ipconn http http_crl security protected_call private_call adhoc_call xml_security transport_keys location warning seal_location srtcp_index floor_rekey group_dynamic_data priority_receipt remote_floor non_controlling)
         add_executable(test_${component} tests/test_${component}.cpp)
         target_link_libraries(test_${component} PRIVATE mcx_core)
         add_test(NAME ${component} COMMAND test_${component})
@@ -207,6 +207,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
         src/server/parts/alias_registry.cpp
         src/server/parts/common_services.cpp
         src/server/parts/location_service.cpp
+        src/server/parts/peer_protection.cpp
         src/server/parts/peer_registration.cpp
         src/server/parts/peers.cpp
         src/server/parts/program.cpp
@@ -232,12 +233,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
         src/server/group_documents.cpp
         src/server/group_dynamic_data.cpp
         src/server/pre_session.cpp
+        src/server/pre_session_split.cpp
         src/server/split.cpp
         src/server/split_relay.cpp
         src/server/location.cpp
         src/server/media.cpp
         src/server/multicast.cpp
         src/server/mbms.cpp
+        src/server/non_controlling.cpp
         src/server/notices.cpp
         src/server/policy.cpp
         src/server/priority.cpp
@@ -302,7 +305,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
         src/mcdata/sds.cpp
         src/mcdata/service_parts.cpp
         src/mcdata/settings_subscription.cpp
-        src/mcdata/sip_dispatch.cpp)
+        src/mcdata/sip_dispatch.cpp
+        src/mcdata/split.cpp)
     target_link_libraries(openmcx-mcdata-server PRIVATE mcx_service_parts)
     target_compile_options(openmcx-mcdata-server PRIVATE -Wall -Wextra -Wpedantic)
     set_target_properties(openmcx-mcdata-server PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
@@ -319,7 +323,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
         # reSIProcate looks for TLS certificates in $HOME/.sipCerts and logs when it is missing.
         set_tests_properties(sip_tls sip_tcp PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE ENVIRONMENT "HOME=${CMAKE_CURRENT_BINARY_DIR}")
         # The service profiles (include/mcx/service.hpp) and the service parts (src/server/parts).
-        foreach(component service location_service peers alias_registry served_users settings_subscriptions affiliation_subscriptions runtime_parts service_config_client)
+        foreach(component service location_service peers peer_protection alias_registry served_users settings_subscriptions affiliation_subscriptions runtime_parts service_config_client)
             add_executable(test_${component} tests/test_${component}.cpp)
             target_link_libraries(test_${component} PRIVATE mcx_service_parts)
             add_test(NAME ${component} COMMAND test_${component})

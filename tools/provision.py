@@ -15,7 +15,7 @@ user is provisioned for IMS AKA ("auth": "aka"), the configuration of the P-CSCF
 
 Lab provisioning only: the identities follow TS 23.280 clause 8.1, the public service identities
 TS 24.282 clause 4.2.1 and TS 24.281 clause 4.2, the MCData configuration TS 24.484 clauses 10.3
-and 10.4, the MCPTT UE (instance ID) of every client TS 24.484 clause 8.2.1A, the MCVideo server roles (participating, controlling) TS 24.281 clause 6.3.
+and 10.4, the MCPTT UE (instance ID) of every client TS 24.484 clause 8.2.1A, the MCVideo server roles (participating, controlling) TS 24.281 clause 6.3, the MCData server roles TS 23.282 clause 6.4.3.1.2.
 
 Specifications: TS 23.280 V19.10.1, TS 24.281 V19.6.0, TS 24.282 V19.7.0, TS 24.482 V19.1.0,
 TS 24.484 V19.6.0, TS 29.228 V19.2.0, TS 33.203 V19.1.0, TS 33.180 V19.4.0 (all Rel-19); TS 33.210;
@@ -73,7 +73,8 @@ INSERT INTO version(table_name,table_version) VALUES ('presentity',5),('active_w
 def mcptt_servers(source, key="servers", prefix="mcptt", default="mcptt-server"):
     """MCPTT servers by name, in order: {"role": both|participating|controlling,
     "users": client roles served}. Without "servers", one combined mcptt-server.
-    The MCVideo servers are listed the same way under "mcvideo_servers"."""
+    The MCVideo servers are listed the same way under "mcvideo_servers", the MCData servers
+    under "mcdata_servers" (TS 23.282 clause 6.4.3.1.2)."""
     entries = source.get(key) or [{"name": default, "role": "both"}]
     servers = {}
     for entry in entries:
@@ -127,12 +128,12 @@ def server_roles(servers, name, service):
 
 
 # ------------------------------------------------------------------------------
-def service_servers(mcdata_user, mcvideo_user, video_servers=("mcvideo-server",)):
+def service_servers(mcdata_user, mcvideo_user, video_servers=("mcvideo-server",), data_servers=("mcdata-server",)):
     """The servers of the MC services other than MCPTT, each with its PSI user:
     MCData (TS 24.282) and MCVideo (TS 24.281, the openmcx-mcvideo-server executable with
-    the MCVideo profile), every MCVideo server asserting the MCVideo PSI. A lab without
-    mcvideo-server simply never matches it."""
-    return [("mcdata-server", mcdata_user)] + [(name, mcvideo_user) for name in video_servers]
+    the MCVideo profile), every MCVideo server asserting the MCVideo PSI and every MCData
+    server the MCData PSI. A lab without mcvideo-server simply never matches it."""
+    return [(name, mcdata_user) for name in data_servers] + [(name, mcvideo_user) for name in video_servers]
 
 
 # ------------------------------------------------------------------------------
@@ -161,26 +162,26 @@ def as_routes(servers, service_user, others):
 
 
 # ------------------------------------------------------------------------------
-def service_as_routes(others, video_servers=None, users_by_role=None):
+def service_as_routes(others, video_servers=None, users_by_role=None, data_servers=None):
     """Kamailio lines sending a request for a PSI in others to its server. With
     several MCVideo servers, a user's request for the MCVideo PSI goes to the
-    participating MCVideo server serving that user (TS 24.281 clause 6.3.2)."""
-    video_servers = video_servers or {}
-    serving = [
-        server_name for server_name, video_server in video_servers.items() if video_server["role"] != "controlling"
-    ]
+    participating MCVideo server serving that user (TS 24.281 clause 6.3.2); with
+    several MCData servers likewise for the MCData PSI (TS 24.282 clause 6.3.1)."""
+    split = {**(video_servers or {}), **(data_servers or {})}
     lines = []
     for debug, port, transport in ((True, 5060, "tcp"), (False, 5061, "tls")):
         lines.append("#!ifdef SIP_DEBUG_NO_TLS" if debug else "#!else")
         done = set()
         for name, user in others:
-            if name in video_servers:
+            if name in split:
                 if user in done:
                     continue
                 done.add(user)
+                family = video_servers if name in (video_servers or {}) else data_servers
+                serving = [server_name for server_name, server in family.items() if server["role"] != "controlling"]
                 if len(serving) > 1:
                     for server in serving:
-                        for role in video_servers[server]["users"]:
+                        for role in family[server]["users"]:
                             lines.append(
                                 f'    if ($rU == "{user}" && $fU == "{users_by_role[role]}") {{ $du = "sip:{server}:{port};transport={transport}"; $var(service_as) = 1; return; }}'
                             )
@@ -212,6 +213,65 @@ def participating_routes(servers, users_by_role):
 
 
 # ------------------------------------------------------------------------------
+def save_mcdata_server(save, name, servers, mcdata_service, service, endpoints, site, message_store, content_server):
+    """The configuration of one MCData server: combined, or participating or controlling with its peers
+    (TS 23.282 clause 6.4.3.1.2)."""
+    save(
+        f"{name}.json",
+        {
+            "sip": {
+                "listen": "0.0.0.0",
+                "advertise": name,
+                "port": 5061,
+                "core_uri": "sip:sip-core:5061;transport=tls",
+                "identity": mcdata_service,
+                "username": "",
+                "password": "",
+            },
+            "tls": {
+                "ca_file": "/config/tls/ca.crt",
+                "cert_file": f"/config/tls/{name}.crt",
+                "key_file": f"/config/tls/{name}.key",
+            },
+            "control_fifo": "/run/mcx/control",
+            "status_file": f"/artifacts/{name}/status.json",
+            "trusted_core": "sip-core",
+            "common": {
+                **{function: endpoints[function] for function in ("idms", "gms", "cms")},
+                "client_id": site["server_client_id"],
+                "secret": site["server_secret"],
+            },
+            "mcdata": {
+                "service_uri": mcdata_service,
+                # TS 24.484 clause 6.3.13.2.3 a) 1): the PSI of the CMS, whose SIP front the MCPTT server is.
+                "cms_psi": service,
+                "max_payload_size_sds_cplane_bytes": 1000,
+                "max_data_size_sds_bytes": 4000,
+                "max_data_size_fd_bytes": 4000,
+                "adhoc": {"allow": True, "max_participants": 8, "lifetime_ms": 1800000},
+                "redelivery": {"tdp1_ms": 60000, "max_attempts": 3, "retention_ms": 600000, "max_held": 1000},
+                "aggregation": {"enabled": True, "tdc1_ms": 5000, "max_per_message": 50},
+                "fd": {
+                    "content_server": endpoints["content"],
+                    "content_server_internal": content_server,
+                    "max_data_size_auto_recv_bytes": 0,
+                    "max_file_availability_ms": 600000,
+                    "default_file_availability_ms": 120000,
+                    "intent_before_release_ms": 0,
+                    "tdc3_ms": 15000,
+                    "extension_ms": 120000,
+                },
+                "media": {"session_ms": 30000, "idle_ms": 300000},
+                "msgstore": {"uri": message_store, "store": "mcdata"},
+                # TS 23.282 clause 6.4.3.1.2: the role of this MCData server and its peers (none when combined).
+                **server_roles(servers, name, mcdata_service),
+            },
+        },
+    )
+    (ROOT / "artifacts" / name).mkdir(parents=True, exist_ok=True)
+
+
+# ------------------------------------------------------------------------------
 def positive_days(text):
     """--certificate-days: a whole number of days, at least 1."""
     days = int(text)
@@ -240,6 +300,7 @@ def main():
     mcvideo_user = source.get("mcvideo_user", "mcvideo")
     servers = mcptt_servers(source)
     video_servers = mcptt_servers(source, "mcvideo_servers", "mcvideo", "mcvideo-server")
+    data_servers = mcptt_servers(source, "mcdata_servers", "mcdata", "mcdata-server")
     for value in [domain, source["service_user"], source["group_user"], mcdata_user, mcvideo_user] + [
         source_user[field] for source_user in source["users"] for field in ("role", "username", "mcptt_user")
     ]:
@@ -319,7 +380,7 @@ def main():
         [
             "sip-core",
             *servers,
-            "mcdata-server",
+            *data_servers,
             *video_servers,
             "mcx-user-db",
             "http-proxy",
@@ -585,57 +646,9 @@ TLS_Cred = "/config/tls/{role}.crt", "/config/tls/{role}.key";
 TLS_CA = "/config/tls/ca.crt";
 {connect}''',
         )
-    save(
-        "mcdata-server.json",
-        {
-            "sip": {
-                "listen": "0.0.0.0",
-                "advertise": "mcdata-server",
-                "port": 5061,
-                "core_uri": "sip:sip-core:5061;transport=tls",
-                "identity": mcdata_service,
-                "username": "",
-                "password": "",
-            },
-            "tls": {
-                "ca_file": "/config/tls/ca.crt",
-                "cert_file": "/config/tls/mcdata-server.crt",
-                "key_file": "/config/tls/mcdata-server.key",
-            },
-            "control_fifo": "/run/mcx/control",
-            "status_file": "/artifacts/mcdata-server/status.json",
-            "trusted_core": "sip-core",
-            "common": {
-                **{function: endpoints[function] for function in ("idms", "gms", "cms")},
-                "client_id": site["server_client_id"],
-                "secret": site["server_secret"],
-            },
-            "mcdata": {
-                "service_uri": mcdata_service,
-                # TS 24.484 clause 6.3.13.2.3 a) 1): the PSI of the CMS, whose SIP front the MCPTT server is.
-                "cms_psi": service,
-                "max_payload_size_sds_cplane_bytes": 1000,
-                "max_data_size_sds_bytes": 4000,
-                "max_data_size_fd_bytes": 4000,
-                "adhoc": {"allow": True, "max_participants": 8, "lifetime_ms": 1800000},
-                "redelivery": {"tdp1_ms": 60000, "max_attempts": 3, "retention_ms": 600000, "max_held": 1000},
-                "aggregation": {"enabled": True, "tdc1_ms": 5000, "max_per_message": 50},
-                "fd": {
-                    "content_server": endpoints["content"],
-                    "content_server_internal": content_server,
-                    "max_data_size_auto_recv_bytes": 0,
-                    "max_file_availability_ms": 600000,
-                    "default_file_availability_ms": 120000,
-                    "intent_before_release_ms": 0,
-                    "tdc3_ms": 15000,
-                    "extension_ms": 120000,
-                },
-                "media": {"session_ms": 30000, "idle_ms": 300000},
-                "msgstore": {"uri": message_store, "store": "mcdata"},
-            },
-        },
-    )
-    (ROOT / "artifacts" / "mcdata-server").mkdir(parents=True, exist_ok=True)
+    for data_server in data_servers:
+        save_mcdata_server(save, data_server, data_servers, mcdata_service, service, endpoints, site, message_store,
+                           content_server)
     for role in [*servers] + [source_user["role"] for source_user in source["users"]]:
         cfg = {
             "sip": {
@@ -847,7 +860,7 @@ TLS_CA = "/config/tls/ca.crt";
     (out / "sip-db.sql").chmod(0o644)
     template = (ROOT / "docker/kamailio.cfg").read_text()
     users_by_role = {entry["role"]: entry["username"] for entry in source["users"]}
-    others = service_servers(mcdata_user, mcvideo_user, list(video_servers))
+    others = service_servers(mcdata_user, mcvideo_user, list(video_servers), list(data_servers))
     # TS 24.229 clauses 5.2.3 and 5.4.2.1: the IOI "that identifies the sending network" in the P-Charging-Vector of the
     # reg event dialogs; its form is the operator's (RFC 7315 gen-value): "charging": {"ioi": ...}, the domain by default
     # (maintainer 2026-11-01).
@@ -861,7 +874,7 @@ TLS_CA = "/config/tls/ca.crt";
         "@MCVIDEO_USER@": mcvideo_user,
         "@DB_PASSWORD@": dbpassword,
         "@AS_ROUTES@": as_routes(servers, source["service_user"], others),
-        "@SERVICE_AS_ROUTES@": service_as_routes(others, video_servers, users_by_role),
+        "@SERVICE_AS_ROUTES@": service_as_routes(others, video_servers, users_by_role, data_servers),
         "@PARTICIPATING_ROUTES@": participating_routes(servers, users_by_role),
     }.items():
         template = template.replace(old, new)

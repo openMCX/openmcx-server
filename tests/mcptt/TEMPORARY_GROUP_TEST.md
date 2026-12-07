@@ -17,6 +17,7 @@ Back to the [MCPTT test index](../MCPTT_TEST.md).
   - each function tells the affiliated members of its own constituent groups with the regroup notice of §16.2.4.1.
 - **Calls.** A call on the temporary group is a group regroup call (§10.1.2.4.1 steps 5 and 6b). Its members are those of the constituent groups, and its configuration comes from the temporary group's own document. A document typed chat carries a chat group call.
 - **Floor control** (TS 24.380 V19.2.0 §6.3.4.8). The call is a temporary group session: its floor control is in 'G: Initialising' until the initiator's leg is active and every invitation the server sent for a constituent group's members has a final response. Then the initiator's implicit floor request is granted, or the floor goes idle. Every floor control message of the call carries the Floor Indicator bit H (§8.2.3.15). In the lab client-a's T101 is 2 s, so that its implicit floor request outlasts the wait.
+- **Non-controlling functions** (TS 24.379 §10.1.1.4.1.2, §10.1.1.5; TS 24.380 §6.5). A constituent group controlled by another MCPTT server is reached through that server: the controlling function of the temporary group sends it one INVITE (`<mcptt-request-uri>` the constituent group, `<mcptt-calling-group-id>` the temporary group, Recv-Info `g.3gpp.mcptt-floor-request`) and invites none of that group's members itself. The other server is the group's non-controlling function: without a call of the group in progress it starts one for the temporary group session, inviting the group's affiliated members with `<associated-group-id>` the group (§10.1.1.5.2.2); with one in progress it joins it, answering at once with `<floor-state>` and reporting the current speaker in a SIP INFO request with an `application/vnd.3gpp.mcptt-floor-request+xml` body (§10.1.1.5.2.3, §6.3.4.1.3), which the controlling function caches in 'G: Initialising'. It then relays its clients' floor control messages with a Track Info field and their media. When the temporary group ends, a joined call goes on with its own floor control (TS 24.380 §6.5.4.16), and a call started for it is released.
 - **Keys.** A protected temporary group is keyed by the GMS that formed it, with the constituent groups' members as its members (TS 33.180 §5.7).
 - **Tear down** (§6.3.15). The requester or a manager sends `DELETE` of the temporary group's document. The GMS removes each constituent group's `<on-network-regrouped>` and then the document. The servers end any call on the temporary group, tell the members and free the constituent groups.
 
@@ -49,6 +50,14 @@ with client-c and client-d. Client-a may form temporary groups; client-b may not
 tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =regroup
 ```
 
+`temporary_group_merge_scenario.py` runs in the `temporary-group-merge` lab (`--regroup --temporary-merge`), and in
+`temporary-group-merge-split` with separate participating servers. `--temporary-merge` adds `mcptt-south`, a second
+controlling server that controls `operations-south`; `mcptt-server` controls north and the temporary groups.
+
+```bash
+tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =temporary-group-merge --transport both
+```
+
 ## Checks
 
 | ID | Scenario | What is checked |
@@ -61,6 +70,10 @@ tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =re
 | TG-06 | Tear down by client-b, then by client-a | Client-b is refused; client-a is answered 200; the call is released, every member is told, and both groups are free |
 | TG-07 | A call on north afterwards | Answered |
 | TG-08 | A chat temporary group | Alice's chat call is accepted, and client-c joins the same session from south; tear down frees both groups |
+| TM-01 | `temporary-group-merge` lab: the four clients log on | Each is affiliated to its own constituent group (south at mcptt-south) |
+| TM-02 | A temporary group of north and south; alice calls it, then carol and alice talk | mcptt-server sends one INVITE for south to mcptt-south and invites no member of south; mcptt-south starts a call of south for it (§10.1.1.5.2.2) and all four are in the call. Carol's Floor Request reaches the floor control server through mcptt-south, which holds the floor for south with carol as talker; her speech reaches alice, bob and dave, and alice's reaches carol and dave. Tear down releases the call mcptt-south started |
+| TM-03 | A call of south in progress with carol talking; a temporary group of north and south is formed and alice calls it with an implicit floor request | The call of south goes on under its own floor control after the formation. Alice's call joins it (§10.1.1.5.2.3): mcptt-south answers `floor-taken` and reports carol in a SIP INFO request; mcptt-server caches it in 'G: Initialising' and, on equal priority, grants alice (TS 24.380 §6.3.4.8.4 step 1); carol's floor is revoked through mcptt-south and carol and dave hear alice in the same session as before. Dave then takes the floor of the temporary group session and north hears him |
+| TM-04 | The temporary group is torn down | The call ends for north; the call of south goes on, split from it (TS 24.380 §6.5.4.16), and carol takes its floor again from mcptt-south |
 
 The Go unit tests cover formation and tear down (authorisation, an identity of another provider, a constituent already combined and the protected marks), and the GMOP and group document elements.
 
@@ -69,12 +82,19 @@ initiator's 200 (OK) comes before the last final response of south's members, no
 last final response although bob sent a Floor Request, alice then gets Floor Granted and the others Floor Taken, and
 every floor message of the call has the Floor Indicator bit H.
 
+The wire verifier `verify_temporary_group_merge.py` (SIP over TCP, combined server only) reads the capture at
+mcptt-server: the INVITE for south to mcptt-south and its header fields, the 200 (OK) with `<mcptt-called-party-id>`
+and `<floor-state>`, the SIP INFO request with the floor request body naming carol and its 200 (OK), the invitations
+of south's members by mcptt-south with `<associated-group-id>`, none by mcptt-server's temporary group sessions, and
+the Track Info fields on the floor control channel between the two functions.
+
 ## Coverage gaps
 
 | Area | Gap |
 |---|---|
-| Emergency | A constituent group in an emergency state is not refused (warning 166, TS 24.379 §10.1.1.5.2.3 step 2A). |
-| Non-controlling mode | Merging ongoing calls of the constituent groups into the temporary group's call (§10.1.1.5.2.3, §10.1.1.5.5) is not implemented. The controlling function invites the members as for a group regroup. |
-| Floor requests of constituent groups | No non-controlling function sends a floor request (SIP INFO, TS 24.379 §10.1.2.4.1.1A), so the selection among them in TS 24.380 §6.3.4.8.4 steps 1 and 2 is covered by the unit tests only. |
+| Emergency | The refusal of a constituent group in an emergency call state (403, warning 166, TS 24.379 §10.1.1.5.2.3 step 2A) is not run in a lab. |
+| Same-server constituents | A constituent group controlled by the temporary group's own controlling function is not reached through a non-controlling function: its members are invited directly, so its call in progress is not joined. |
+| Chat | A chat temporary group session does not use the non-controlling functions (§10.1.2.4.1.1A); its members join at the controlling function. |
+| Floor requests of constituent groups | "Dual" floor requests (TS 24.380 §6.3.4.8.4 step 2) are not supported. |
 | MCData | An MCData server does not apply temporary groups. |
 | Several marks | A group in a temporary group cannot join another one at the same time. |

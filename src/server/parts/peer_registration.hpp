@@ -5,10 +5,12 @@
 // Peer registration: a participating function reports the group affiliations of its served users to the servers
 // owning the groups, one PUBLISH per user and group, and a controlling function takes them, learning the users served
 // by its peers (TS 24.379 clauses 9.2.2.2.6 and 9.2.2.3.3, TS 24.281 clauses 8.2.2.2.6 and 8.2.2.3.3, over MCPTT-3 of
-// TS 23.379 clause 7.5.2.4).
-// Used by the MCPTT and MCVideo servers (McServer); the server is its PeerRegistrationHost, called per request.
+// TS 23.379 clause 7.5.2.4; TS 24.282 clauses 8.3.2.6 and 8.3.3.3 for MCData).
+// Used by the MCPTT and MCVideo servers (McServer) and the MCData server (DataServer); the server is its
+// PeerRegistrationHost, called per request.
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 23.379 V19.11.0 (Rel-19), RFC 3903.
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 23.379
+// V19.11.0 (Rel-19), RFC 3903.
 #pragma once
 
 #include "mcx/protocol.hpp"
@@ -89,6 +91,8 @@ private:
   };
 
   [[nodiscard]] std::string event_name(std::string_view suffix) const;
+  [[nodiscard]] std::string info_body(const std::string &group, const std::string &id) const;
+  [[nodiscard]] std::pair<std::string, std::string> info_of(const SipMessage &message) const;
   void publish_group(const std::string &id, const std::string &client, const std::string &group,
                      const std::string &name, bool affiliate, bool refresh);
 

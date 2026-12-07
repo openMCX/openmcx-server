@@ -118,9 +118,15 @@ McServer::User &McServer::peer_served(const std::string &id, const std::string &
 //------------------------------------------------------------------------------
 // Helper: the server controlling a group's calls, or empty for this server.
 std::string McServer::group_controller(const std::string &group) const {
-  // A regroup is controlled where it was created (TS 24.379 clause 16).
-  if (const auto regroup = regroups_.find(group); regroup != regroups_.end()) return regroup->second.controller;
   const auto groups = cfg_.at(svc_.name).value("group_controllers", Json::object());
+  // A regroup is controlled where it was created (TS 24.379 clause 16). A record kept only to pass a regroup notice
+  // on to users names the function that sent the notice, which for a temporary group may be the controlling function
+  // of a constituent group (TS 24.379 clause 10.1.1.5); a configured controller of the group takes precedence then.
+  if (const auto regroup = regroups_.find(group); regroup != regroups_.end()) {
+    const auto &held = regroup->second;
+    const bool passing = !held.temporary && !held.controlling && held.creator.empty();
+    if (!(passing && groups.contains(group))) return held.controller;
+  }
   if (groups.contains(group)) return groups.at(group).get<std::string>();
   return role_ == "participating" ? controller_ : std::string{};
 }

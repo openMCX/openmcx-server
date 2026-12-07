@@ -211,17 +211,40 @@ SipResponse McServer::relay_outgoing(const SipMessage &message, User &user, cons
   relay->ambient_party = outgoing.session_type == svc_.ambient && outgoing.ambient_listening_type == "local-init";
   relay->implicit_group = begin_implicit_affiliation(user, outgoing, false);
   const auto headers = relayed_to(peer, relayed_headers(message.headers));
-  relay->peer_dialog = sip_.invite(
-      target, mirror(*message.remote_media, relay->local),
-      with_calling_user(talking_location_parts(application_parts(message.parts), user, outgoing,
-                                               message.remote_media->implicit_request),
-                        user.id),
-      [this, weak = std::weak_ptr<Relay>(relay)](const SipResponse &answer) {
-        schedule([this, weak, answer] {
-          if (auto relay = weak.lock()) relay_answer(relay, answer, false);
-        });
-      },
-      headers);
+  auto parts = with_calling_user(
+      talking_location_parts(application_parts(message.parts), user, outgoing, message.remote_media->implicit_request),
+      user.id);
+  // TS 24.379 clause 10.1.1.3.1.1: a call on a temporary group or group regroup names the constituent group the
+  // client places it from in <associated-group-id>; the request goes through that group's non-controlling function,
+  // which puts it in <mcptt-calling-group-id> for the controlling function (clause 6.3.4.1.4 step 4 c)). This
+  // function sends it to the controlling function itself, with that element set as the other function would.
+  if (regroups_.contains(outgoing.request_uri) && !outgoing.associated_group.empty() && outgoing.calling_group.empty())
+    for (auto &part : parts)
+      if (part.content_type == svc_.info_mime) {
+        auto info = parse_service_info_(part.body);
+        info.calling_group = info.associated_group;
+        part.body = service_info_xml_(info);
+      }
+  // The INVITE of a call over a pre-established session (pre_session_dispatch): the relay takes the session's media.
+  const auto session = pre_session_relaying_;
+  if (session) pre_session_relay_bind(session, relay);
+  try {
+    relay->peer_dialog = sip_.invite(
+        target, mirror(*message.remote_media, relay->local), parts,
+        [this, weak = std::weak_ptr<Relay>(relay)](const SipResponse &answer) {
+          schedule([this, weak, answer] {
+            if (auto relay = weak.lock()) relay_answer(relay, answer, false);
+          });
+        },
+        headers);
+  } catch (...) {
+    if (session) { // the session's sockets back before the relay goes
+      session->audio = std::move(relay->audio);
+      session->floor = std::move(relay->floor);
+      session->call_leg.clear();
+    }
+    throw;
+  }
   add_relay(relay);
   event("call_relayed", {{"user_id", user.id}, {"server", peer}, {"target", target}, {"direction", "originating"}});
   response.status_code = 100;
@@ -274,10 +297,14 @@ SipResponse McServer::relay_incoming(const SipMessage &message, const std::strin
     relay->alias = session_alias(peer, header_uri(contact));
     headers.push_back({"Contact", focus_contact_header(relay->alias)});
   }
-  auto invite = [this, weak = std::weak_ptr<Relay>(relay), sip = user.sip, parts = application_parts(message.parts),
-                 headers] {
+  auto invite = [this, weak = std::weak_ptr<Relay>(relay), sip = user.sip, id = user.id,
+                 parts = application_parts(message.parts), headers, info,
+                 contact = header_uri(get_header(message.headers, "Contact"))]() mutable {
     const auto relay = weak.lock();
     if (!relay || relay->ended) return;
+    // TS 24.379 clauses 6.3.2.2.5.3 and 6.3.2.2.6.3: over the user's free pre-established session.
+    if (const auto *served = by_id(id); served && pre_session_relay_incoming(relay, *served, info, headers, parts, contact))
+      return;
     relay->client_dialog = sip_.invite(
         sip, mirror(*relay->peer_remote, relay->local), parts,
         [this, weak](const SipResponse &answer) {
@@ -351,7 +378,11 @@ void McServer::relay_answer(const std::shared_ptr<Relay> &relay, const SipRespon
     }
   }
   try {
-    sip_.answer(downstream, answer);
+    // The client side of a call over a pre-established session is told by Connect or Disconnect.
+    if (!toward_peer && !relay->pre_session.empty())
+      pre_session_relay_answered(relay, response, answer);
+    else
+      sip_.answer(downstream, answer);
   } catch (const std::exception &error) {
     event("relay_answer_failed", {{"user_id", relay->user}, {"reason", error.what()}});
   }
@@ -372,7 +403,7 @@ void McServer::end_relay(const std::shared_ptr<Relay> &relay) {
     relays_.erase(dialog);
     if (dialog.empty() || (relay->client_released && dialog == relay->client_dialog)) continue;
     try {
-      bye(dialog, {}, {}, parts);
+      bye(dialog, {}, dialog == relay->peer_dialog ? relay->bye_headers : std::vector<SipHeader>{}, parts);
     } catch (const std::exception &error) {
       event("relay_release_failed", {{"reason", error.what()}});
     }
@@ -407,6 +438,10 @@ SipResponse McServer::relay_request(const SipMessage &message, const std::shared
     response.status_code = 403;
     return response;
   }
+  // The controlling function's requests for a client whose call is over its pre-established session go in the
+  // session's dialog (pre_session_split.cpp); its BYE is the Disconnect (bye()).
+  if (from_peer && !relay->pre_session.empty() && message.method != "BYE")
+    return pre_session_relay_request(message, relay);
   const auto other = from_peer ? relay->client_dialog : relay->peer_dialog;
   auto headers = relayed_headers(message.headers);
   // Clause 6.3.2.1.3 step 4 for the requests of the dialog: this participating function's PSI.
@@ -735,8 +770,12 @@ void McServer::relay_packets(Relay &relay, RelayStream stream) {
   // A video burst is one picture in several packets (RFC 6184), as at a leg.
   const int burst = stream == RelayStream::video ? 128 : 32;
   for (int index = 0; index < burst; ++index) {
+    // A call over a pre-established session gives the session's sockets back as it ends, which a call control
+    // message read here can do (pre_session_relay_control).
+    if (!socket) break;
     auto datagram = socket->receive();
     if (!datagram) break;
+    if (pre_session_relay_stun(relay, stream, *datagram)) continue;
     if (!relay.client_remote || !relay.peer_remote || relay.ended) continue;
     const auto &client = *relay.client_remote, &remote = *relay.peer_remote;
     if (stream == RelayStream::video && (!client.video || !remote.video)) {
@@ -776,10 +815,18 @@ void McServer::relay_packets(Relay &relay, RelayStream stream) {
     };
     try {
       if (UdpSocket::matches(datagram->source, client_address, port(client))) {
+        // Over a pre-established session the client's call control messages stay here (TS 24.380 clause 4.1.2.1).
+        if (floor && !relay.pre_session.empty() && !csk && pre_session_relay_control(relay, datagram->bytes, false))
+          continue;
         if (learn_refused(true)) throw std::runtime_error("floor SSRC refused");
-        const auto plain = csk ? csk->unprotect_floor(datagram->bytes) : datagram->bytes;
+        auto plain = csk ? csk->unprotect_floor(datagram->bytes) : datagram->bytes;
+        if (floor && !relay.pre_session.empty() && csk && pre_session_relay_control(relay, plain, true)) continue;
         if (floor && refuse_remote_request(relay, *socket, plain, csk)) continue;
-        socket->send(csk ? spk->protect_floor(plain) : datagram->bytes, remote_address, port(remote));
+        // TS 24.380 clause 14.2.7: over a session the client sends with the SSRC of the session's answer; the
+        // controlling function expects the one of its SDP.
+        const bool resigned = floor && !relay.pre_session.empty() && set_floor_ssrc(plain, remote.floor_ssrc);
+        socket->send(csk ? spk->protect_floor(plain) : resigned ? plain : datagram->bytes, remote_address,
+                     port(remote));
         if (learning) relay.client_seen_ssrc = learning;
       } else if (UdpSocket::matches(datagram->source, remote_address, port(remote))) {
         if (learn_refused(false)) throw std::runtime_error("floor SSRC refused");

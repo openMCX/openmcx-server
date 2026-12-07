@@ -91,6 +91,7 @@ void McServer::state(std::string_view dialog, SipCallState state, int code) {
 // another won is released; an answer stops TNP1, TS 24.379 clause 6.3.2.5), the call counts as established, and the
 // leg is told the floor (or transmission) state of its call.
 void McServer::leg_confirmed(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session) {
+  if (leg->function_link) return link_confirmed(leg, session);
   if (session->first_to_answer && !leg->origin) {
     if (!session->private_request.target.empty() && session->private_request.target != leg->user) {
       leg->active = true; // answered after another invitee won: release it
@@ -132,6 +133,12 @@ void McServer::initial_floor_state(const std::shared_ptr<Leg> &leg, const std::s
     ambient_floor(session, *leg);
     return;
   }
+  // TS 24.380 clause 6.5.5.2.2: at the non-controlling function of the group, the client's floor participant
+  // interface (non_controlling.cpp).
+  if (session->non_controlling) {
+    if (!leg->function_link) non_controlling_joined(leg, session);
+    return;
+  }
   // TS 24.380 clause 6.3.4.8: in 'G: Initialising' a participant is told the floor state once it is left; the
   // initiator's implicit floor request waits for it (clause 6.3.4.8.4).
   if (session->floor_initialising) {
@@ -165,7 +172,10 @@ void McServer::floor_initialising_check(const std::shared_ptr<Session> &session)
   std::set<std::string> pending;
   for (const auto &leg : session_legs(*session)) {
     if (leg->origin) origin = leg;
-    if (!leg->origin && !leg->active && !leg->constituent.empty()) pending.insert(leg->constituent);
+    // A non-controlling function whose 200 (OK) said "floor-taken" has its floor request still to send (TS 24.379
+    // clause 10.1.1.4.1.2, 2xx step 3).
+    if (!leg->origin && (!leg->active || leg->awaiting_floor_info) && !leg->constituent.empty())
+      pending.insert(leg->constituent);
   }
   if (!origin || !origin->active || !pending.empty()) return;
   session->floor_initialising = false;
@@ -210,12 +220,18 @@ void McServer::release_departed_leg(const std::shared_ptr<Leg> &leg, const std::
     return;
   }
   if (!current_session(session)) return;
+  // TS 24.379 clause 10.1.1.5.2.4: the controlling function of the temporary group session left.
+  if (leg->function_link && session->non_controlling) return link_gone(leg, session);
   // Remove the departed leg before dispatching floor notices to survivors.
   legs_.erase(leg->dialog);
   session->dialogs.erase(leg->dialog);
   leg->audio.reset();
   leg->floor.reset();
-  notices(*session, session->arbitrator->release(leg->user, monotonic_ms()));
+  // TS 24.380 clause 6.5.3 step 2: at the non-controlling function the client's floor participant interface goes.
+  if (session->non_controlling)
+    session->non_controlling->remove(leg->user);
+  else
+    notices(*session, session->arbitrator->release(leg->user, monotonic_ms()));
   // TS 24.380 clause 6.3.4.8.4: a refused or failed invitation is its constituent group's final SIP response.
   if (session->floor_initialising) schedule([this, session] { floor_initialising_check(session); });
   if (!session->ambient.empty()) {
@@ -476,8 +492,10 @@ void McServer::revalidate_group_call(const std::string &group, const std::shared
           notices(*session, session->arbitrator->remove(id, now));
       for (const auto &id : members) notices(*session, session->arbitrator->add(id));
       session->members = members;
+      // The leg between the functions of a temporary group session stands for a constituent group or the temporary
+      // group, not a member (non_controlling.cpp).
       for (const auto &leg : session_legs(*session))
-        if (!member(policy, leg->user)) revoked.push_back(leg->user);
+        if (!leg->function_link && !member(policy, leg->user)) revoked.push_back(leg->user);
     } else if (!member(policy, session->initiator)) {
       // A hierarchy call keeps its resolved receivers; losing the initiator ends it.
       for (const auto &leg : session_legs(*session)) revoked.push_back(leg->user);
@@ -635,6 +653,18 @@ Json McServer::session_status(const std::string &group, const std::shared_ptr<Se
                 {"established", session->established},
                 {"priority", priority_name(priority)},
                 {"alerts", priority.alerts}};
+  // TS 24.379 clauses 10.1.1.4.1.2 and 10.1.1.5: a call in a temporary group session through a non-controlling
+  // function: at that function, the temporary group, whether the call was joined to it, and the client permitted to
+  // send media; at the controlling function, the constituent groups reached through one, and who talks behind each.
+  if (session->non_controlling) {
+    entry["non_controlling"] = {{"temporary_group_id", session->nc_temporary},
+                                {"merged", session->nc_merged},
+                                {"talker", session->non_controlling->talker().value_or("")}};
+    entry["floor_owner"] = session->non_controlling->talker().value_or("");
+  }
+  for (const auto &leg : session_legs(*session))
+    if (leg->function_link && !session->non_controlling)
+      entry["non_controlling_groups"][leg->user] = {{"active", leg->active}, {"talker", leg->link_talker}};
   if (!session->hierarchy.empty()) {
     entry["hierarchy"] = session->hierarchy;
     entry["subordinate_groups"] = session->subordinate_groups;
@@ -757,7 +787,10 @@ void McServer::media_answered(std::string_view dialog, const MediaDescription &a
       const bool uncontrolled = it->second->session->no_media_control;
       // TS 24.380 clause 14.4: parameters the answer has that the offer lacked are discarded (an
       // "mc_implicit_request" is never read from a leg this server offered).
-      validate_remote(it->second->user, media, uncontrolled);
+      if (it->second->function_link)
+        validate_link_media(*it->second, media, uncontrolled);
+      else
+        validate_remote(it->second->user, media, uncontrolled);
       if ((media.control == MediaControl::none) != uncontrolled)
         throw std::runtime_error("media plane control answer differs from offer");
       // The user's SSRC for this server's messages (peer_floor_ssrc_refused); the leg's own, again in a later answer

@@ -5,13 +5,15 @@
 
 """Calls over a pre-established session, and the session's life outside a call.
 
-client-a holds a pre-established session with the combined MCPTT server (the lab prepared with --pre-established
---private-call); the others call the usual way. The scenario checks that
+client-a holds a pre-established session with the participating function serving it (the lab prepared with
+--pre-established --private-call): the combined MCPTT server, or with --split mcptt-part-1, whose calls mcptt-server
+controls; the others call the usual way. The scenario checks that
   - PE-01 client-a's session is set up with ICE and is confirmed on both sides (TS 24.379 clause 8.2);
   - PE-02 a group call client-a starts goes over the session by REFER, reaches the other three, and its speech flows;
-    released, the session stays (TS 24.379 clause 10.1.1.2.2.1, TS 24.380 clause 9.2.2);
+    released, the session stays (TS 24.379 clause 10.1.1.2.2.1, TS 24.380 clause 9.2.2); split: mcptt-part-1 relays
+    it to mcptt-server by INVITE (clause 10.1.1.3.1.2) and tells client-a by Connect (TS 24.380 clause 9.3.2.4.10);
   - PE-03 a group call client-c starts reaches client-a over the session, and client-a hears it (TS 24.380 clause
-    9.3.2.4);
+    9.3.2.4); split: mcptt-server's INVITE to mcptt-part-1 goes over the session (TS 24.379 clause 6.3.2.2.5.3);
   - PE-04 a private call client-a makes goes over the session by REFER (TS 24.379 clause 11.1.1.2.2.1);
   - PE-05 the user modifies the session outside a call, asking for implicit floor control (clause 8.3.1.1);
   - PE-06 the participating function modifies it (clause 8.3.2.2: the operator's "pre-session-modify");
@@ -57,7 +59,10 @@ def main():
     generated = args.compose.resolve().parent / 'generated'
     configs = {role: json.loads((generated / f'{role}.json').read_text()) for role in ROLES}
     ids = {role: configs[role]['mcptt']['user_id'] for role in ROLES}
-    server_cfg = json.loads((generated / 'mcptt-server.json').read_text())
+    # The participating function serving client-a, and the controlling function of the calls.
+    part = 'mcptt-part-1' if (generated / 'mcptt-part-1.json').exists() else 'mcptt-server'
+    split = part != 'mcptt-server'
+    server_cfg = json.loads((generated / f'{part}.json').read_text())
     if server_cfg.get('mcptt', {}).get('resource_sharing', 'none') == 'none':
         parser.error('the fixture must be prepared with --pre-established --private-call')
     checks = []
@@ -74,7 +79,7 @@ def main():
     # ------------------------------------------------------------------------------
     def command(role, text):
         """Run one command in the role's container (the MCPTT server's or mcx-client's)."""
-        binary = 'openmcx-mcptt-server' if role == 'mcptt-server' else 'mcx-client'
+        binary = 'openmcx-mcptt-server' if role.startswith('mcptt-') else 'mcx-client'
         run = subprocess.run(
             cli + ['exec', '-T', role, binary, '--config', f'/config/{role}.json', '--command', text],
             capture_output=True,
@@ -132,16 +137,17 @@ def main():
         return all(status(role).get('call_state') == 'idle' for role in ROLES)
 
     # ------------------------------------------------------------------------------
-    def server_event(name, **fields):
-        """A predicate: the MCPTT server logged event name for client-a, with fields, more than before times."""
-        before = len(matching(name, fields))
-        return lambda: len(matching(name, fields)) > before
+    def server_event(name, service=None, **fields):
+        """A predicate: the MCPTT server (by default the participating function serving client-a) logged event name for
+        client-a, with fields, more than before times."""
+        before = len(matching(name, fields, service))
+        return lambda: len(matching(name, fields, service)) > before
 
     # ------------------------------------------------------------------------------
-    def matching(name, fields):
+    def matching(name, fields, service=None):
         return [
             entry
-            for entry in events('mcptt-server', name)
+            for entry in events(service or part, name)
             if entry.get('user_id', ids['client-a']) == ids['client-a']
             and all(entry.get(key) == value for key, value in fields.items())
         ]
@@ -177,6 +183,7 @@ def main():
         # PE-02 an originated group call over the session.
         refers = len(events('client-a', 'pre_session_refer_sent'))
         over = server_event('pre_session_call')
+        connected = server_event('pre_session_call_connected', relayed=True)
         command('client-a', 'call')
         wait(
             'PE-02 client-a sends the group call REFER over the session',
@@ -184,6 +191,8 @@ def main():
         )
         wait('PE-02 the participating function sets up the call over the session', over)
         wait('PE-02 the group call reaches the four clients', in_call(ROLES))
+        if split:
+            wait('PE-02 mcptt-part-1 relays the call to mcptt-server and sends client-a the Connect', connected)
         speech('client-a', 'client-b', 'PE-02')
         command('client-a', 'hangup')
         wait('PE-02 the call is released', idle)
@@ -191,12 +200,15 @@ def main():
 
         # PE-03 a terminating group call over the session.
         controls = len(events('client-a', 'pre_session_control_received'))
+        relayed_in = server_event('call_fanout', pre_established=True, relayed=True)
         command('client-c', 'call')
         wait('PE-03 the group call client-c starts reaches the four clients', in_call(ROLES))
         wait(
             'PE-03 client-a is told of the call over the session',
             lambda: len(events('client-a', 'pre_session_control_received')) > controls,
         )
+        if split:
+            wait('PE-03 mcptt-part-1 offers mcptt-server\'s call over the session', relayed_in)
         speech('client-c', 'client-a', 'PE-03')
         command('client-c', 'hangup')
         wait('PE-03 the call is released', idle)
@@ -233,7 +245,9 @@ def main():
                 ),
             )
             notified = len(events('client-a', 'pre_session_priority_reinvite'))
-            cancelled = len([e for e in events('mcptt-server', 'priority_changed') if e.get('priority') == 'normal'])
+            cancelled = len(
+                [e for e in events('mcptt-server', 'priority_changed') if e.get('priority') == 'normal']
+            )
             command('client-b', 'emergency off')
             wait(
                 'PE-10 the group\'s in-progress emergency state is cleared',
@@ -270,7 +284,7 @@ def main():
             # clause 6.3.4.3.6), so client-a's speech reaches client-b.
             reinvite = server_event('pre_session_call_reinvite')
             answered = server_event('pre_session_call_reinvite_answered', status=200)
-            accepted = server_event('upgrade_implicit_floor_request_accepted')
+            accepted = server_event('upgrade_implicit_floor_request_accepted', 'mcptt-server')
             heard = status('client-b').get('received_packets', 0)
             command('client-a', 'emergency on implicit=/artifacts/speech/alpha.wav')
             wait('PE-10 client-a\'s emergency re-INVITE goes in its session\'s dialog', reinvite)
@@ -298,7 +312,9 @@ def main():
             # And cancels it (clause 10.1.1.2.1.4), the same way: the group's in-progress emergency state is cleared.
             reinvite = server_event('pre_session_call_reinvite')
             answered = server_event('pre_session_call_reinvite_answered', status=200)
-            cancelled = len([e for e in events('mcptt-server', 'priority_changed') if e.get('priority') == 'normal'])
+            cancelled = len(
+                [e for e in events('mcptt-server', 'priority_changed') if e.get('priority') == 'normal']
+            )
             command('client-a', 'emergency off')
             wait('PE-10 client-a\'s cancel re-INVITE goes in its session\'s dialog', reinvite)
             wait('PE-10 and the cancel is answered 200 (OK) for the call', answered)
@@ -330,7 +346,7 @@ def main():
 
         # PE-06 the participating function's modification.
         server_modified = server_event('pre_established_session_modified', status=200)
-        command('mcptt-server', f"pre-session-modify {ids['client-a']} priority=5")
+        command(part, f"pre-session-modify {ids['client-a']} priority=5")
         wait('PE-06 the participating function\'s re-INVITE is answered 200', server_modified)
         wait('PE-06 the session stays established', established, 10)
 
@@ -353,7 +369,7 @@ def main():
         # PE-08 the participating function's release.
         command('client-a', 'pre-establish')
         wait('PE-08 client-a sets up a new session', established)
-        command('mcptt-server', f"pre-session-release {ids['client-a']}")
+        command(part, f"pre-session-release {ids['client-a']}")
         wait(
             'PE-08 the participating function releases it and client-a has none',
             lambda: status('client-a').get('pre_session') is None,

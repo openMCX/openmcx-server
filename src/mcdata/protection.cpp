@@ -2,7 +2,8 @@
 // OpenMCX Licence Information : AGPL-3.0-or-later
 //
 
-// MCData signalling and XML protection with clients (CSK): signalling payloads, XML confidentiality and XML integrity.
+// MCData signalling and XML protection with clients (CSK): signalling payloads, XML confidentiality and XML integrity;
+// and towards the other MCData servers (SPK, parts/peer_protection.hpp).
 //
 // Specifications: TS 33.180 V19.4.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 24.379 V19.7.0 (Rel-19).
 
@@ -168,7 +169,14 @@ bool DataServer::gms_subscription(const SipTransmission &transmission) const {
 // where configured) is signed under its CSK; "all XML MIME bodies", not only the types clause 6.5.3.1 lists
 // (maintainer decision M11).
 std::vector<BodyPart> DataServer::sign_outgoing(const SipTransmission &transmission, std::vector<BodyPart> parts) {
-  if (transmission.address != core_address_ || gms_subscription(transmission)) return parts;
+  // TS 24.282 clauses 6.5.2.3.2 and 6.5.3.3.2 between MCData servers: to a configured peer under the SPK.
+  if (transmission.address != core_address_) {
+    const auto peer = peer_at(peers_, transmission.address);
+    if (peer.empty()) return parts;
+    return protect_for_peer(std::move(parts), peers_.at(peer), service_uri_, between_servers_protection(),
+                            peer_protection_rules(), peer_protection_counts_);
+  }
+  if (gms_subscription(transmission)) return parts;
   // Before the service configuration document is read, whether its protection applies is not known: an XML body to
   // a client is not sent then, never in the clear instead.
   if (!signalling_protection_ &&
@@ -215,9 +223,15 @@ std::vector<BodyPart> DataServer::sign_outgoing(const SipTransmission &transmiss
 // is verified when the CSK is accepted (authorise_csk), and the client's REGISTER inside a third-party REGISTER by
 // third_party_register.
 std::vector<BodyPart> DataServer::verify_incoming(const SipTransmission &transmission, std::vector<BodyPart> parts) {
+  // TS 24.282 clauses 6.5.1.4 and 6.6.3.4 between MCData servers: from a configured peer under the SPK.
+  if (transmission.address != core_address_) {
+    const auto peer = peer_at(peers_, transmission.address);
+    if (peer.empty()) return parts;
+    return unprotect_from_peer(std::move(parts), peers_.at(peer), peer_protection_rules(), peer_protection_counts_);
+  }
   const auto signatures =
       std::find_if(parts.begin(), parts.end(), [](const BodyPart &part) { return part.content_type == signed_mime; });
-  if (signatures == parts.end() || transmission.address != core_address_) return parts;
+  if (signatures == parts.end()) return parts;
   std::optional<xmlsec::Key> key;
   try {
     const auto id = xmlsec::signature_key_id(signatures->body);
@@ -246,6 +260,21 @@ std::vector<BodyPart> DataServer::verify_incoming(const SipTransmission &transmi
   ++xml_verified_;
   parts.erase(signatures);
   return parts;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clauses 4.6, 6.5.2.1, 6.5.3.1 and 6.6.3.3 between MCData servers: the same XML content as with clients
+// (xml_part, xml_profile), every XML MIME body signed, and the MCData Data signalling payloads protected under the SPK
+// as the DPPK (TS 33.180 clauses 8.5.4 and 9.5.1), in the wire profile of the client's payloads.
+PeerProtectionRules DataServer::peer_protection_rules() const {
+  PeerProtectionRules rules;
+  rules.protected_xml = [](std::string_view type) { return xml_part(type); };
+  rules.profile = &xml_profile();
+  rules.signed_mime = signed_mime;
+  rules.signed_namespace = "urn:3gpp:ns:mcpttSignedDoc:1.0";
+  rules.signalling_mime = mcdata::signalling_mime;
+  rules.signalling_profile = payload_profile();
+  return rules;
 }
 
 //------------------------------------------------------------------------------

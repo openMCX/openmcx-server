@@ -81,6 +81,9 @@ struct McpttInfo {
   // <mc-org> (an xs:string after <broadcast-ind>): the mission critical organisation of an emergency alert's originator
   // (TS 24.379 clause 6.3.3.1.12 steps 2 and 3, TS 24.281 the same).
   std::string organization;
+  // TS 24.379 annex F.1.2 and F.1.3 13): <floor-state> ("floor-idle" or "floor-taken"), the state of the floor in a
+  // non-controlling MCPTT function, in its 200 (OK) to the controlling MCPTT function (clause 6.3.4.2.2.2 step 8).
+  std::string floor_state;
   std::string originated_by;
   std::optional<bool> alert_received;
   std::optional<bool> emergency_received;
@@ -564,8 +567,9 @@ struct Affiliation {
 struct GroupAffiliation {
   std::string group_id, user_id, publication_id;
   std::vector<std::string> clients;
-  // MCVideo (urn:3gpp:ns:mcvideoPresInfo:1.0) instead of MCPTT (urn:3gpp:ns:mcpttPresInfo:1.0).
-  bool mcvideo = false;
+  // MCVideo (urn:3gpp:ns:mcvideoPresInfo:1.0) or MCData (TS 24.282 clause 8.4.1, urn:3gpp:ns:mcdataPresInfo:1.0)
+  // instead of MCPTT (urn:3gpp:ns:mcpttPresInfo:1.0).
+  bool mcvideo = false, mcdata = false;
 };
 
 //------------------------------------------------------------------------------

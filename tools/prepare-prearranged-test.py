@@ -425,7 +425,7 @@ def add_seal_location(fixture):
     site_file.write_text(json.dumps(site, indent=2) + '\n')
     for path in sorted((fixture / 'generated').glob('*.json')):
         cfg = json.loads(path.read_text())
-        if path.stem.startswith(('mcptt-server', 'mcptt-part', 'mcdata-server')) and 'common' in cfg:
+        if path.stem.startswith(('mcptt-server', 'mcptt-part', 'mcdata-server', 'mcdata-part')) and 'common' in cfg:
             cfg['common']['lms'] = 'https://lms:8443'
         elif path.stem.startswith('client-') and 'endpoints' in cfg:
             # endpoints.cms is the CMS XCAP root URI (TS 24.484), .../cms/xcap-root behind the HTTP proxy.
@@ -713,13 +713,16 @@ def add_functional_aliases(fixture, source):
 
 # ------------------------------------------------------------------------------
 def add_pre_established(fixture):
-    """Pre-established sessions (TS 24.379 clause 8): the combined MCPTT server allows them, with resource sharing
-    left to the PCC deployment (mcptt.resource_sharing "rx", clause 8.1A); the lab's SIP core sends no
-    Resource-Share, and its default "none" refuses every session with 403 and warning 100."""
-    server_file = fixture / 'generated/mcptt-server.json'
-    server = json.loads(server_file.read_text())
-    server['mcptt']['resource_sharing'] = 'rx'
-    server_file.write_text(json.dumps(server, indent=2) + '\n')
+    """Pre-established sessions (TS 24.379 clause 8): the MCPTT servers with a participating function (the combined
+    server, or with --split mcptt-part-1 and mcptt-part-2) allow them, with resource sharing left to the PCC
+    deployment (mcptt.resource_sharing "rx", clause 8.1A); the lab's SIP core sends no Resource-Share, and its default
+    "none" refuses every session with 403 and warning 100."""
+    for server_file in sorted((fixture / 'generated').glob('mcptt-*.json')):
+        server = json.loads(server_file.read_text())
+        if 'mcptt' not in server or server['mcptt'].get('role', 'both') == 'controlling':
+            continue
+        server['mcptt']['resource_sharing'] = 'rx'
+        server_file.write_text(json.dumps(server, indent=2) + '\n')
 
 
 def add_mcdata_pre_established(fixture):
@@ -1467,6 +1470,32 @@ def add_regroup_policy(fixture, source):
             # floor request is still pending when the grant comes.
             config['mcptt']['floor_request_retry_ms'] = 2000
         path.write_text(json.dumps(config, indent=2) + '\n')
+
+
+# ------------------------------------------------------------------------------
+def add_temporary_merge(fixture, source, servers):
+    """The controlling functions of the temporary group merge lab (TS 24.379 clauses 10.1.1.4.1.2 and 10.1.1.5).
+
+    mcptt-south controls the constituent group south; every other server sends the calls on south there. The temporary
+    groups of temporary_group_merge_scenario (temp-merge, temp-new) and north are controlled by mcptt-server, which is
+    the controlling function of their calls and invites south through mcptt-south, the non-controlling function."""
+    domain, group_user = source['domain'], source['group_user']
+    south = f'sip:{group_user}-south@{domain}'
+    owner = next(name for name in servers if name != 'mcptt-south' and json.loads(
+        (fixture / f'generated/{name}.json').read_text())['mcptt'].get('role', 'both') != 'participating')
+    others = [f'sip:{group_user}-{name}@{domain}' for name in ('north', 'temp-merge', 'temp-new', 'preconf', 'chat-preconf')]
+    for name in servers:
+        path = fixture / f'generated/{name}.json'
+        cfg = json.loads(path.read_text())
+        if name == 'mcptt-south':
+            cfg['mcptt']['group_controllers'] = {group: owner for group in others}
+        elif cfg['mcptt'].get('role') == 'participating':
+            # The regroup notice of a temporary group reaches the members of south from mcptt-south; their
+            # participating servers still send the calls and affiliations on the temporary groups to mcptt-server.
+            cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'} | {group: owner for group in others[1:3]}
+        else:
+            cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'}
+        path.write_text(json.dumps(cfg, indent=2) + '\n')
 
 
 # ------------------------------------------------------------------------------
@@ -2602,6 +2631,13 @@ def main():
         help='Add a preconfigured group and two constituent groups for regroup (TS 24.379 clause 16)',
     )
     parser.add_argument(
+        '--temporary-merge',
+        action='store_true',
+        help='With --regroup: a second controlling MCPTT server, mcptt-south, controls the group south, so that a call '
+        'on a temporary group of north and south reaches south through its non-controlling function (TS 24.379 clause '
+        '10.1.1.4.1.2)',
+    )
+    parser.add_argument(
         '--remote-affiliation',
         action='store_true',
         help='client-a may determine and change other users\' affiliation (TS 24.379 clauses 9.2.2.2.4, 9.2.2.2.8)',
@@ -2702,6 +2738,12 @@ def main():
         help='Separate participating and controlling servers (H2): mcptt-server controls every call; '
         'mcptt-part-1 serves client-a and client-c, mcptt-part-2 client-b and client-d; with --mcvideo '
         'likewise mcvideo-server, mcvideo-part-1 and mcvideo-part-2',
+    )
+    parser.add_argument(
+        '--split-mcdata',
+        action='store_true',
+        help='Separate participating and controlling MCData servers (TS 23.282 clause 6.4.3.1.2, needs --mcdata): '
+        'mcdata-server controls; mcdata-part-1 serves client-a and client-c, mcdata-part-2 client-b and client-d',
     )
     parser.add_argument(
         '--pcf',
@@ -2906,7 +2948,24 @@ def main():
                 dict(name='mcvideo-part-1', role='participating', users=['client-a', 'client-c']),
                 dict(name='mcvideo-part-2', role='participating', users=['client-b', 'client-d']),
             ]
+    if args.split_mcdata:
+        if not args.mcdata:
+            parser.error('--split-mcdata needs --mcdata')
+        # TS 24.282 clause 6.3.1: the controlling MCData function on mcdata-server, a participating one per user pair.
+        source['mcdata_servers'] = [
+            dict(name='mcdata-server', role='controlling'),
+            dict(name='mcdata-part-1', role='participating', users=['client-a', 'client-c']),
+            dict(name='mcdata-part-2', role='participating', users=['client-b', 'client-d']),
+        ]
+    if args.temporary_merge:
+        if not args.regroup:
+            parser.error('--temporary-merge needs --regroup')
+        # TS 24.379 clause 10.1.1.4.1.2: south is controlled by a function of its own, mcptt-south.
+        source['servers'] = source.get('servers', [dict(name='mcptt-server', role='both')]) + [
+            dict(name='mcptt-south', role='controlling')
+        ]
     servers = [spec['name'] for spec in source.get('servers', [dict(name='mcptt-server')])]
+    data_servers = [spec['name'] for spec in source.get('mcdata_servers', [dict(name='mcdata-server')])]
     video_servers = (
         [spec['name'] for spec in source.get('mcvideo_servers', [dict(name='mcvideo-server')])] if args.mcvideo else []
     )
@@ -3060,8 +3119,9 @@ def main():
                 path.write_text(json.dumps(cfg, indent=2) + '\n')
     # TS 33.180 clause 5.5: an SPK (purpose tag 3), its SPK-ID and SPK-RAND, provisioned into
     # both servers of each pair of one service; it protects the floor and transmission
-    # control between them (TS 33.180 clause 9.4.5).
-    for group_servers, section in ((servers, 'mcptt'), (video_servers, 'mcvideo')):
+    # control between them (TS 33.180 clause 9.4.5), and the MCData signalling and XML (TS 33.180
+    # clauses 9.3.3 and 9.5; the participating MCData servers copy it from mcdata-server below).
+    for group_servers, section in ((servers, 'mcptt'), (video_servers, 'mcvideo'), (data_servers, 'mcdata')):
         if not args.protected or len(group_servers) < 2:
             continue
         import secrets as spk_random
@@ -3103,6 +3163,8 @@ def main():
             path.write_text(json.dumps(cfg, indent=2) + '\n')
     if args.regroup:
         add_regroup_policy(fixture, source)
+    if args.temporary_merge:
+        add_temporary_merge(fixture, source, servers)
     if args.functional_alias:
         add_functional_aliases(fixture, source)
     if args.mcvideo:
@@ -3216,6 +3278,23 @@ def main():
             if 'kms' in controlling['common']:
                 cfg['common']['kms'] = controlling['common']['kms']
             path.write_text(json.dumps(cfg, indent=2) + '\n')
+    # The MCData service settings above were written to mcdata-server; the participating MCData servers take the
+    # same, keeping their own role, peers and identity.
+    if len(data_servers) > 1:
+        controlling = json.loads((fixture / 'generated/mcdata-server.json').read_text())
+        own = ('role', 'servers', 'controller')
+        for name in data_servers[1:]:
+            path = fixture / f'generated/{name}.json'
+            cfg = json.loads(path.read_text())
+            mine = {field: value for field, value in cfg['mcdata'].items() if field in own}
+            kept = {key: cfg[key] for key in ('sip', 'tls', 'status_file')}
+            cfg = copy.deepcopy(controlling)
+            cfg['mcdata'] = {
+                **{field: value for field, value in controlling['mcdata'].items() if field not in own},
+                **mine,
+            }
+            cfg.update(kept)
+            path.write_text(json.dumps(cfg, indent=2) + '\n')
     compose_bin = ROOT / '.cache/deps/docker-compose-linux-x86_64'
     profiles = ['--profile', 'mcvideo'] if args.mcvideo else []
     rendered = subprocess.run(
@@ -3255,8 +3334,14 @@ def main():
             json.dumps(copy.deepcopy(compose['services']['mcvideo-server'])).replace('mcvideo-server', name)
         )
         compose['services'][name]['entrypoint'] = compose['services']['mcvideo-server']['entrypoint']
+    for name in data_servers[1:]:
+        # A further MCData server, as for MCPTT.
+        compose['services'][name] = json.loads(
+            json.dumps(copy.deepcopy(compose['services']['mcdata-server'])).replace('mcdata-server', name)
+        )
+        compose['services'][name]['entrypoint'] = compose['services']['mcdata-server']['entrypoint']
     for role in ['client-a', 'client-b', 'client-c', 'client-d']:
-        for name in servers + video_servers[1:]:
+        for name in servers + video_servers[1:] + data_servers[1:]:
             compose['services'][role]['depends_on'][name] = {'condition': 'service_healthy'}
     if aka_roles:
         add_pcscf(compose, args, aka_roles)
@@ -3301,7 +3386,8 @@ def main():
         for name in servers:
             compose['services'][name].setdefault('depends_on', {})['kms'] = {'condition': 'service_healthy'}
         if args.mcdata:
-            compose['services']['mcdata-server'].setdefault('depends_on', {})['kms'] = {'condition': 'service_healthy'}
+            for name in data_servers:
+                compose['services'][name].setdefault('depends_on', {})['kms'] = {'condition': 'service_healthy'}
         for name in video_servers:
             compose['services'][name].setdefault('depends_on', {})['kms'] = {'condition': 'service_healthy'}
         compose['services']['gms']['depends_on'] = {'kms': {'condition': 'service_healthy'}}
@@ -3323,7 +3409,7 @@ def main():
         core = compose['services']['sip-core']
         core['command'] = ['-DD', '-E', '-A', 'SIP_DEBUG_NO_TLS', '-f', '/config/kamailio.cfg']
         core['healthcheck']['test'] = ['CMD-SHELL', 'nc -z 127.0.0.1 5060']
-        for role in servers + ['mcdata-server', 'client-a', 'client-b', 'client-c', 'client-d'] + video_servers:
+        for role in servers + data_servers + ['client-a', 'client-b', 'client-c', 'client-d'] + video_servers:
             compose['services'][role]['command'].append('--disable-tls')
     if args.pcf:
         add_mock_pcf(compose, fixture)

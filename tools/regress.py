@@ -245,6 +245,16 @@ LABS = [
         ['pre_established_scenario'],
         ['mcptt', 'pre-established'],
     ),
+    # The same with separate participating and controlling servers (TS 24.379 clauses 10.1.1.3.1.2, 11.1.1.3.1.2,
+    # 6.3.2.2.5.3; TS 24.380 clause 9.3.2): mcptt-part-1 keeps client-a's session and relays its calls to mcptt-server
+    # (verify_pre_established_split.py over TCP, at mcptt-part-1).
+    lab(
+        'pre-established-split',
+        'single',
+        ['--split', '--pre-established', '--private-call', '--priority'],
+        ['pre_established_scenario'],
+        ['mcptt', 'pre-established', 'split'],
+    ),
     # TS 24.379 clauses 17.3.2.2.1, 17.3.3.2.1 and 17.3.4.2.1: ad hoc group calls over a pre-established session (by
     # list and by criteria), their release and the rejoin over the session (needs a client with these REFERs).
     lab(
@@ -253,6 +263,13 @@ LABS = [
         ['--pre-established', '--private-call', '--adhoc'],
         ['adhoc_pre_established_scenario'],
         ['mcptt', 'pre-established', 'adhoc'],
+    ),
+    lab(
+        'adhoc-pre-established-split',
+        'single',
+        ['--split', '--pre-established', '--private-call', '--adhoc'],
+        ['adhoc_pre_established_scenario'],
+        ['mcptt', 'pre-established', 'adhoc', 'split'],
     ),
     # TS 24.282 clause 18.3, TS 24.582 clause 12: MCData pre-established sessions set up, modified and released by
     # either side; one-to-one and group standalone SDS and SDS sessions over them by REFER, and communications offered
@@ -514,6 +531,22 @@ LABS = [
         ['mcptt', 'split', 'location'],
     ),
     lab('regroup', 'single', ['--regroup'], ['regroup_scenario', 'temporary_group_scenario'], ['mcptt']),
+    # TS 24.379 clauses 10.1.1.4.1.2 and 10.1.1.5, TS 24.380 clause 6.5: south controlled by mcptt-south, which is the
+    # non-controlling function of south in the calls on temporary groups of north and south; combined and split.
+    lab(
+        'temporary-group-merge',
+        'single',
+        ['--regroup', '--temporary-merge'],
+        ['temporary_group_merge_scenario'],
+        ['mcptt', 'regroup'],
+    ),
+    lab(
+        'temporary-group-merge-split',
+        'single',
+        ['--split', '--regroup', '--temporary-merge'],
+        ['temporary_group_merge_scenario'],
+        ['mcptt', 'regroup', 'split'],
+    ),
     # RFC 4825 section 8.2.5 with TS 24.481 clause 7.2.4 and TS 24.484 clause 8.3.2.3: schema validation of the documents.
     lab(
         'group-management',
@@ -773,6 +806,28 @@ LABS = [
     ),
     lab('mcdata', 'single', ['--private-call', '--mcdata', '--mcdata-release'], MCDATA_SIX, ['mcdata']),
     lab('mcdata-ipconn', 'single', ['--private-call', '--mcdata'], ['mcdata_ipconn_scenario'], ['mcdata']),
+    # Separate participating and controlling MCData servers (TS 23.282 clause 6.4.3.1.2): affiliations published per
+    # user and group, SDS and FD on both planes relayed with the PSI asserted, the message store at the participating
+    # servers (mcdata_split_scenario.py; verify_mcdata_split.py over TCP); the media plane, release and enhanced status
+    # scenarios of the combined lab run unchanged through the participating servers.
+    lab(
+        'mcdata-split',
+        'single',
+        ['--private-call', '--mcdata', '--split-mcdata', '--msgstore', '--mcdata-release'],
+        ['mcdata_split_scenario', 'mcdata_media_scenario', 'mcdata_release_scenario', 'mcdata_status_scenario'],
+        ['mcdata', 'split'],
+    ),
+    # The same with protected MCData (CSKs towards the clients) and the protection between the MCData servers under
+    # their SPKs (TS 24.282 clauses 6.5 and 6.6.3.3; verify_mcdata_split.py --protected over TCP); without the media
+    # plane, which CSK-protected signalling keeps from split servers (docs/LIMITATIONS.md).
+    lab(
+        'mcdata-split-protected',
+        'single',
+        ['--private-call', '--mcdata', '--split-mcdata', '--msgstore'] + KEYS + ['--integrity-protection'],
+        ['mcdata_split_scenario'],
+        ['mcdata', 'split', 'protected'],
+        no_payload=True,
+    ),
     lab(
         'mcdata-xml',
         'single',

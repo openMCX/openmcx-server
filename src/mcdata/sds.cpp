@@ -34,8 +34,10 @@ SipResponse DataServer::sds(const SipMessage &sip_request, const User &sender, m
   if (!policy.is_object() || !policy.value("transmit_data", false))
     return reject(403, "200 user not authorised to transmit data", sender.id, request.c_str());
   info.calling_user = sender.id; // TS 24.282 clause 9.2.2.3.1 step 12
-  // Step 12A: present the sender's functional alias only while it is activated.
-  if (!info.functional_alias.empty() && !alias_active(info.functional_alias, sender.id)) info.functional_alias.clear();
+  // Step 12A: present the sender's functional alias only while it is activated; for a user served by a peer, its
+  // participating function checked it (split.cpp).
+  if (!info.functional_alias.empty() && sender.peer.empty() && !alias_active(info.functional_alias, sender.id))
+    info.functional_alias.clear();
   std::map<std::string, std::string> called_aliases; // recipient -> alias it was reached through
   std::vector<BodyPart> binary{signalling, data};
   std::vector<const User *> targets;
@@ -67,7 +69,9 @@ SipResponse DataServer::sds(const SipMessage &sip_request, const User &sender, m
     deliver(*target, info, binary, "sds");
     sent.recipients.insert(target->id);
   }
-  store_communication(sender, targets, info, binary, mcdata::uuid_text(signalling_message.message),
+  std::vector<std::string> recipients;
+  for (const auto *target : targets) recipients.push_back(target->id);
+  store_communication(sender.id, recipients, info, binary, mcdata::uuid_text(signalling_message.message),
                       mcdata::uuid_text(signalling_message.conversation), {});
   if (signalling_message.disposition != mcdata::DispositionRequest::None)
     dispatched_[mcdata::uuid_text(signalling_message.message)] = sent;

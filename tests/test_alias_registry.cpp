@@ -3,9 +3,11 @@
 //
 
 // Functional alias activations (src/server/parts/alias_registry.hpp): the per-alias admission by the alias
-// definition for each service, the take-over, the refresh, the deactivation and the queries.
+// definition for each service, the take-over, the refresh, the deactivation and the queries; on split servers, the
+// owning server's status applied to a served user's entry.
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19).
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 24.484
+// V19.6.0 (Rel-19).
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -103,6 +105,30 @@ void Clause_9A_2_2_3_6_Deactivate() {
   assert(registry.deactivate("alice") == std::set<std::string>({"fa", "fb"}));
   assert(!registry.contains("fb") && registry.activations().size() == 1 && registry.users("none").empty());
 }
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9A.2.2.2.7 (TS 24.281 clause 20.2.2.2.7) at the server serving the user: the owning server's NOTIFY
+// activates a listed activating entry (step 1) and deactivates an unlisted activated or deactivating one (step 2) or
+// an activating one whose current p-id-fa it carries (step 3); the user's NOTIFY with that outcome carries the
+// client's p-id-fa (clause 9A.2.2.2.5 step 2c, clause 9A.2.1.3), except for a change of an activated alias.
+void Clause_9A_2_2_2_7_OwnerStatus() {
+  auto outcome = served_alias_owner_status("activating", true, "onward", "onward", "client");
+  assert(outcome.changed && !outcome.removed && outcome.handled == "client"); // step 1
+  outcome = served_alias_owner_status("activating", true, "", "onward", "client");
+  assert(outcome.changed && !outcome.removed && outcome.handled == "client"); // step 1, a NOTIFY without p-id-fa
+  outcome = served_alias_owner_status("activating", false, "onward", "onward", "client");
+  assert(outcome.changed && outcome.removed && outcome.handled == "client"); // step 3
+  outcome = served_alias_owner_status("activating", false, "", "onward", "client");
+  assert(!outcome.changed && outcome.handled.empty()); // step 3: not this PUBLISH's outcome yet
+  outcome = served_alias_owner_status("deactivating", false, "", "onward", "client");
+  assert(outcome.changed && outcome.removed && outcome.handled == "client"); // step 2
+  outcome = served_alias_owner_status("deactivating", false, "", "onward", "");
+  assert(outcome.changed && outcome.removed && outcome.handled.empty()); // a deactivation of the server's own
+  outcome = served_alias_owner_status("activated", false, "", "onward", "client");
+  assert(outcome.changed && outcome.removed && outcome.handled.empty()); // step 2: a take-over at the owning server
+  outcome = served_alias_owner_status("activated", true, "onward", "onward", "client");
+  assert(!outcome.changed && outcome.handled.empty()); // nothing new
+}
 } // namespace
 
 //------------------------------------------------------------------------------
@@ -111,5 +137,6 @@ int main() {
   Clause_22_2_2_3_3_TakeOver();
   Clause_9A_2_2_3_3_Refresh();
   Clause_9A_2_2_3_6_Deactivate();
+  Clause_9A_2_2_2_7_OwnerStatus();
   std::cout << "alias_registry: all checks passed\n";
 }

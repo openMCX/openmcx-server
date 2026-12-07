@@ -179,7 +179,7 @@ SipResponse DataServer::fd(const SipMessage &received, const User &sender, mcdat
     deliver(*target, delivered, binary, "fd");
     transfer.recipients.insert(target->id);
     count("fd_delivered");
-    store_communication(sender, {target}, info, binary, message_id, mcdata::uuid_text(request.conversation),
+    store_communication(sender.id, {target->id}, info, binary, message_id, mcdata::uuid_text(request.conversation),
                         request.file_url);
   }
   transfers_[message_id] = transfer;
