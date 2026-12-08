@@ -192,7 +192,8 @@ SipResponse DataServer::adhoc_alert_cancel(const User &user, const mcdata::Info 
 // "ad-hoc-emergency-alert-participant-criteria-modification", the ongoing alert's ad hoc group in <mcdata-request-uri>):
 // step 3, the users meeting the new criteria; a) the participants determined and told (clause 16.2A.3.3); b) and c)
 // 200 (OK); d) the initiator cached; e) and 4) the response MESSAGE (clause 6.3.7.1.5: the client ID, the ad hoc group,
-// <response-type> the modification, <adhoc-alert-ind-rcvd> true and the criteria). An initiator without an ongoing alert
+// <response-type> the modification, <adhoc-alert-ind-rcvd> true and the criteria). The alert keeps its ad hoc group (as
+// MCPTT's, TS 24.379 clause 12.1A.3.7): the members it keeps know it by that group. An initiator without an ongoing alert
 // on that group: 404; without the right to raise one (clause 6.3.7.2.8): 403.
 SipResponse DataServer::adhoc_alert_modify(const User &user, const mcdata::Info &info, const Json &policy,
                                            const std::string &location) {
@@ -204,9 +205,8 @@ SipResponse DataServer::adhoc_alert_modify(const User &user, const mcdata::Info 
     return reject(403, "240 Can't determine the adhoc group participants", user.id, "adhoc-alert-modify");
   std::vector<std::string> requested;
   if (auto refused = adhoc_criteria_members(user, info, requested)) return *refused;
-  auto alert = found->second;
-  adhoc_alerts_.erase(found);
-  const auto group = new_adhoc_group();
+  const auto group = found->first;
+  auto &alert = found->second;
   const auto was = alert.members;
   std::set<std::string> now;
   for (const auto &id : requested)
@@ -215,10 +215,8 @@ SipResponse DataServer::adhoc_alert_modify(const User &user, const mcdata::Info 
   alert.criteria = info.participant_criteria;
   if (!info.adhoc_additional_information.empty()) alert.text = info.adhoc_additional_information;
   if (!location.empty()) alert.location = location;
-  adhoc_alerts_[group] = alert;
   event("mcdata_adhoc_alert_modified", {{"user_id", user.id},
                                         {"group_id", group},
-                                        {"previous_group", info.request_uri},
                                         {"criteria", alert.criteria},
                                         {"members", alert.members}});
   adhoc_alert_notify(group, user.id, features::adhoc_member_changes(was, now));
