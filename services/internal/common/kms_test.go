@@ -345,3 +345,34 @@ func TestKMSCertCacheExternalCertificates(test *testing.T) {
 		test.Fatalf("init got External KMS certificates")
 	}
 }
+
+// ------------------------------------------------------------------------------
+// TS 33.180 clause 5.3.1.2: the KMS generates its authority with the configured key period
+// (security.kms_key_period_seconds), 30 days without one; a period shorter than a minute is refused.
+func TestKMSKeyPeriodFromConfiguration(test *testing.T) {
+	for _, entry := range []struct {
+		configured, wanted uint64
+	}{{0, kmsKeyPeriodSeconds}, {120, 120}} {
+		cfg, key := testConfig(), testKey(test)
+		cfg.Security.KMSKeyPeriodSeconds = entry.configured
+		var generated any
+		backend := func(input map[string]any) (json.RawMessage, error) {
+			if input["op"] == "authority-generate" {
+				generated = input["key_period"]
+				return json.RawMessage(`{"private":"test-only"}`), nil
+			}
+			return json.RawMessage(`{"xml":"<KmsResponse/>"}`), nil
+		}
+		if _, err := NewHandlerWithKeys(RoleKMS, cfg, nil, &key.PublicKey, test.TempDir(), WithKeyTool(backend)); err != nil {
+			test.Fatal(err)
+		}
+		if generated != entry.wanted {
+			test.Fatalf("key period %v generated, %d wanted", generated, entry.wanted)
+		}
+	}
+	cfg := testConfig()
+	cfg.Security.KMSKeyPeriodSeconds = 59
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "kms_key_period_seconds") {
+		test.Fatalf("a 59 s key period accepted: %v", err)
+	}
+}

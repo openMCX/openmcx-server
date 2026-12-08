@@ -18,21 +18,15 @@ import (
 // TS 24.484 clause 8.3.2.1: applyProfile returns the user with the parts the MCPTT user profile document governs
 // replaced by what doc says: the private call, ad hoc and group call rights and lists, the emergency entries, the
 // groups (<MCPTTGroupInfo>), <MaxAffiliationsN2>, the functional alias rights and the MCData rights of the ruleset.
-// An element absent from the document grants nothing (TS 24.379: absent or "false" is not authorised). The parts
-// the document has no element for (call forwarding targets and timer, the MCVideo and location records) stay as
-// configured.
+// An element absent from the document grants nothing (TS 24.379: absent or "false" is not authorised); so are the call
+// forwarding settings (TS 24.484 clause 8.3.2.7). The parts the document has no element for (the MCVideo and location
+// records) stay as configured.
 func applyProfile(user User, doc profileXML) User {
 	rights := doc.grantedRights(profileNS)
 	own := doc.Ruleset.granted(profileExtensionNS, profileNS)
 	data := doc.grantedRights(mcdataProfileNS)
 
 	private := &PrivateCallPolicy{}
-	if user.PrivateCall != nil {
-		// Kept: what the document cannot express.
-		private.ForwardImmediate = user.PrivateCall.ForwardImmediate
-		private.ForwardNoAnswer = user.PrivateCall.ForwardNoAnswer
-		private.NoAnswerTimeout = user.PrivateCall.NoAnswerTimeout
-	}
 	private.Allow = rights["allow-private-call"]
 	private.AutomaticCommencement = rights["allow-automatic-commencement"]
 	private.ManualCommencement = rights["allow-manual-commencement"]
@@ -46,6 +40,7 @@ func applyProfile(user User, doc profileXML) User {
 	private.RemoteInit = rights["allow-request-remote-init-private-call"]
 	private.Transfer = rights["allow-call-transfer"]
 	private.ForwardManual = rights["allow-call-forward-manual-input"]
+	private.AllowForwarding = rights["allow-call-forwarding"]
 	private.IncomingAny = rights["allow-to-receive-private-call-from-any-user"]
 	private.AmbientRemote = rights["allow-request-remote-initiated-ambient-listening"]
 	private.AmbientLocal = rights["allow-request-locally-initiated-ambient-listening"]
@@ -70,6 +65,7 @@ func applyProfile(user User, doc profileXML) User {
 	if on := doc.OnNetwork; on != nil {
 		if on.AnyExt != nil {
 			private.IncomingFrom = on.AnyExt.IncomingList.uris()
+			on.AnyExt.forwarding(private)
 		}
 		if alert := on.EmergencyAlert; alert != nil && alert.Entry.EntryInfo == "LocallyDetermined" {
 			private.AlertAny = true
@@ -93,7 +89,8 @@ func applyProfile(user User, doc profileXML) User {
 	user.AdhocCall = &AdhocCallPolicy{Allow: rights["allow-adhoc-group-call"],
 		Participation: rights["allow-adhoc-group-call-participation"], Emergency: rights["allow-emergency-adhoc-group-call"],
 		Imminent: rights["allow-imminent-peril-adhoc-group-call"], Modify: rights["allow-to-modify-adhoc-group-call-participants-info"],
-		Alert: rights["allow-activate-adhoc-group-emergency-alert"], AlertCancel: rights["allow-cancel-adhoc-group-emergency-alert"]}
+		Alert: rights["allow-activate-adhoc-group-emergency-alert"], AlertCancel: rights["allow-cancel-adhoc-group-emergency-alert"],
+		AlertParticipants: rights["allow-to-recv-adhoc-group-emergency-alert-participants-info"]}
 
 	dedicated := func(entry profileEntry) string {
 		if entry.EntryInfo == "DedicatedGroup" {
@@ -108,9 +105,11 @@ func applyProfile(user User, doc profileXML) User {
 		Imminent:        rights["allow-imminent-peril-call"], ImminentGroup: dedicated(groupCall.Imminent.Entry),
 		ImminentCancel: rights["allow-cancel-imminent-peril"],
 		Alert:          rights["allow-activate-emergency-alert"], AlertGroup: dedicated(groupCall.Alert.Entry),
-		AlertCancel: rights["allow-cancel-emergency-alert"]}
+		AlertCancel:          rights["allow-cancel-emergency-alert"],
+		NonAcknowledgedUsers: rights["allow-to-receive-non-acknowledged-users-information"]}
 
 	user.FunctionalAliasTakeover = rights["allow-takeover-functional-alias-other-user"]
+	user.FunctionalAliasQuery = rights["allow-query-functional-alias-other-user"]
 	user.FunctionalAliasBinding = rights["allow-functional-alias-binding-with-group"]
 	user.LocationWhenTalking = rights["allow-location-info-when-talking"]
 	user.TriggerRemoteFloorRequest = rights["allow-trigger-remote-floor-request"]
@@ -149,6 +148,8 @@ func applyProfile(user User, doc profileXML) User {
 		policy.EmergencyGroup = data["allow-emergency-group-call"]
 		policy.ImminentPeril = data["allow-imminent-peril-call"]
 		policy.ImminentPerilCancel = data["allow-cancel-imminent-peril"]
+		policy.RequestAffiliatedGroups = data["allow-request-affiliated-groups"]
+		policy.AffiliateOthers = data["allow-request-to-affiliate-other-users"]
 		policy.EmergencyGroupCancel = own["allow-cancel-group-emergency"]
 		user.MCData = &policy
 	}

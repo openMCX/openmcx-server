@@ -9,13 +9,14 @@ The procedures under test, all of TS 24.379: private call call-back (clause 11.1
 11.1.5.2.1), remotely initiated private call (clause 11.1.7, with <ric-app-level-priority> of clause 11.1.7.2.2 step 3
 b)), unannounced and announced private call transfer (clause 11.1.8, clause 11.1.8.2.3), private call forwarding on
 manual input (clause 11.1.9.2.1), immediate and no-answer forwarding at the terminating participating function (clause
-11.1.1.3.2 steps 4 and 6) and the no answer timer TNP1 (clause 6.3.2.5), with the warning texts 151, 158, 170 and 175 of
-table 4.4.2-2.
+11.1.1.3.2 steps 4 and 6) and the no answer timer TNP1 (clause 6.3.2.5), from the call forwarding settings of the user
+profile (TS 24.484 clause 8.3.2.7), the forwarding lists against <max-immediate-forwardings> (steps 4 a) and 6 a),
+clause 6.3.2.5 step 1)), with the warning texts 151, 158, 170, 174 and 175 of table 4.4.2-2.
 
 Run against a separate four-client fixture prepared with --private-call --private-services. IDs match
 tests/mcptt/PRIVATE_CALL_TEST.md.
 
-Specifications: TS 24.379 V19.7.0 (Rel-19).
+Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19).
 """
 
 import argparse
@@ -31,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # ------------------------------------------------------------------------------
 def main():
-    """Run the checks PS-01 to PS-13 (and PS-06b) and write integration/private-services-results.json."""
+    """Run the checks PS-01 to PS-18 (and PS-06b) and write integration/private-services-results.json."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compose', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
@@ -451,6 +452,292 @@ def main():
         )
         command('client-b', 'hangup')
         wait('PS-13 released', idle)
+
+        # PS-14 to PS-16: warning 174, "maximum number of allowed forwardings exceeded", from the forwarding lists the
+        # forwarded call's client sends (TS 24.379 clause 11.1.1.2.1.1 14C) b), c)) and <max-immediate-forwardings>
+        # (1 in this fixture, TS 24.484 clause 8.4.2.1 item 13 c)).
+        limit = '174 maximum number of allowed forwardings exceeded'
+
+        def failure(role):
+            """The role's last call failure (an empty dict when none)."""
+            return status(role).get('last_call_failure') or {}
+
+        def refused_174(role):
+            """A predicate: the role's last call failure (cleared by its next call) is 403 with warning 174."""
+            return lambda: failure(role).get('status') == 403 and limit in failure(role).get('warning', '')
+
+        def exceeded(by, condition):
+            """A predicate: the server reports a call to by refused with warning 174 for the condition."""
+            return lambda: any(
+                event.get('by') == by and event.get('condition') == condition
+                for event in events('mcptt-server', 'private_call_forwardings_exceeded')
+            )
+
+        def forwarded_by(by):
+            """The server's private_call_forwarded reports of calls forwarded by the user by."""
+            return [event for event in events('mcptt-server', 'private_call_forwarded') if event.get('by') == by]
+
+        # PS-14 TNP1 expiry for a call already forwarded (TS 24.379 clause 6.3.2.5 step 1)): client-b forwards
+        # client-a's call to client-d by manual input, so the call to client-d has an entry in its
+        # <forwarding-other-list>; client-d forwards on no answer, and after TNP1 the caller gets 403 with warning 174
+        # instead of a second forwarding.
+        forwarded_by_d = len(forwarded_by(ids['client-d']))
+        command('client-a', f"private {ids['client-b']} manual")
+        wait('PS-14 callee ringing', lambda: status('client-b').get('call_state') == 'ringing')
+        command('client-b', f"forward {ids['client-d']}")
+        wait(
+            'PS-14 the manually forwarded call rings client-d',
+            lambda: status('client-d').get('call_state') == 'ringing',
+            20,
+        )
+        started = time.monotonic()
+        wait('PS-14 after TNP1 the caller gets 403 with warning 174', refused_174('client-a'), 20)
+        observations['ps14_tnp1_seconds'] = round(time.monotonic() - started, 1)
+        assert observations['ps14_tnp1_seconds'] >= 2, 'refused before TNP1 expired'
+        checks.append('PS-14 the refusal waited for TNP1')
+        wait(
+            'PS-14 the unanswered invitation to client-d is cancelled',
+            lambda: status('client-d').get('call_state') == 'idle',
+        )
+        wait('PS-14 the server reports warning 174 for the no-answer forwarding', exceeded(ids['client-d'], 'no-answer'))
+        assert len(forwarded_by(ids['client-d'])) == forwarded_by_d, 'the call was forwarded a second time'
+        checks.append('PS-14 client-d does not forward the call again')
+        wait('PS-14 released', idle)
+
+        # PS-15 immediate forwarding past <max-immediate-forwardings> (TS 24.379 clause 11.1.1.3.2 step 4 a)): "relay"
+        # forwards immediately to client-c, and client-b's forwarded call to client-c, whose
+        # <forwarding-immediate-list> has one entry, reaches the maximum of 1 at client-c's immediate forwarding.
+        relay = ids['client-d'].replace('client-d', 'relay')
+        forwarded_by_c = len(forwarded_by(ids['client-c']))
+        command('client-b', f"private {relay} auto")
+        wait(
+            'PS-15 the call to "relay" is forwarded immediately to client-c',
+            lambda: any(
+                event.get('reason') == 'immediate' and event.get('to') == ids['client-c'] for event in forwarded_by(relay)
+            ),
+            10,
+        )
+        wait('PS-15 the forwarded call to client-c gets 403 with warning 174', refused_174('client-b'), 20)
+        wait('PS-15 the server reports warning 174 for the immediate forwarding', exceeded(ids['client-c'], 'immediate'))
+        assert len(forwarded_by(ids['client-c'])) == forwarded_by_c and holds(
+            lambda: status('client-c').get('call_state') == 'idle' and status('client-b').get('call_state') == 'idle', 1
+        ), 'the call went on past the maximum'
+        checks.append('PS-15 neither client-c nor its forwarding target client-b is rung again')
+        wait('PS-15 released', idle)
+
+        # PS-16 an unregistered user with forwarding on no answer refuses a call already forwarded on no answer (TS
+        # 24.379 clause 11.1.1.3.2 step 6 a)): "chain" forwards client-b's call to "offline" at once, and "offline"
+        # refuses the forwarded call, whose <forwarding-other-list> has an entry, instead of forwarding it to client-a.
+        chain = ids['client-d'].replace('client-d', 'chain')
+        forwarded_by_offline = len(forwarded_by(offline))
+        command('client-b', f"private {chain} auto")
+        wait(
+            'PS-16 the call to the unregistered "chain" is forwarded on no answer to "offline"',
+            lambda: any(
+                event.get('reason') == 'no-answer' and event.get('to') == offline for event in forwarded_by(chain)
+            ),
+            10,
+        )
+        wait('PS-16 the forwarded call to "offline" gets 403 with warning 174', refused_174('client-b'), 20)
+        wait('PS-16 the server reports warning 174 for the unregistered user', exceeded(offline, 'no-answer'))
+        assert len(forwarded_by(offline)) == forwarded_by_offline and holds(
+            lambda: status('client-a').get('call_state') == 'idle', 1
+        ), '"offline" forwarded the call again'
+        checks.append('PS-16 "offline" does not forward the call to client-a')
+        wait('PS-16 released', idle)
+
+        # PS-17 announced transfer to a user the requester is already in a call with (TS 24.379 clause 11.1.8.2.3 step
+        # 3). client-a, in a call with client-d, announces to client-b the transfer of client-d (step 2, as PS-13);
+        # then it transfers client-b to client-d instead, with whom its call is already established: client-b's call
+        # is held (step 1) and client-d's call re-INVITEd with <transfer-announced-ind> "true" (3) a), b)), which the
+        # server passes on (clause 11.1.1.3.1.3) and client-d answers naming its dialog (clause 11.1.1.2.1.3 step 5A);
+        # the <replaces-header-value> comes back to client-a (3) c)). The announcement is withdrawn once (the two
+        # calls change places again) and made again; client-b, the transferred user (the one allowed to force
+        # automatic commencement), then calls client-d with Replaces (clause 11.1.8.2.2 step 3).
+        def announced(role='client-a'):
+            return status(role).get('announced_transfer') or {}
+
+        def announced_to(target, transferred, existing):
+            """A predicate: client-a's announced transfer of transferred to target has the target's dialog."""
+            return lambda: (
+                announced().get('state') == 'announcing'
+                and announced().get('target') == ids[target]
+                and announced().get('transferred') == ids[transferred]
+                and announced().get('replaces') is True
+                and bool(announced().get('existing')) == existing
+            )
+
+        def reinvites(name='private_transfer_reinvite_answered'):
+            """The server's reports of the announcing re-INVITEs of client-a answered with a <replaces-header-value>."""
+            return [
+                entry
+                for entry in events('mcptt-server', name)
+                if entry.get('user_id') == ids['client-a'] and entry.get('replaces')
+            ]
+
+        def announce_to_existing(label, held, target):
+            """client-a, announcing the transfer of held's user to target's, announces the transfer of target's user
+            to held's instead (step 3): the re-INVITE in held's call, answered with its dialog."""
+            before = len(reinvites())
+            command('client-a', f'transfer {ids[held]} announced')
+            wait(
+                f'{label} the server passes the announcing re-INVITE on and returns the dialog named',
+                lambda: len(reinvites()) > before,
+                20,
+            )
+            wait(
+                f'{label} the requester has the dialog of the user it was already in a call with',
+                announced_to(held, target, True),
+                20,
+            )
+            observations['transfer']['announced'] += 1
+
+        def complete(label, transferred, target, replaced=True):
+            """client-a completes its announced transfer of transferred to target."""
+            replacements = len(events(target, 'private_call_replaced'))
+            command('client-a', f'transfer {ids[target]} complete')
+            wait(
+                f"{label} the transferred user's call reaches the target",
+                lambda: private_active(transferred, target),
+                20,
+            )
+            if replaced:
+                wait(
+                    f"{label} it replaces the requester's call at the target (RFC 3891)",
+                    lambda: len(events(target, 'private_call_replaced')) > replacements,
+                )
+            wait(
+                f'{label} the requester is told of success and has left both calls',
+                lambda: (
+                    outcome('client-a', 'transfer-private-call-response')()
+                    and status('client-a').get('call_state') == 'idle'
+                    and announced().get('state') == 'completed'
+                ),
+                20,
+            )
+            observations['transfer']['completed'] += 1
+            command(transferred, 'hangup')
+            wait(f'{label} released', idle)
+
+        observations['transfer'] = dict(announced=0, completed=0, refer=0)
+        command('client-a', f"private {ids['client-d']} auto")
+        wait('PS-17 call with the later target established', lambda: private_active('client-a', 'client-d'))
+        command('client-a', f"transfer {ids['client-b']} announced")
+        wait(
+            'PS-17 the transfer of client-d is announced to client-b (step 2)',
+            announced_to('client-b', 'client-d', False),
+            20,
+        )
+        wait('PS-17 client-b is in the announcing call', lambda: status('client-b').get('call_state') == 'active')
+        announce_to_existing('PS-17', 'client-d', 'client-b')
+        wait(
+            "PS-17 the server holds client-b's call, the two calls still there",
+            lambda: len([session for session in sessions() if session.get('call_type') == 'private']) == 2,
+        )
+        # No step of clause 11.1.8.2.3 withdraws an announcement by re-INVITE: neither call is ended, the client
+        # takes client-b's call off hold and is back at the transfer of client-d it announced to client-b.
+        command('client-a', f"transfer {ids['client-d']} cancel")
+        wait(
+            'PS-17 withdrawn, the transfer of client-d to client-b is as before',
+            announced_to('client-b', 'client-d', False),
+        )
+        wait(
+            'PS-17 no call ended',
+            lambda: (
+                len([session for session in sessions() if session.get('call_type') == 'private']) == 2
+                and status('client-b').get('call_state') == 'active'
+                and status('client-d').get('call_state') == 'active'
+            ),
+        )
+        announce_to_existing('PS-17 again:', 'client-d', 'client-b')
+        complete('PS-17', 'client-b', 'client-d')
+
+        # PS-18 the same over client-a's pre-established session (TS 24.379 clause 8), in a lab that allows one.
+        server_cfg = json.loads((generated / 'mcptt-server.json').read_text())
+        if server_cfg.get('mcptt', {}).get('resource_sharing', 'none') != 'none':
+
+            def session_free(label):
+                """client-a's session is established and carries no call."""
+                wait(
+                    label,
+                    lambda: (
+                        (status('client-a').get('pre_session') or {}).get('state') == 'established'
+                        and status('client-a').get('call_state') == 'idle'
+                    ),
+                )
+
+            # PS-18a clause 11.1.8.2.3 step 2 a), b) with clause 11.1.1.2.2: client-a, in an on-demand call with
+            # client-b, announces over its session; the 2xx to the REFER, the only response "received for the MCPTT
+            # call", carries client-d's <replaces-header-value>. The server ends client-a's replaced call over the
+            # session.
+            command('client-a', f"private {ids['client-b']} auto")
+            wait('PS-18a on-demand call to transfer established', lambda: private_active('client-a', 'client-b'))
+            command('client-a', 'pre-establish')
+            wait(
+                'PS-18a client-a establishes its session during the call',
+                lambda: (status('client-a').get('pre_session') or {}).get('state') == 'established',
+            )
+            refers = len(events('client-a', 'pre_session_refer_sent'))
+            command('client-a', f"transfer {ids['client-d']} announced")
+            wait(
+                'PS-18a the announcing call goes over the session (REFER)',
+                lambda: len(events('client-a', 'pre_session_refer_sent')) > refers,
+                20,
+            )
+            wait("PS-18a the REFER's 2xx brings client-d's dialog", announced_to('client-d', 'client-b', False), 20)
+            wait('PS-18a client-d is in the announcing call', lambda: status('client-d').get('call_state') == 'active')
+            observations['transfer']['refer'] += 1
+            complete('PS-18a', 'client-b', 'client-d')
+            session_free('PS-18a the session stays, not in use (the server ended the replaced call over it)')
+
+            # PS-18b clause 11.1.8.2.3 steps 1 and 3 with clause 11.1.1.2.1.5: client-a's call with client-d goes over
+            # its session; the hold and the announcing re-INVITE go in the session's dialog, the call to client-b on
+            # demand (the session is in use).
+            refers = len(events('client-a', 'pre_session_refer_sent'))
+            command('client-a', f"private {ids['client-d']} auto")
+            wait('PS-18b call over the session established', lambda: private_active('client-a', 'client-d'))
+            wait('PS-18b by REFER', lambda: len(events('client-a', 'pre_session_refer_sent')) > refers)
+            command('client-a', f"transfer {ids['client-b']} announced")
+            wait(
+                'PS-18b the transfer of client-d is announced to client-b (step 2)',
+                announced_to('client-b', 'client-d', False),
+                20,
+            )
+            wait(
+                'PS-18b the call to client-b went on demand',
+                lambda: (
+                    len(events('client-a', 'pre_session_refer_sent')) == refers + 1
+                    and status('client-b').get('call_state') == 'active'
+                ),
+            )
+            announce_to_existing('PS-18b', 'client-d', 'client-b')
+            complete('PS-18b', 'client-b', 'client-d')
+            session_free('PS-18b the session stays, not in use')
+
+            # PS-18c clause 11.1.8.2.1 (on the response, step 2 a)) with clause 6.2.5.2: the held call with the
+            # transferred user went over the session: once the transfer succeeds client-a leaves it by REFER "BYE".
+            # Over the same session as PS-18b, whose call was held by a re-INVITE in the session's dialog: that hold
+            # was a request of the call (clause 11.1.1.3.1.3), not a modification of the session (clause 8.3.2.1), so
+            # this call starts with the media the session was set up with and can be held in its turn.
+            refers = len(events('client-a', 'pre_session_refer_sent'))
+            command('client-a', f"private {ids['client-b']} auto")
+            wait('PS-18c call over the session established', lambda: private_active('client-a', 'client-b'))
+            wait('PS-18c by REFER', lambda: len(events('client-a', 'pre_session_refer_sent')) > refers)
+            command('client-a', f"transfer {ids['client-d']} announced")
+            wait(
+                'PS-18c the transfer of client-b is announced to client-d',
+                announced_to('client-d', 'client-b', False),
+                20,
+            )
+            left = len(events('client-a', 'pre_session_call_left'))
+            complete('PS-18c', 'client-b', 'client-d')
+            wait(
+                'PS-18c client-a left the held call over its session by REFER "BYE"',
+                lambda: any(entry.get('held') for entry in events('client-a', 'pre_session_call_left')[left:]),
+            )
+            session_free('PS-18c the session stays, not in use')
+            command('client-a', 'pre-session-release')
+            wait('PS-18 client-a has no session', lambda: status('client-a').get('pre_session') is None)
 
         assert status('mcptt-server')['instance_id'] == instance, 'server restarted during scenario'
         checks.append('server instance unchanged')

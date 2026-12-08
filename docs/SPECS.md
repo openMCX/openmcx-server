@@ -25,6 +25,7 @@ here in the same step.
 | TS 24.482 | MC services identity management | V19.1.0 | 2026-07 |
 | TS 24.483 | MC services management object | V19.2.0 | 2026-01 |
 | TS 24.484 | MC services configuration management | V19.6.0 | 2026-07 |
+| TS 24.545 | SEAL location management | V19.4.0 | 2026-02 |
 | TS 24.581 | MCVideo media plane control (transmission control) | V19.2.0 | 2026-08 |
 | TS 24.582 | MCData media plane control | V19.0.0 | 2025-10 |
 | TS 26.179 | MCPTT codecs and media handling | V19.0.0 | 2025-10 |
@@ -51,7 +52,7 @@ References to these are written in the same form but not yet checked against the
 
 | Specification | Title (short) |
 |---|---|
-| TS 24.545 | SEAL location management |
+| TS 33.310 | Network domain security; authentication framework (certificates, CRLs), V19.5.0 |
 | TS 24.229 | IP multimedia call control based on SIP and SDP (IMS) |
 | TS 29.283 | Diameter data management applications |
 | TS 29.229 | Cx and Dx interfaces (Supported-Features AVP) |
@@ -68,6 +69,15 @@ References to these are written in the same form but not yet checked against the
 | TS 33.210 / TS 33.220 | Network domain security / generic bootstrapping architecture |
 | TS 23.289 | MC services over 5G system |
 | TS 23.003 | Numbering, addressing and identification |
+
+## OMA
+
+TS 24.282 clause 21 builds the MCData message store on this API (its reference [66]); the code cites it as
+`OMA NMS clause 6.8`. Its text is not in ssot-specs.
+
+| Specification | Title (short) | Version | Date |
+|---|---|---|---|
+| OMA-TS-REST_NetAPI_NMS | RESTful Network API for Network Message Storage | V1.0 Candidate (OMA-TS-REST_NetAPI_NMS-V1_0-20190528-C) | 2019-05 |
 
 ## IETF
 

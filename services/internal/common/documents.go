@@ -40,6 +40,7 @@ type publicUser struct {
 	GroupCall    *GroupCallPolicy   `json:"group_call,omitempty"`
 	// <allow-takeover-functional-alias-other-user>.
 	FunctionalAliasTakeover bool `json:"functional_alias_takeover,omitempty"`
+	FunctionalAliasQuery    bool `json:"functional_alias_query,omitempty"`
 	FunctionalAliasBinding  bool `json:"functional_alias_binding,omitempty"`
 	MaxAffiliations         int  `json:"max_affiliations,omitempty"`
 	// <allow-request-affiliated-groups> and <allow-request-to-affiliate-other-users> (TS 24.484 tables 8.3.2.7-24
@@ -59,6 +60,9 @@ type publicUser struct {
 	MCVideoID            string          `json:"mcvideo_id,omitempty"`
 	MCVideo              map[string]any  `json:"mcvideo,omitempty"`
 	Location             *LocationPolicy `json:"location,omitempty"`
+	// TS 24.484 clause 8.3.2.1 item 8g: the user profile's <MissionCriticalOrganization> (the system's organisation),
+	// which the servers send as <mc-org> (TS 24.379 clauses 6.3.3.1.12 and 6.3.3.1.23).
+	Organization string `json:"organization,omitempty"`
 }
 
 // ------------------------------------------------------------------------------
@@ -97,9 +101,10 @@ func (svc *service) routesCMS(mux *http.ServeMux) {
 	mux.HandleFunc("GET /xcap-root/org.3gpp.mcvideo.user-profile/users/{mcvideoID}/{document}", svc.getMCVideoProfile)
 	mux.HandleFunc("PUT /xcap-root/org.3gpp.mcvideo.user-profile/users/{mcvideoID}/{document}", svc.putMCVideoProfile)
 	mux.HandleFunc("GET /xcap-root/org.3gpp.mcdata.user-profile/users/{mcdataID}/{document}", svc.getMCDataProfile)
-	// TS 24.484 clauses 8.4.2.8, 9.4.2.8 and 10.4.2.8: the global service configuration documents.
+	// TS 24.484 clauses 8.4.2.8, 9.4.2.8 and 10.4.2.8: the global service configuration documents, read by the users
+	// and the servers (clause 6.3.3.3) and replaced by an administrator (clause 6.3.4.3).
 	mux.HandleFunc("GET /xcap-root/{auid}/global/{document}", svc.getServiceConfig)
-	mux.HandleFunc("GET /internal/service-config", svc.getInternalServiceConfig)
+	mux.HandleFunc("PUT /xcap-root/{auid}/global/{document}", svc.putServiceConfig)
 	mux.HandleFunc("GET /xcap-root/"+locationConfigAUID+"/users/{serviceID}/{document}", svc.getLocationConfig)
 	// TS 24.484 clause 8.2.1A: the MCPTT UE configuration document of a user's UE.
 	mux.HandleFunc("GET /xcap-root/"+mcpttUEConfigAUID+"/users/{mcpttID}/{document}", svc.getMCPTTUEConfig)
@@ -628,9 +633,9 @@ func (svc *service) getInternalUser(writer http.ResponseWriter, request *http.Re
 	// The rights of an uploaded MCPTT user profile document (TS 24.484 clause 6.3.4.3).
 	user = svc.effectiveUser(user)
 	writeJSON(writer, http.StatusOK, publicUser{ProfileIndex: user.profileIndex(), MCID: user.MCID, MCPTTID: user.MCPTTID, SIPURI: user.SIPURI, ClientID: user.ClientID, Groups: user.Groups, PrivateCall: user.PrivateCall, AdhocCall: user.AdhocCall, GroupCall: user.GroupCall,
-		FunctionalAliasTakeover: user.FunctionalAliasTakeover, FunctionalAliasBinding: user.FunctionalAliasBinding, MaxAffiliations: user.MaxAffiliations,
+		FunctionalAliasTakeover: user.FunctionalAliasTakeover, FunctionalAliasQuery: user.FunctionalAliasQuery, FunctionalAliasBinding: user.FunctionalAliasBinding, MaxAffiliations: user.MaxAffiliations,
 		RequestAffiliatedGroups: user.RequestAffiliatedGroups, AffiliateOthers: user.AffiliateOthers,
-		Regroup: user.Regroup, LocationWhenTalking: user.LocationWhenTalking, TriggerRemoteFloorRequest: user.TriggerRemoteFloorRequest, RemoteGroupSelection: user.RemoteGroupSelection, MCDataID: user.MCDataID, MCData: user.MCData, MCVideoID: user.MCVideoID, MCVideo: user.MCVideo, Location: user.Location})
+		Regroup: user.Regroup, LocationWhenTalking: user.LocationWhenTalking, TriggerRemoteFloorRequest: user.TriggerRemoteFloorRequest, RemoteGroupSelection: user.RemoteGroupSelection, MCDataID: user.MCDataID, MCData: user.MCData, MCVideoID: user.MCVideoID, MCVideo: user.MCVideo, Location: user.Location, Organization: svc.cfg.organization()})
 }
 
 // ------------------------------------------------------------------------------

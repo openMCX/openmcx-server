@@ -146,6 +146,12 @@ McpttInfo full_info(const ServiceProfile &service) {
   // xs:nonNegativeInteger.
   info.user_requested_priority = 7;
   info.used_priority = 0;
+  // TS 24.379 clause 6.3.3.1.24 5) c) i), ii) (TS 24.281 annex F.1.2): the ad hoc group emergency alert participant
+  // lists, mcpttIdListType (mcvideoIdListType).
+  info.adhoc_alert_participants = std::vector<std::string>{"sip:bob@example.test", "sip:carol@example.test"};
+  info.adhoc_alert_not_acknowledged = std::vector<std::string>{"sip:carol@example.test"};
+  // TS 24.379 clause 6.3.3.3 and annex F.1.3 n): the <non-acknowledged-user> elements (MCPTT only).
+  if (!video) info.non_acknowledged_users = {"sip:bob@example.test", "sip:carol@example.test"};
   // TS 24.379 annex F.1.2 and clause 11.1.1.2.1.1 14C) e) ii) C), D): the forwarding lists (MCPTT only).
   if (!video) {
     info.forwarding_immediate_list = std::vector<ForwardingEntry>{
@@ -178,6 +184,7 @@ McpttInfo full_info(const ServiceProfile &service) {
                   {"forwarding-sequence-number", "1"},
                   {"forwarding-call-outcome", "success"},
                   {"forwarded-by-functional-alias", "sip:forwarder-fa@example.test"},
+                  {"forwarding-target-is-functional-alias", "true"},
                   {"req-type", "functional-alias-status-determination"},
                   {"resp-type", "ad-hoc-emergency-alert-participant-criteria-modification"},
                   {"mc-service-auth-result", "true"},

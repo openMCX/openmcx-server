@@ -6,10 +6,11 @@
 """Exercise the MCData message store (TS 24.282 clause 21): the control of communications storage
 (TS 24.282 clauses 21.3.2.2, 21.3.2.3 and 21.3.3.2, refused with the Warning codes 234 and 235 of
 TS 24.282 table 4.9.2-2), the deposit of one-to-one, group and file distribution communications
-(TS 24.282 clause 21.2.5A), the message store client procedures (TS 24.282 clauses 21.2.1 to
-21.2.24), notification channels and subscriptions (TS 24.282 clauses 21.2.12A, 21.2.13A, 21.2.16,
-21.2.19 and 21.2.22), and a file sent by reference to the message store (TS 24.282 clauses 10.2.2.1
-and 10.2.2.2).
+(TS 24.282 clause 21.2.5A), over the signalling plane, HTTP and the media plane (TS 24.282 clauses 9.2.3,
+9.2.4 and 10.2.5), the message store client procedures (TS 24.282 clauses 21.2.1 to 21.2.24) with the
+SelectionCriteria of an object search and the listFilter of a folder (OMA NMS clauses 6.8 and 6.14.3),
+notification channels and subscriptions (TS 24.282 clauses 21.2.12A, 21.2.13A, 21.2.16, 21.2.19 and 21.2.22), and
+a file sent by reference to the message store (TS 24.282 clauses 10.2.2.1 and 10.2.2.2).
 
 Run against a four-client fixture prepared with --mcdata --msgstore. Check IDs match
 tests/mcdata/MCDATA_MESSAGE_STORE_TEST.md.
@@ -389,6 +390,183 @@ def main():
         wait(
             'MS-12 unsubscribing removes the channel and the subscription',
             lambda: 'channel' not in store('client-a') and 'subscription' not in store('client-a'),
+        )
+
+        # MS-13 to MS-15: the communications over the media plane are deposited too (TS 24.282 clause 21.3.1 with
+        # clauses 9.2.3, 9.2.4 and 10.2.5): what the server received in MSRP SEND requests. The internal dates of the
+        # objects are whole seconds: those stored from here on are not older than started.
+        time.sleep(1.1)
+        started = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        base = deposited()
+        command('client-a', f'sds-media {ids["client-b"]} stored-media-sds')
+        wait(
+            'MS-13 a one-to-one SDS over the media plane is deposited for its sender and its recipient',
+            lambda: deposited() >= base + 2,
+        )
+        outgoing = list(objects_where('client-a', Text='stored-media-sds').values())
+        check(
+            'MS-13 the sender finds its outgoing copy with the SDS parts the server received over MSRP',
+            len(outgoing) == 1
+            and outgoing[0].get('Direction') == 'Out'
+            and outgoing[0].get('Request-Type') == 'one-to-one-sds'
+            and outgoing[0].get('To') == ids['client-b']
+            and outgoing[0].get('parts') == 2,
+        )
+        incoming = list(objects_where('client-b', Text='stored-media-sds').values())
+        check(
+            'MS-13 the recipient finds it as an incoming object from the sender, with the same Message ID',
+            len(incoming) == 1
+            and incoming[0].get('Direction') == 'In'
+            and incoming[0].get('From') == ids['client-a']
+            and incoming[0].get('Message-Id') == outgoing[0].get('Message-Id'),
+        )
+        command('client-a', f'sds-session {ids["client-b"]}')
+        wait(
+            'MS-14 an SDS session is established',
+            lambda: status('client-a').get('mcdata_media_session') and status('client-b').get('mcdata_media_session'),
+        )
+        base = deposited()
+        command('client-a', 'sds-session send stored-session-a')
+        wait('MS-14 a message of the session is deposited for both participants', lambda: deposited() >= base + 2)
+        command('client-b', 'sds-session send stored-session-b')
+        wait('MS-14 and so is the answer of the invited participant', lambda: deposited() >= base + 4)
+        answer_in = list(objects_where('client-a', Text='stored-session-b').values())
+        answer_out = list(objects_where('client-b', Text='stored-session-b').values())
+        check(
+            'MS-14 each message is an outgoing object of the participant that sent it and an incoming one of the other',
+            len(answer_in) == 1
+            and answer_in[0].get('Direction') == 'In'
+            and answer_in[0].get('From') == ids['client-b']
+            and answer_in[0].get('Request-Type') == 'one-to-one-sds-session'
+            and len(answer_out) == 1
+            and answer_out[0].get('Direction') == 'Out'
+            and len(objects_where('client-a', Text='stored-session-a', Direction='Out')) == 1
+            and len(objects_where('client-b', Text='stored-session-a', Direction='In')) == 1,
+        )
+        command('client-a', 'sds-session close')
+        wait(
+            'MS-14 the session is released',
+            lambda: (
+                not status('client-a').get('mcdata_media_session')
+                and not status('client-b').get('mcdata_media_session')
+            ),
+        )
+        media_file = b'media-plane-file-' + hashlib.sha256(b'media').hexdigest().encode()
+        (args.artifacts / 'client-a' / 'media-stored.bin').write_bytes(media_file)
+        base = deposited()
+        command('client-a', f'fd-media mandatory {ids["client-b"]} /artifacts/client-a/media-stored.bin')
+        wait(
+            'MS-15 a file sent over the media plane is deposited for its sender and its recipient',
+            lambda: deposited() >= base + 2,
+            40,
+        )
+
+        # ------------------------------------------------------------------------------
+        # The role's stored copies of the file sent over the media plane: the FD signalling and the file itself.
+        def media_copies(role):
+            return {
+                key: entry
+                for key, entry in sync(role).items()
+                if entry.get('Request-Type') == 'one-to-one-fd' and entry.get('parts') == 2
+            }
+
+        received_copy = media_copies('client-b')
+        check(
+            'MS-15 each finds one object with the FD signalling payload and the file',
+            len(media_copies('client-a')) == 1
+            and len(received_copy) == 1
+            and next(iter(received_copy.values())).get('Direction') == 'In',
+        )
+        command('client-b', f'mcdata-msgstore payload {next(iter(received_copy))} 2')
+        wait(
+            'MS-15 the payload part of the object is the file as it was sent over MSRP',
+            lambda: (store('client-b').get('payload') or {}).get('sha256') == hashlib.sha256(media_file).hexdigest(),
+        )
+
+        # MS-16: the SelectionCriteria of an object search (TS 24.282 clause 21.2.2; OMA NMS clause 6.8).
+        # ------------------------------------------------------------------------------
+        # The objects a search of the role finds, as the client keeps them, in the order answered.
+        def found(role, text):
+            op(role, 'search ' + text, 200)
+            return [store(role)['objects'][key] | {'id': key} for key in store(role).get('search', [])]
+
+        sent_since = found('client-a', f'since={started} Direction=Out sort=date:asc')
+        check(
+            'MS-16 a search by date and attribute finds the three outgoing objects stored since, the oldest first',
+            [entry.get('Text') for entry in sent_since] == ['stored-media-sds', 'stored-session-a', None]
+            and sent_since[2].get('Request-Type') == 'one-to-one-fd',
+        )
+        check(
+            'MS-16 maxDate is exclusive: nothing that old was stored since',
+            not found('client-a', f'since={started} before={started}'),
+        )
+        newest = found('client-a', f'since={started} Direction=Out sort=date max=2')
+        cursor = store('client-a').get('search_cursor')
+        check(
+            'MS-16 a sorted search answers the newest first, in batches with a cursor',
+            [entry['id'] for entry in newest] == [entry['id'] for entry in reversed(sent_since)][:2] and cursor,
+        )
+        rest = found('client-a', f'since={started} Direction=Out sort=date max=2 cursor={cursor}')
+        check(
+            'MS-16 the cursor leads to the rest',
+            [entry['id'] for entry in rest] == [sent_since[0]['id']] and not store('client-a').get('search_cursor'),
+        )
+        check(
+            'MS-16 a whole word search finds the text of an SDS',
+            [entry.get('Text') for entry in found('client-a', 'word=session Direction=Out')] == ['stored-session-a'],
+        )
+        check('MS-16 but not a part of a word', not found('client-a', 'word=sessio'))
+        check(
+            'MS-16 a text search is a substring search whatever the case',
+            {entry.get('Text') for entry in found('client-a', 'text=STORED-SESSION')}
+            == {'stored-session-a', 'stored-session-b'},
+        )
+        by_name = found('client-a', 'file=media-stored')
+        check(
+            'MS-16 a file name search finds the file sent over the media plane',
+            [entry['id'] for entry in by_name] == [sent_since[2]['id']],
+        )
+        either = found('client-a', 'or Text=stored-media-sds Text=stored-session-b')
+        check(
+            'MS-16 the Or operator finds the objects meeting either criterion',
+            {entry.get('Text') for entry in either} == {'stored-media-sds', 'stored-session-b'},
+        )
+        others = found('client-a', f'not since={started} Direction=Out')
+        check(
+            'MS-16 the Not operator finds the objects that do not meet all the criteria',
+            others and not {entry['id'] for entry in others} & {entry['id'] for entry in sent_since},
+        )
+        unseen = found('client-a', f'noflag=\\Seen From={ids["client-b"]} Conversation-Id=none')
+        check('MS-16 an attribute that no object has matches nothing', not unseen)
+        check(
+            'MS-16 a search by sender and a flag that is not set finds the unread objects of that sender',
+            {entry.get('Text') for entry in found('client-a', f'noflag=\\Seen From={ids["client-b"]}')}
+            >= {'notified-deposit', 'after-restart', 'stored-session-b'},
+        )
+        op('client-a', 'search since=yesterday', 400)  # a minDate that is not an xsd:dateTimeStamp
+
+        # MS-17: the content of a folder as its query asks (TS 24.282 clause 21.2.18; OMA NMS clause 6.14.3).
+        everything = {entry['id']: entry for entry in found('client-a', 'sort=date:asc')}
+        op('client-a', 'folder root subfolders counts', 200)
+        root = store('client-a').get('folder', {})
+        check(
+            'MS-17 the root lists its subfolders, not its objects, and counts the objects below it',
+            {folders['/Inbox'], folders['/Squad1']} <= set(root.get('subfolders', []))
+            and not root.get('objects')
+            and root.get('attributes', {}).get('SubtreeMsgCount') == str(len(everything))
+            and root.get('path') == '/',
+        )
+        in_inbox = {key for key, entry in everything.items() if entry.get('folder') == '/Inbox'}
+        listed, cursor = [], ''
+        for _ in range(len(in_inbox)):
+            op('client-a', f'folder {folders["/Inbox"]} objects max=2' + (f' cursor={cursor}' if cursor else ''), 200)
+            listed += store('client-a')['folder']['objects']
+            cursor = store('client-a')['folder'].get('cursor')
+            if not cursor:
+                break
+        check(
+            'MS-17 a large folder is listed in batches, each cursor leading to the next',
+            len(in_inbox) > 2 and len(listed) == len(in_inbox) and set(listed) == in_inbox,
         )
         observations['server'] = status('mcdata-server').get('msgstore')
         observations['objects'] = {role: len(store(role).get('objects', {})) for role in roles}

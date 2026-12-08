@@ -10,8 +10,9 @@ the MCData Protected Payload message (TS 33.180 clause 8.5.4.1, table 8.5.4.1-1;
 6.6.3.1), with the optional payload authentication of TS 33.180 clause 8.5.5, of each SIP MESSAGE; checks that the
 MCData server relays both unchanged, that every signalling body is protected under a CSK (TS 33.180 clause 9.5), that no
 MCData ID or access token crosses in clear in an XML body (TS 24.282 clauses 4.6 and 6.5.2), that the media plane offers
-and MSRP bodies are protected likewise, and that no text the scenario sent appears anywhere in the capture. It cannot
-decrypt.
+and MSRP bodies are protected likewise, that the ad hoc groups' requests name the preconfigured group and their
+payloads are under its GMK-ID (TS 24.282 clause 24), and that no text the scenario sent appears anywhere in the
+capture. It cannot decrypt.
 
 Usage: verify_mcdata_protected.py capture.pcap --results mcdata-protected-results.json --output result.json
 
@@ -87,7 +88,7 @@ def unsigned(body):
 
 # ------------------------------------------------------------------------------
 def main():
-    """Decode the capture, run the checks W-00 to W-15 (raising at the first failure) and write the result file."""
+    """Decode the capture, run the checks W-00 to W-19 (raising at the first failure) and write the result file."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('capture', type=Path)
     parser.add_argument('--results', type=Path, required=True)
@@ -280,6 +281,122 @@ def main():
             media_files and set(media_files) == {0x42},
             json.dumps(media_files),
         )
+        # TS 24.282 clause 24 with clause 24.1 and TS 33.180 clause 8.4: the ad hoc groups' end-to-end security under
+        # the GMK of the preconfigured group (a lab prepared with --mcdata-adhoc-security).
+        observations = json.loads(args.results.read_text())['observations']
+        adhoc_key_group = observations.get('adhoc_key_group') or ''
+        if adhoc_key_group:
+            adhoc_gmk = int(observations['adhoc']['gmk_id'], 16)
+
+            # ------------------------------------------------------------------------------
+            def named(message):
+                """The <preconfigured-group-id> of the message's mcdata-info."""
+                return message['info'].get('preconfigured-group-id', '')
+
+            determinations = [
+                message
+                for message in messages
+                if message['request']
+                and message['method'] == 'MESSAGE'
+                and message['info'].get('request-type') == 'ad-hoc-group-determination'
+            ]
+            check('W-16 ad hoc group determination requests captured (TS 24.282 24.2.7.2)', len(determinations) >= 2)
+            check(
+                'W-16 a determination carries no payload and no <preconfigured-group-id>',
+                all(PAYLOAD not in message['parts'] and not named(message) for message in determinations),
+            )
+            determined = [
+                message
+                for message in messages
+                if not message['request']
+                and message['method'] == 'MESSAGE'
+                and message['status'] == 200
+                and header(message, 'call-id') in {header(request, 'call-id') for request in determinations}
+            ]
+            check(
+                'W-16 each is answered 200 with the <preconfigured-group-id> of the preconfigured group (24.4.7.2 6)',
+                len(determined) >= len(determinations)
+                and all(named(message) == adhoc_key_group for message in determined),
+                json.dumps([named(message) for message in determined]),
+            )
+            adhoc_sds = [message for message in sds if message['info'].get('request-type') == 'ad-hoc-group-sds']
+            check(
+                'W-17 ad hoc group SDS requests captured, sent and delivered', len(adhoc_sds) >= 9, str(len(adhoc_sds))
+            )
+            check(
+                'W-17 every ad hoc group SDS names the preconfigured group, sent and delivered (9.2.2.2.1 3A)',
+                all(named(message) == adhoc_key_group for message in adhoc_sds),
+                json.dumps([named(message) for message in adhoc_sds]),
+            )
+            check(
+                'W-17 every ad hoc group payload is under the GMK-ID of the preconfigured group, not the group\'s',
+                all(
+                    protected_payload(unsigned(message['parts'][PAYLOAD])[0])['dppk_id'] == adhoc_gmk
+                    for message in adhoc_sds
+                ),
+            )
+            check(
+                'W-17 no other payload is under that GMK-ID',
+                keys[adhoc_gmk] == {'ad-hoc-group-sds'},
+                json.dumps(sorted(keys[adhoc_gmk])),
+            )
+            adhoc_types = ('adhoc-group-sds-session', 'adhoc-group-fd-session')
+            invites = [
+                message
+                for message in messages
+                if message['request']
+                and message['method'] == 'INVITE'
+                and message['info'].get('request-type') in adhoc_types
+            ]
+            asked = [message for message in invites if message['info'].get('end-to-end-security') == 'true']
+            invited = [message for message in invites if named(message)]
+            check(
+                'W-18 the initiator asks for <end-to-end-security> in each ad hoc INVITE (24.2.2.1.1)',
+                len(asked) >= 3 and all(not named(message) for message in asked),
+                str(len(asked)),
+            )
+            check(
+                'W-18 every invitation names the <preconfigured-group-id> and no <end-to-end-security> (24.4.2.1.1 7d)',
+                len(invited) >= 2 * len(asked)
+                and len(invited) + len(asked) == len(invites)
+                and all(
+                    named(message) == adhoc_key_group and 'end-to-end-security' not in message['info']
+                    for message in invited
+                ),
+                json.dumps([len(invited), len(asked), len(invites)]),
+            )
+            answers = [
+                message
+                for message in messages
+                if not message['request']
+                and message['method'] == 'INVITE'
+                and message['status'] == 200
+                and header(message, 'call-id') in {header(request, 'call-id') for request in asked}
+            ]
+            check(
+                'W-18 the 200 (OK) to the initiator names the <preconfigured-group-id> (24.4.2.2)',
+                len(answers) >= len(asked) and all(named(message) == adhoc_key_group for message in answers),
+                json.dumps([named(message) for message in answers]),
+            )
+            # The DATA PAYLOADs and file chunks in MSRP under the GMK-ID of the preconfigured group: the Protected
+            # Payload header (table 8.5.4.1-1, DPPK-ID at octets 28 to 31), inside the signature wrapper if signed.
+            under_adhoc = 0
+            for marker in (payload_marker, file_marker):
+                for index in range(len(msrp)):
+                    if not msrp.startswith(marker, index):
+                        continue
+                    start = index + len(marker)
+                    if msrp[start] & 0x80:
+                        start += 4
+                    under_adhoc += int.from_bytes(msrp[start + 28 : start + 32], 'big') == adhoc_gmk
+            check(
+                'W-19 the ad hoc payloads and file in MSRP are under the GMK-ID of the preconfigured group',
+                under_adhoc >= 9,
+                str(under_adhoc),
+            )
+            result['adhoc'] = dict(
+                determinations=len(determinations), sds=len(adhoc_sds), invites=len(invites), msrp=under_adhoc
+            )
         check(
             'W-07 no text the scenario sent appears in clear anywhere in the capture',
             texts and not [content_type for content_type in texts if content_type.encode() in raw],

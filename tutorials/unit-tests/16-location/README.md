@@ -236,7 +236,7 @@ To use images you built yourself, change the `image:` lines in `docker-compose.y
   container has a fixed address, so the capture reads by role. The status files are in a volume, and the capture runs
   on the lab's bridge.
 - `run.sh`: LOC-01 to LOC-17 of `tests/integration/location_scenario.py`. Left out: the SEAL location management
-  checks (SL-01 to SL-06), which run over HTTPS to the LMS and would show nothing in the capture; MCData and MCVideo
+  checks (SL-01 to SL-10), which run over HTTPS to the LMS and would show nothing in the capture; MCData and MCVideo
   location as their own scenarios (`mcdata_location_scenario.py`, `mcvideo_location_scenario.py`, in labs of their
   own) — the MCData server's configurations and reports appear here only alongside MCPTT's.
 - `captures/16-location-full.pcap.gz`: the reference run.

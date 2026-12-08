@@ -50,7 +50,9 @@ enum class HttpTrust { configured, configured_and_system };
 // TS 33.180 clause 6.1.1 with TS 33.310 clauses 6.1.1 and 6.1a: crl_file, when not empty, is a PEM file of the CRLs
 // (version 2, full, not signed with MD2, MD5 or SHA-1) that verify the revocation status of every certificate of the
 // server's chain; it is read again for each request. A certificate without a valid CRL of its issuer in the file, or
-// listed in one, fails the TLS handshake (TS 33.310 clauses 5.2.2.2 and 7.6).
+// listed in one, fails the TLS handshake (TS 33.310 clauses 5.2.2.2 and 7.6). With or without the file, a certificate
+// that names http CRL distribution points and has no current CRL in the file is checked against the CRL retrieved
+// from them (TS 33.310 clauses 6.3.1, 7.1 and 7.6; mcx/crl.hpp); when none can be had, the handshake fails.
 class HttpClient {
 public:
   explicit HttpClient(std::string ca_file, HttpTimeouts timeouts = {}, HttpAddressMap address_map = {},

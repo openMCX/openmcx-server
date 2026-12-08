@@ -83,7 +83,8 @@ def login(user, password, client_id, redirect_uri, scope='openid'):
             code_challenge_method='S256',
         )
     )
-    status, _, body = request('GET', f'{IDMS}/authorize?{query}')
+    # Accept: application/json asks for the IdMS's request ID, not its sign-in form (TS 24.482 clause 6.3.1 item 2 gives the form by default).
+    status, _, body = request('GET', f'{IDMS}/authorize?{query}', headers={'Accept': 'application/json'})
     if status != 200:
         return dict(status=status, stage='authorize')
     form = urllib.parse.urlencode(

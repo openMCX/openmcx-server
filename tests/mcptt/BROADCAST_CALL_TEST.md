@@ -47,8 +47,14 @@ option also adds a group-broadcast group (initiator client-a; its subordinates a
 user-broadcast group (client-b, client-c, client-d), an emergency policy for client-c on the second group, client-d as
 overrider, and lets client-a and client-b raise and cancel emergency and imminent peril on the first group.
 
+The protected hierarchy calls (PB-01 to PB-05) run in the `broadcast-protected` lab (`--broadcast --protected`):
+
+```bash
+tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =broadcast-protected --transport both
+```
+
 Over debug TCP SIP the run also captures at the MCPTT server and checks the capture with
-`tests/integration/verify_broadcast_call.py`. It does not need tshark: it reuses the SIP reassembly of
+`tests/integration/verify_broadcast_call.py` (`verify_protected.py` in the protected lab). It does not need tshark: it reuses the SIP reassembly of
 `verify_private_call.py` and decodes the floor messages itself.
 
 ## Checks
@@ -76,6 +82,11 @@ Over debug TCP SIP the run also captures at the MCPTT server and checks the capt
 | BC-20 | Wire: emergency broadcast INVITE with `broadcast-ind`, `emergency-ind` and Resource-Priority; fan-out INVITEs with both indications; the receiver's 403; broadcast floor frames with B+D and B+E, and none with D+E |
 | BC-21 | External dissection: tshark decodes the Floor Indicator values 0x5000 and 0x4800 without expert diagnostics |
 | BC-22 | Unit cases in `test_floor`: B+D and B+E encode; D+E, A+D and B+C are refused; `floor_call_type_bits` for every combination |
+| PB-01 | Protected lab (`tests/integration/protected_broadcast_scenario.py`): the four clients are authorised and affiliated, each holding its selected group's GMK |
+| PB-02 | Protected group-broadcast call (TS 33.180 §7.3.5): the receivers, on the subordinate groups and holding no key of the group-broadcast group, subscribe to its GKTP on the invitation, answer once its GMK is installed (logged: the wait, the installed GMK, the 200), and decrypt the initiator's speech with no rejected packet; the GMS gives the GMK to the subordinate groups' members |
+| PB-03 | A second group-broadcast call is answered at once with the GMK kept (no new wait) |
+| PB-04 | Protected user-broadcast call (TS 33.180 §7.3.4): its users, on their own groups, obtain the user-broadcast group's GMK on the invitation and decrypt the speech |
+| PB-05 | The server ended no protected leg; over debug TCP `verify_protected.py` checks the SRTP/SRTCP structure and the GKTP NOTIFYs in the capture |
 
 ## High-level call flow
 
@@ -128,6 +139,6 @@ The server sends the BYEs as soon as the initiator no longer holds the floor, wi
 | Authorization source | The optional `broadcast_members` list comes from server or GMS `call_policy` JSON, not a TS 24.481/24.484 XML document. By default any member may broadcast, as §4.12 describes for this release. |
 | Pre-established sessions, chat model, functional aliases | A broadcast in a REFER `body` on a pre-established session (§6.2.8.2 step 2) is tested by the conformance tests of TS 37.579-2 6.1.1.17 and 6.1.1.18, not here. Chat-group broadcast and functional-alias broadcast are not in present edition. |
 | Off-network broadcast | GROUP CALL BROADCAST messages and timers TFB1–TFB3 (§10.3): not in present edition. |
-| Protected media | Broadcast was tested with clear media only. The protected group profile applies unchanged but was not exercised with broadcast. |
+| Protected media | Group-broadcast and user-broadcast calls are tested protected (PB-01 to PB-05) on one server; the prearranged broadcast call, override and emergency broadcast with clear media only. |
 | Multiple servers | Covered: the broadcast scenario also runs with separate participating and controlling servers. |
 | Wire qualification | In-repository decoders and tshark dissection; no independent-peer run. |

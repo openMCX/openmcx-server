@@ -201,6 +201,22 @@ int main() {
     reject([&] { bob.accept_csk("sip:alice@example.org", wire); });
     reject([&] { bob.accept_csk("sip:other@example.org", wire); });
     reject([&] { bob.accept_csk("sip:alice@example.org", wire + "\n"); });
+    // TS 33.180 clause 9.2.1.4 and annex E.6.10: a CSK expires at the end of the identity key period; a renewal that
+    // must outlive a key expiring then lasts to the end of the following key period, and the client accepts it.
+    {
+      const auto period = alice.key_period_seconds();
+      check(period == 2592000, "key period of the Home KMS");
+      const auto end = csk.properties->expiry_unix_seconds;
+      const auto unix_now = now() - 2208988800ULL;
+      check(end > unix_now && end <= unix_now + period && (end + 2208988800ULL) % period == 0,
+            "CSK expiry at the end of the identity key period");
+      auto [renewed, renewed_wire] = alice.make_csk("sip:bob@example.org", end);
+      check(renewed.properties->expiry_unix_seconds == end + period, "renewed CSK outlives the one it replaces");
+      check(bob.accept_csk("sip:alice@example.org", renewed_wire).properties->expiry_unix_seconds == end + period,
+            "renewed CSK accepted with its Expiry time");
+      auto [earlier, earlier_wire] = alice.make_csk("sip:bob@example.org", unix_now - 10);
+      check(earlier.properties->expiry_unix_seconds == end, "an earlier time keeps the end of the identity key period");
+    }
     auto gms = mcx::keying::issue(authority, "https://gms.example.org", now());
     mcx::keying::KeyMessage key;
     key.key.fill(1);

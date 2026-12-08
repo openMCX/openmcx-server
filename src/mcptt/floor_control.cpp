@@ -22,9 +22,10 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
   // A leg over a pre-established session takes the Acknowledge of its Connect before it is active (TS 24.380 clause
   // 9.3.2.4.7); any other leg only once active.
   const bool over_session = !leg.pre_session.empty();
-  if ((!over_session && !eligible(leg)) || !leg.remote ||
-      !UdpSocket::matches(datagram.source, leg.remote->floor_address, leg.remote->floor_port))
-    return;
+  if ((!over_session && !eligible(leg)) || !leg.remote) return;
+  // RFC 4961 (media.latching): from elsewhere than the peer, a candidate latches the channel once it authenticated
+  // (SRTCP under the floor key) or, in the clear, carried the expected SSRC and decoded.
+  if (latch_check(leg, LatchStream::control, datagram) == LatchVerdict::refused) return;
   // TS 24.380 clause 4.3.3.1: with multiplexing the SSRC this server allocated for the leg; without (clause 14.2.7:
   // the user's SDP had no "mc_floor_ssrc"), the SSRC the user sends with (the leg's local one when this server's SDP
   // gave it, else the user's own), learned from its first message; one already in use is refused
@@ -39,6 +40,13 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
   auto *keys = user ? floor_keys(*user) : nullptr;
   if (floor_protected(leg) && !keys) throw std::runtime_error("floor key unavailable");
   auto bytes = floor_protected(leg) ? keys->unprotect_floor(datagram.bytes) : datagram.bytes;
+  // RFC 6263 section 4.3: a client's RTCP keepalive (a receiver report without blocks) latches the channel, and is
+  // not a floor control message.
+  if (leg.latch.enabled && is_rtcp_keepalive(bytes.data(), bytes.size())) {
+    status_["floor_keepalives"] = status_.value("floor_keepalives", 0u) + 1;
+    latch_source(leg, LatchStream::control, datagram);
+    return;
+  }
   // TS 24.380 clause 4.1.2.1: the pre-established session call control messages share the media plane control
   // channel (an Acknowledge of a Connect or Disconnect, clauses 9.3.2.4.7 and 9.3.2.5.2).
   if (over_session && is_pre_established_message(bytes)) {
@@ -50,6 +58,7 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
   auto packet = decode_floor(bytes);
   if (packet.ssrc != ssrc) return;
   validate_on_network_floor(packet);
+  latch_source(leg, LatchStream::control, datagram);
   // The first message that authenticates and decodes gives the user's SSRC: its Floor Acks carry it (clause 8.2.13).
   if (learning) {
     leg.learned_floor_ssrc = ssrc;
@@ -57,6 +66,9 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
     event("floor_ssrc_learned", {{"user_id", leg.user}, {"ssrc", ssrc}});
   }
   const auto session = leg.session;
+  // TS 24.380 clause 6.5: at the non-controlling function of the group the floor control server interface relays the
+  // message (non_controlling.cpp).
+  if (session->non_controlling) return non_controlling_floor(leg, packet);
   auto &arbitrator = *session->arbitrator;
   std::string id;
   std::uint8_t priority = 0;
@@ -75,7 +87,23 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
                     {source_field(2), message_type_field(packet.type)}};
     transmit_floor(leg, ack);
   }
-  if (!id.empty() && id != leg.user) throw std::runtime_error("floor identity mismatch");
+  if (leg.function_link) {
+    // TS 24.380 clauses 6.5.4.2 to 6.5.4.5: a message the non-controlling function relays names the user behind it
+    // (User ID) and the way back (Track Info), which the answer returns (send_floor_notice).
+    if (!id.empty()) leg.link_talker = id;
+    for (auto &field : packet.fields)
+      if (field.id == static_cast<unsigned>(FloorFieldId::TrackInfo)) leg.link_track = read_track_info(field);
+  } else if (!id.empty() && id != leg.user)
+    throw std::runtime_error("floor identity mismatch");
+  // TS 24.380 clause 6.3.4.1: 'G: Initialising' (clause 6.3.4.8) has no procedure for a floor control message from a
+  // participant: it is discarded.
+  if (arbitrator.state() == FloorState::Initialising) {
+    event("floor_message_discarded", {{"user_id", leg.user},
+                                      {"session_uri", session->uri},
+                                      {"state", "initialising"},
+                                      {"type", static_cast<int>(packet.type)}});
+    return;
+  }
   if (packet.type == FloorType::Request) {
     floor_request(leg, session, arbitrator, priority);
   } else if (packet.type == FloorType::Release) {
@@ -114,7 +142,8 @@ void McpttServer::floor_request(Leg &leg, const std::shared_ptr<Session> &sessio
   // A broadcast hierarchy reaches users through other groups; its membership
   // was resolved at setup.
   const bool member_now =
-      unprovisioned || (session->hierarchy.empty() ? member(policy, leg.user)
+      unprovisioned || leg.function_link ||
+      (session->hierarchy.empty() ? member(policy, leg.user)
                                                    : std::find(session->members.begin(), session->members.end(),
                                                                leg.user) != session->members.end());
   if (!member_now) {
@@ -129,7 +158,12 @@ void McpttServer::floor_request(Leg &leg, const std::shared_ptr<Session> &sessio
     event("floor_denied_ambient_listening", {{"user_id", leg.user}, {"session_uri", session->uri}});
     return;
   }
-  const auto priority_policy = policy.value("priority_policy", Json::object());
+  // TS 24.380 clause 6.3.4.1: a Floor Request (an implicit one of an upgrade among them) in 'G: Initialising' is
+  // discarded.
+  if (arbitrator.state() == FloorState::Initialising) {
+    event("floor_request_discarded", {{"user_id", leg.user}, {"session_uri", session->uri}, {"implicit", implicit}});
+    return;
+  }
 
   // TS 24.380 clause 6.3.5.3.4 steps 1 and 2: only the broadcast initiator reaches arbitration,
   // unless call_policy.broadcast_overriders authorises an override.
@@ -140,34 +174,13 @@ void McpttServer::floor_request(Leg &leg, const std::shared_ptr<Session> &sessio
     event("floor_denied_receive_only", {{"user_id", leg.user}, {"session_uri", session->uri}});
     return;
   }
-  if (priority_allowed(priority_policy, "receive_only_users", leg.user)) {
+  const auto rank = floor_rank(leg, *session, policy, priority, overrider, implicit, arbitrator);
+  if (!rank) {
     send_notice(leg, {FloorNoticeKind::Denied, leg.user, "", 5});
     return;
   }
-  const auto caps = priority_policy.value("floor_priority_caps", policy.value("floor_priority_caps", Json::object()));
-
-  // TS 24.380 clause 4.1.1.4: the configured cap, or the member's <user-priority> of the group document.
-  const unsigned cap = caps.contains(leg.user) ? caps.value(leg.user, 0u)
-                                               : policy.value("user_priorities", Json::object()).value(leg.user, 0u);
-  if (cap > 99) throw std::runtime_error("invalid floor priority cap");
-  priority = leg.local.floor_priority
-                 ? static_cast<std::uint8_t>(std::min({unsigned(priority), unsigned(*leg.local.floor_priority), cap}))
-                 : 0;
-  const auto &current_priority = call_priority(*session);
-  const bool emergency_request = current_priority.emergency_users.contains(leg.user);
-  const bool imminent_request = !current_priority.emergency && current_priority.imminent_users.contains(leg.user);
-  // TS 24.380 clause 6.3.5.2.2 NOTE 5: "The initial implicit floor request will not result in pre-emption when an
-  // MCPTT client is joining an ongoing MCPTT call".
-  const auto current_owner = arbitrator.owner();
-  const bool joining_talker = implicit && current_owner && *current_owner != leg.user;
-  const std::uint8_t preemptive =
-      joining_talker      ? 0
-      : emergency_request ? 3
-      : imminent_request  ? 2
-      : (overrider || (priority_allowed(priority_policy, "floor_preemptive_users", leg.user) &&
-                       priority >= priority_policy.value("preemptive_priority", 99u)))
-          ? 1
-          : 0;
+  priority = rank->priority;
+  const auto preemptive = rank->preemptive;
   if (overrider) {
     session->broadcast_overriders.insert(leg.user);
     event("broadcast_override_requested", {{"user_id", leg.user}, {"session_uri", session->uri}});
@@ -190,6 +203,61 @@ void McpttServer::floor_request(Leg &leg, const std::shared_ptr<Session> &sessio
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 4.1.1.4 (local policy): the effective floor priority and pre-emption level of a participant's
+// floor request of the given Floor Priority: the priority capped by the negotiated "mc_priority", the configured cap
+// or the member's <user-priority>; the pre-emption level 3 for an emergency participant, 2 for an imminent peril
+// one, 1 for a broadcast overrider or a pre-emptive user at the pre-emptive priority, else 0. TS 24.380 clause
+// 6.3.5.2.2 NOTE 5: "The initial implicit floor request will not result in pre-emption when an MCPTT client is joining
+// an ongoing MCPTT call". None for a receive-only user, whose request is denied.
+std::optional<McpttServer::FloorRank> McpttServer::floor_rank(const Leg &leg, const Session &session,
+                                                              const Json &policy, std::uint8_t priority, bool overrider,
+                                                              bool implicit, const MediaPlaneController &arbitrator) {
+  // A constituent group's floor participant (non_controlling.cpp): the Floor Priority its non-controlling function
+  // relays, capped by the negotiated "mc_priority", without pre-emption (local policy, clause 4.1.1.4).
+  if (leg.function_link)
+    return FloorRank{leg.local.floor_priority ? std::min(priority, *leg.local.floor_priority) : std::uint8_t{0}, 0};
+  const auto priority_policy = policy.value("priority_policy", Json::object());
+  if (priority_allowed(priority_policy, "receive_only_users", leg.user)) return std::nullopt;
+  const auto caps = priority_policy.value("floor_priority_caps", policy.value("floor_priority_caps", Json::object()));
+
+  // TS 24.380 clause 4.1.1.4: the configured cap, or the member's <user-priority> of the group document.
+  const unsigned cap = caps.contains(leg.user) ? caps.value(leg.user, 0u)
+                                               : policy.value("user_priorities", Json::object()).value(leg.user, 0u);
+  if (cap > 99) throw std::runtime_error("invalid floor priority cap");
+  priority = leg.local.floor_priority
+                 ? static_cast<std::uint8_t>(std::min({unsigned(priority), unsigned(*leg.local.floor_priority), cap}))
+                 : 0;
+  const auto &current_priority = call_priority(session);
+  const bool emergency_request = current_priority.emergency_users.contains(leg.user);
+  const bool imminent_request = !current_priority.emergency && current_priority.imminent_users.contains(leg.user);
+  const auto current_owner = arbitrator.owner();
+  const bool joining_talker = implicit && current_owner && *current_owner != leg.user;
+  const std::uint8_t preemptive =
+      joining_talker      ? 0
+      : emergency_request ? 3
+      : imminent_request  ? 2
+      : (overrider || (priority_allowed(priority_policy, "floor_preemptive_users", leg.user) &&
+                       priority >= priority_policy.value("preemptive_priority", 99u)))
+          ? 1
+          : 0;
+  return FloorRank{priority, preemptive};
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.8.4 step 1a ii: the initiator of a temporary group session negotiated an implicit floor
+// request (accepted in the answer to its INVITE, TS 24.380 clause 14.3.5): it takes part in the selection when
+// 'G: Initialising' is left, as a Floor Request without a Floor Priority field (as in initial_service_state), with
+// its emergency or imminent peril pre-emption. The request is processed once: the flag is cleared.
+std::optional<InitiatorFloorRequest> McpttServer::initiator_floor_request(Leg &leg,
+                                                                          const std::shared_ptr<Session> &session) {
+  if (session->no_media_control || !leg.remote || !std::exchange(leg.implicit_floor, false)) return std::nullopt;
+  const auto policy = session->adhoc ? Json::object() : group_profile(session->group);
+  const auto rank = floor_rank(leg, *session, policy, 0, false, true, *session->arbitrator);
+  if (!rank) return std::nullopt;
+  return InitiatorFloorRequest{leg.user, rank->priority, rank->preemptive};
+}
+
+//------------------------------------------------------------------------------
 // TS 24.380 clause 6.3.5: the floor control interface towards the MCPTT client sends a floor arbitration
 // outcome as Floor Granted (clause 8.2.5), Floor Taken (clause 8.2.9), Floor Queue Position Info
 // (clause 8.2.12), Floor Deny (clause 8.2.6), Floor Revoke (clause 8.2.10) or Floor Idle (clause 8.2.8),
@@ -199,8 +267,12 @@ void McpttServer::send_floor_notice(Leg &leg, const FloorNotice &notice) {
   FloorPacket packet;
   packet.ssrc = floor_channel(leg);
   const auto &state = call_priority(*leg.session);
-  const auto indicator = floor_call_type_bits(leg.session->broadcast, state.emergency, state.imminent);
-  packet.fields.push_back(floor_indicator_field(indicator | (leg.local.queueing && leg.remote->queueing ? 0x0400 : 0)));
+  // Bit F, queueing supported; bit H, a temporary group session (TS 24.380 clause 6.3.4.3.2 step 2a ii and the
+  // other "with appropriate indications" of a temporary group session).
+  const auto indicator = floor_call_type_bits(leg.session->broadcast, state.emergency, state.imminent) |
+                         (leg.local.queueing && leg.remote->queueing ? 0x0400 : 0) |
+                         (leg.session->temporary_group ? 0x0100 : 0);
+  packet.fields.push_back(floor_indicator_field(static_cast<std::uint16_t>(indicator)));
   switch (notice.kind) {
   case FloorNoticeKind::Granted:
     if (!leg.floor_granted) {
@@ -222,6 +294,8 @@ void McpttServer::send_floor_notice(Leg &leg, const FloorNotice &notice) {
     leg.granted_priority = notice.priority;
     leg.sends_without_permission = leg.released_floor = false;
     if (leg.session->broadcast && leg.user == leg.session->initiator) leg.session->broadcast_transmitted = true;
+    // TS 24.380 clause 14.3.4: granted by the 200 (OK)'s "mc_granted" (grant_implicit_in_answer), no Floor Granted.
+    if (!leg.active && leg.granted_by_answer) return;
     // TS 24.380 clauses 6.3.4.4.2 step 1a and 6.3.4.4.8 step 1a: the T2 (Stop talking) the arbitrator applies.
     packet.fields.push_back(duration_field_ms(notice.duration_ms));
     packet.fields.push_back(audio_ssrc_field(leg.audio_ssrc));
@@ -232,7 +306,7 @@ void McpttServer::send_floor_notice(Leg &leg, const FloorNotice &notice) {
     leg.released_floor = false; // now 'U: not permitted and Floor Taken' (clause 6.3.5.4.2)
     packet.type = FloorType::Taken;
     packet.fields.push_back(message_sequence_field(++leg.floor_sequence));
-    packet.fields.push_back(granted_party_identity_field(notice.participant));
+    packet.fields.push_back(granted_party_identity_field(floor_party(*leg.session, notice.participant)));
     // TS 24.380 clause 6.3.4.4.2: Permission to Request the floor is '0' in a broadcast group call.
     // Nor may the listening user request it in an ambient listening call (TS 23.379 clause 10.14.1).
     packet.fields.push_back(permission_to_request_field(!leg.session->broadcast && leg.session->ambient.empty()));
@@ -260,6 +334,15 @@ void McpttServer::send_floor_notice(Leg &leg, const FloorNotice &notice) {
     break;
   }
   packet.ack_required = packet.type != FloorType::Revoke && cfg_.at(svc_.name).value("floor_ack", true);
+  if (leg.function_link) {
+    // TS 24.380 clauses 6.5.4.6 to 6.5.4.11: an answer to a request relayed by a non-controlling function carries the
+    // request's Track Info, by which that function finds the client; Floor Idle and Floor Taken without one go to all
+    // its clients, without asking it for an acknowledgement.
+    if (packet.type == FloorType::Taken || packet.type == FloorType::Idle)
+      packet.ack_required = false;
+    else if (leg.link_track)
+      packet.fields.push_back(track_info_field(*leg.link_track));
+  }
   if (packet.type == FloorType::Taken || packet.type == FloorType::Idle || packet.type == FloorType::Granted) {
     leg.floor_retries->cancel(FloorType::Taken);
     leg.floor_retries->cancel(FloorType::Idle);

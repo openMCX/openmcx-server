@@ -22,6 +22,35 @@ tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =fl
 
 Each lab writes its JSON results under its `artifacts/integration/`. Speech packet counts alone do not exclude cross-group mixing; correlate captured RTP streams with source/destination endpoints for that assertion. A live call alone does not prove session refresh: the wire verifier checks the request and accepted response.
 
+## Acknowledged group call
+
+The `acknowledged-call` lab (`--acknowledged-groups`) adds two groups of the four clients whose required member
+(`call_policy.required_members`, `<on-network-required>`) is client-b, with timer TNG1
+(`acknowledgement_timeout_ms`) of 4 s and one member acknowledging enough to start; one proceeds at the expiry
+(`acknowledgement_action` `proceed`), the other abandons. client-a's user profile has
+`<allow-to-receive-non-acknowledged-users-information>` (`group_call.non_acknowledged_users`).
+
+```bash
+tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =acknowledged-call
+```
+
+| Case | What is checked (TS 24.379 §6.3.3.3) |
+|---|---|
+| AK-01 | Every required member answers: TNG1 is stopped, the 200 (OK) comes at once and carries no warning |
+| AK-02 | `proceed`, the required member silent: the 200 (OK) waits for the expiry of TNG1 although the other members have answered, and carries warning 111; the SIP INFO request after the ACK names the member in `<non-acknowledged-user>`; answering later, the member joins the call |
+| AK-03 | `proceed`, the required member declines (480, warning 110): once the others have answered, the 200 (OK) with warning 111 comes before TNG1 expires, and the SIP INFO request names the member |
+| AK-04 | `abandon`, the required member silent: at the expiry the originator gets 480 with warning 112, the members that answered get BYE and the required member's INVITE is cancelled |
+| AK-05 | `abandon`, the required member declines: its 480 is forwarded with warning 112 before TNG1 expires, the others get BYE |
+| AK-06 | `proceed`, an originator without the profile element: warning 111 and no SIP INFO request |
+
+Over debug TCP SIP `verify_acknowledged_call.py` checks the same on the wire: the Warning header fields, the time
+between each INVITE and its final response against TNG1, the order of the members' and the originator's answers, the
+SIP INFO request (Info-Package `g.3gpp.mcptt-info`, the `<non-acknowledged-user>` content, after the ACK, answered
+200) and its absence in AK-01 and AK-06, and the BYE, CANCEL and 487 of an abandoned call. Not covered by the lab: a
+minimum number to start above one, several required members, a required member that is not affiliated (it is not
+waited for), calls over a pre-established session and with separate servers, and MCVideo; the decision table for
+these is unit-tested (`tests/test_acknowledged_call.cpp`).
+
 ## High-level call flow
 
 Registration, service authorization and affiliation precede this diagram. Each SIP arrow passes through Kamailio. Authentication challenges/retries and per-message TCP acknowledgements are omitted; floor ACKs are shown explicitly.

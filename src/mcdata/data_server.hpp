@@ -7,7 +7,8 @@
 // media plane (TS 24.582) and their security (TS 33.180).
 //
 // MCData server (TS 23.282 clause 6.4.3.1.2): combined participating and controlling
-// MCData functions with the SDS distribution function (TS 24.282).
+// MCData functions with the SDS distribution function (TS 24.282), or one of them apart from the other
+// (mcdata.role, split.cpp: TS 23.282 clause 6.4.3.1.2 with the participating and controlling procedures of TS 24.282).
 // Milestone 1 scope: service authorisation (TS 24.282 clause 7.3.3), affiliation (clause 8.3),
 // standalone SDS over the signalling control plane (clause 9.2.2) and SDS
 // disposition notifications (clause 12.2).
@@ -26,6 +27,7 @@
 #include "mcx/location.hpp"
 #include "mcx/mcdata.hpp"
 #include "mcx/msrp.hpp"
+#include "mcx/private_call.hpp"
 #include "mcx/refer.hpp"
 #include "mcx/runtime.hpp"
 #include "mcx/warning.hpp"
@@ -33,6 +35,7 @@
 
 // Shared with the MCPTT and MCVideo servers: Expires and percent-encoding parsing, and the service parts.
 #include "../server/request_values.hpp"
+#include "adhoc_security.hpp"
 #include "lab_hooks.hpp"
 #include "mcx/group_dynamic_data.hpp"
 #include "media_rules.hpp"
@@ -42,8 +45,12 @@
 #include "parts/counters.hpp"
 #include "parts/location_service.hpp"
 #include "parts/message_parts.hpp"
+#include "parts/peer_protection.hpp"
+#include "parts/peer_registration.hpp"
+#include "parts/peers.hpp"
 #include "parts/program.hpp"
 #include "parts/served_users.hpp"
+#include "parts/service_config_client.hpp"
 #include "parts/settings_subscriptions.hpp"
 #include "parts/task_queue.hpp"
 #include "server_features.hpp"
@@ -121,7 +128,7 @@ class DataServer {
   unsigned xml_encrypted_ = 0, xml_decrypted_ = 0, xml_refused_ = 0;
 
   // TS 24.282 clauses 6.5.2.3.2 and 6.5.3.3.2: the signalling protection of the MCData service configuration document
-  // ("set to "true" or no [...] element is present"); nothing until it has been read (service_protection_of).
+  // ("set to "true" or no [...] element is present"); nothing until it has been read (service_config_client_).
   std::optional<ServiceProtection> signalling_protection_;
 
   // The requirements alone (TS 24.282 clause 6.5.2.3.2): without the client's CSK a message they apply to is not sent
@@ -152,6 +159,19 @@ class DataServer {
   bool gms_subscription(const SipTransmission &transmission) const;
 
   std::vector<BodyPart> verify_incoming(const SipTransmission &transmission, std::vector<BodyPart> parts);
+
+  // TS 24.282 clause 4.6 and TS 33.180 clauses 5.5 and 9.3.3: the protection under the SPK towards the other MCData
+  // servers of this MC system (peers_, below) as <protection-between-mcdata-servers> enables it (protection.cpp).
+  PeerProtectionCounts peer_protection_counts_;
+  unsigned peer_refused_ = 0;
+
+  PeerProtectionRules peer_protection_rules() const;
+
+  // TS 24.282 clauses 6.5.2.3.2 and 6.5.3.3.2: <allow-signalling-protection>, "true" when absent; nothing until the
+  // service configuration document has been read.
+  std::optional<bool> between_servers_protection() const {
+    return signalling_protection_ ? std::optional(signalling_protection_->between_servers) : std::nullopt;
+  }
 
   std::optional<SipResponse> verify_signatures(std::vector<BodyPart> &parts, const std::optional<xmlsec::Key> &key,
                                                const std::string &user);
@@ -197,10 +217,13 @@ class DataServer {
 
   //------------------------------------------------------------------------------
   // Ad hoc groups created for ad hoc group SDS (TS 24.282 clause 9.2.2.4.2 step 6A), by the
-  // server-generated ad hoc group identity: the initiator and the participants.
+  // server-generated ad hoc group identity: the initiator and the participants. security_group: the preconfigured
+  // group whose security related information (its GMK) protects the group's payloads end to end (clauses 24.1,
+  // 24.4.2.2 step 14 and 24.4.7.2 step 6 ii), TS 33.180 clause 8.4); empty for a group in the clear.
   struct AdhocGroup {
     std::set<std::string> members;
     std::uint64_t deadline = 0;
+    std::string security_group;
   };
 
   std::map<std::string, AdhocGroup> adhoc_groups_;
@@ -275,7 +298,10 @@ class DataServer {
     // Shared with a pre-established session whose MSRP media the leg uses (PreSession, TS 24.582 clause 12).
     std::shared_ptr<msrp::Endpoint> endpoint;
     std::string dialog, originator, target, group, message_id;
-    std::string owner;                   // the MCData ID of the client on this leg
+    std::string owner; // the MCData ID of the client on this leg
+    // The originating leg: the <request-type> of its INVITE and, for a file, the file-selector of its SDP offer and
+    // its FD SIGNALLING PAYLOAD, for the copies kept in the message store (TS 24.282 clause 21.3.1).
+    std::string request_type, file_selector, file_signalling;
     std::string sdp;                     // this leg's own media, repeated in a re-INVITE or its answer
     bool originating = false;            // the leg from the sender
     std::vector<std::string> recipients; // the affiliated members of a group request
@@ -469,10 +495,18 @@ class DataServer {
   Json file_distribution() const { return cfg_.at("mcdata").value("fd", Json::object()); }
 
   // TS 24.282 clauses 6.3.7.1.4 and 10.2.4.4.2 with TS 24.484 clause 10.4: the values of the MCData service
-  // configuration document from the CMS, refreshed every 30 seconds.
+  // configuration document (service_config_values), as the server subscribes to it and retrieves it (TS 24.484
+  // clauses 6.3.13.2.3 and 6.3.3.2.3, parts/service_config_client.hpp); the last known values stay while the CMS
+  // cannot be reached.
   Json service_config_ = Json::object();
-  std::uint64_t service_config_at_ = 0;
-  void refresh_service_config(std::uint64_t now);
+  ServiceConfigClient service_config_client_{
+      sip_, http_, cfg_, mcdata_service,
+      ServiceConfigClient::Callbacks{[this](std::function<void()> task) { pending_.push_back(std::move(task)); },
+                                     [](const std::string &kind, const Json &detail) { event(kind, detail); },
+                                     [this](Json values, const ServiceProtection &protection) {
+                                       service_config_ = std::move(values);
+                                       signalling_protection_ = protection;
+                                     }}};
 
   void count(const char *name) { counters_.add(name); }
 
@@ -557,7 +591,7 @@ class DataServer {
   SipResponse reject(int status, const std::string &warning, const std::string &user, const char *what);
 
   void deliver(const User &target, mcdata::Info info, const std::vector<BodyPart> &binary, const std::string &what,
-               const std::string &reason = {});
+               const std::string &reason = {}, SipResponseHandler answered = {});
 
   void hold(const std::string &recipient, const mcdata::Info &info, const std::vector<BodyPart> &binary);
 
@@ -611,34 +645,43 @@ class DataServer {
 
   SipResponse affiliation_subscribe(const SipMessage &request, User &subscriber);
 
+  // ---- The affiliation of other users (affiliation_others.cpp): TS 24.282 clauses 8.3.2.3 to 8.3.2.5, 8.3.2.8 to
+  // 8.3.2.10 ----
+  // TS 24.282 clauses 8.3.2.4 and 8.3.2.5 with RFC 6665 section 4.2: the subscriptions of authorised users to the
+  // affiliation status of another user served here, by dialog (the user's own client keeps its own subscription,
+  // ServedUser::subscription); each lasts at most affiliation_subscription_max_s.
+  AffiliationSubscriptions other_affiliation_subscriptions_;
+  std::uint64_t affiliation_next_check_ = 0;
+  // TS 24.484 tables 10.3.2.7-5 and 10.3.2.7-6: the user's MCData rights ({} without a profile).
+  Json mcdata_rights(const std::string &id);
+  // TS 24.282 clause 8.3.2.4 for another MCData ID than the subscriber's, and clause 8.3.2.10 (no other server).
+  SipResponse other_affiliation_subscribe(const SipMessage &request, const User &subscriber, const std::string &served);
+  // RFC 6665 section 4.2.1.2: a SUBSCRIBE in the dialog of such a subscription; false for any other dialog.
+  bool other_affiliation_resubscribe(const SipMessage &request, SipResponse &response);
+  // TS 24.282 clause 8.3.2.5: one NOTIFY of the served user's affiliation status, protected for `recipient` (the
+  // public user identity of the subscriber's client).
+  void send_affiliation_notify(const std::string &dialog, const User &served, const std::string &recipient,
+                               const std::string &publication, const std::string &state);
+  // RFC 6665 section 4.2.2: the subscriptions a user holds to others' status end with its binding.
+  void end_other_affiliation_subscriptions(const User &user);
+  // RFC 6665 section 4.2.2: the subscriptions whose duration is over end.
+  void affiliation_subscription_tick(std::uint64_t now);
+  // TS 24.282 clause 8.3.2.3 steps 1 to 4 (clause 8.3.2.9): the served user a PUBLISH of `sender` changes (the sender
+  // itself, or an authorised sender's target), or the refusal.
+  std::optional<SipResponse> affiliation_target(const mcdata::Info &info, User &sender, User *&served);
+  // TS 24.282 clause 8.3.2.8 (annex D.3): an affiliation status change request in negotiated mode.
+  [[nodiscard]] static bool is_affiliation_command(const SipMessage &request);
+  SipResponse negotiated_affiliation(const SipMessage &request);
+
   void implicit_affiliations(User &user);
 
   bool affiliated(const std::string &id, const std::string &group);
 
   const User *affiliated_member(const Json &member, const std::string &group, const std::string &except);
 
-  // ---- Affiliation as other users see and change it (affiliation_remote.cpp): TS 24.282 clauses 8.3.2.3 step 4,
-  // 8.3.2.4 step 4, 8.3.2.5 and 8.3.2.8 ----
-  // The subscriptions of authorised users to another user's affiliation status, by dialog (clause 8.3.2.4 step 4; the
-  // user's own subscription is User::subscription).
-  struct AffiliationWatch {
-    std::string served, subscriber;
-  };
-
-  std::map<std::string, AffiliationWatch> affiliation_watches_;
-
   // Whether the user profile of the MCData ID grants a right (TS 24.484; the CMS's user record, see
   // server_features.hpp); false when there is no profile.
   bool profile_grants(const std::string &id, bool (*right)(const Json &));
-
-  SipResponse affiliation_watch(const SipMessage &request, const User &subscriber, const std::string &served);
-  SipResponse affiliation_rewatch(const SipMessage &request);
-  void notify_watch(const std::string &dialog, const User &served, const User &subscriber,
-                    const std::string &publication, const std::string &state);
-  void notify_watchers(const User &served, const std::string &publication, bool terminated);
-  void end_watches(const User &user);
-
-  SipResponse negotiated_affiliation(const SipMessage &request, const User &originator, mcdata::Info info);
 
   // ---- Group dynamic data (group_dynamic_data.cpp): TS 24.282 clauses 8.3.3.9 and 8.3.3.10 ----
   GroupDynamicDataSubscriptions gdd_subscriptions_;
@@ -651,9 +694,6 @@ class DataServer {
   void notify_gdd(const std::string &dialog, const std::string &subscriber, const std::string &body,
                   const std::string &state);
   void gdd_tick(std::uint64_t now);
-
-  // ---- Ad hoc group determination (adhoc_determination.cpp): TS 24.282 clauses 24.3.7.2 and 24.4.7.2 ----
-  SipResponse adhoc_determination(const SipMessage &request, const User &user, const mcdata::Info &info);
 
   // ---- The list of deferred data group communications (deferred_list.cpp): TS 24.282 clause 11.3.3 ----
   std::map<std::string, std::vector<features::Deferral>> deferred_; // by the MCData ID that deferred
@@ -726,9 +766,21 @@ class DataServer {
   std::optional<SipResponse> sds_group(const User &sender, mcdata::Info &info, const std::string &request,
                                        std::size_t size, std::vector<const User *> &targets);
 
+  // protected_payload: whether the DATA PAYLOAD the request carries is a Protected Payload message (none carried: a
+  // request over the media plane, an ad hoc group determination).
   std::optional<SipResponse> adhoc_recipients(const SipMessage &sip_request, const User &sender, mcdata::Info &info,
                                               const Json &policy, std::vector<const User *> &targets,
-                                              std::map<std::string, std::string> &called);
+                                              std::map<std::string, std::string> &called,
+                                              std::optional<bool> protected_payload = std::nullopt);
+
+  // adhoc_recipients: the end-to-end security of the ad hoc group (its preconfigured group, in security_group; empty:
+  // in the clear) and the participants that hold its GMK, or the refusal. group: the existing ad hoc group, or empty.
+  std::optional<SipResponse> adhoc_security(const User &sender, const mcdata::Info &info, const std::string &group,
+                                            std::optional<bool> protected_payload,
+                                            std::vector<std::string> &participants, std::string &security_group);
+
+  // TS 24.282 clause 24.4.7.2: a "SIP MESSAGE request for ad hoc group determination".
+  SipResponse adhoc_determination(const SipMessage &sip_request, const User &sender, mcdata::Info info);
 
   // adhoc_recipients: the members an ad hoc group participant criteria list designates, or the refusal.
   std::optional<SipResponse> adhoc_criteria_members(const User &sender, const mcdata::Info &info,
@@ -809,6 +861,7 @@ class DataServer {
 
   // ---- Incoming SIP MESSAGE requests (message.cpp) ----
   SipResponse message(const SipMessage &sip_request);
+  SipResponse message_from(const SipMessage &sip_request, User &user);
 
   // message: an FD request, notification or termination over HTTP.
   SipResponse message_fd(const SipMessage &sip_request, const User &user, const mcdata::Info &info,
@@ -822,6 +875,7 @@ class DataServer {
   std::string media_address() const;
 
   MsrpMedia media_offer(const std::shared_ptr<MediaSession> &session);
+  void media_connect_if_passive(const std::shared_ptr<MediaSession> &leg, const SipResponse &answer);
 
   SipResponse media_reinvite(const SipMessage &request, const std::shared_ptr<MediaSession> &leg);
   // TS 24.282 clause 24.4.5.1.1 with the collocated participating function's clause 24.3.5.1.1 (adhoc_session.cpp):
@@ -833,6 +887,7 @@ class DataServer {
                                    const mcdata::Info &info);
 
   SipResponse media_invite(const SipMessage &request);
+  SipResponse media_invite_from(const SipMessage &request, User &user);
 
   // The state of an initial media-plane INVITE (media_invite) as its steps determine it.
   struct MediaInvite {
@@ -841,6 +896,8 @@ class DataServer {
     std::string target, group;
     std::vector<std::string> recipients;
     std::uint64_t group_limit = 0;
+    // TS 24.282 clause 24.4.2.2 step 14: the preconfigured group of an end-to-end protected ad hoc group communication.
+    std::string security_group;
     std::map<std::string, std::string> called_aliases;
     FileOffer file_offer;
     mcdata::FdSignalling file_signalling;
@@ -1146,21 +1203,85 @@ class DataServer {
   struct Deposit {
     std::string user, direction, request_type, from, message_id, conversation_id, group, file_url, text;
     std::vector<std::string> to;
-    std::vector<BodyPart> parts;
+    std::vector<BodyPart> parts; // a part with a Content-Disposition is a file, deposited with its name
+  };
+
+  // The file of a communication over the media plane (TS 24.282 clause 10.2.5): it has no URL, so its content is
+  // deposited as a payload part, with its name and media type (the file-selector of the SDP offer).
+  struct StoredFile {
+    std::string name, type, content;
   };
 
   void deposit(Deposit entry);
 
-  void store_communication(const User &originator, const std::vector<const User *> &targets, const mcdata::Info &info,
-                           const std::vector<BodyPart> &binary, const std::string &message_id,
-                           const std::string &conversation_id, const std::string &file_url);
+  // Which copies store_communication deposits: both (a combined server), the originator's only (its participating
+  // function) or the recipients' only (theirs).
+  enum class Copies { both, outgoing, incoming };
+
+  void store_communication(const std::string &originator, const std::vector<std::string> &targets,
+                           const mcdata::Info &info, const std::vector<BodyPart> &binary, const std::string &message_id,
+                           const std::string &conversation_id, const std::string &file_url,
+                           Copies copies = Copies::both, const StoredFile *file = nullptr, bool media_plane = false);
+
+  // The copies of the communications over the media plane (TS 24.282 clauses 9.2.3, 9.2.4 and 10.2.5).
+  void store_media_sds(const MediaSession &session, const std::map<std::string, std::string> &bodies);
+  void store_media_file(const MediaSession &session, const std::string &content);
+  void hand_over_copy(const std::string &user, const std::string &peer, bool outgoing, const std::string &originator,
+                      const std::string &partner, const mcdata::Info &info, const std::vector<BodyPart> &parts);
+  SipResponse peer_store_copy(const SipMessage &request, const std::string &peer, const BodyPart &marker);
+
+  // ---- Separate participating and controlling MCData functions (split.cpp) ----
+  // TS 23.282 clause 6.4.3.1.2 with TS 24.282 clauses 8.3.2.6, 8.3.3.3, 9.2.2.3, 9.2.2.4, 9.2.3.3 and 10.2.4.3: the
+  // role of this server (mcdata.role: "both", "participating" or "controlling"), the controlling server its users'
+  // communications go to (mcdata.controller) and the other MCData servers of the system (mcdata.servers: host,
+  // service_uri and the SPK provisioned for the pair, as the MCPTT server's peers; requests between them go
+  // directly, trusted by source address).
+  std::string role_ = "both", controller_;
+  PeerMap peers_;
+
+  [[nodiscard]] bool participating_only() const { return role_ == "participating"; }
+
+  [[nodiscard]] std::string peer_of(const SipMessage &request) const;
+  std::vector<SipHeader> towards_peer(const std::string &peer, std::vector<SipHeader> headers) const;
+  [[nodiscard]] std::string request_target(const User &user) const;
+  std::vector<SipHeader> request_headers(const User &user, std::vector<SipHeader> headers) const;
+  User &peer_served(const std::string &id, const std::string &peer, const std::string &client = {});
+  [[nodiscard]] PeerUser peer_user(const User &user) const;
+  void publish_affiliations();
+  void withdraw_affiliations(const User &user);
+  SipResponse peer_request(const SipMessage &request, const std::string &peer);
+  SipResponse peer_originating(const SipMessage &request, const std::string &peer);
+  SipResponse peer_terminating(const SipMessage &request, const std::string &peer);
+  std::vector<BodyPart> relayed_parts(const SipMessage &request, const User &user) const;
+  std::optional<SipResponse> relay_message(const SipMessage &request, const User &user, const mcdata::Info &info,
+                                           mcdata::MessageType type);
+  static SipResponse relayed_answer(const SipResponse &response);
+  void store_relayed(const SipMessage &request, const User &user, const mcdata::Info &info);
+
+  // TS 24.282 clauses 9.2.3.3, 9.2.4.3, 10.2.5.3 and 20.3: a media plane communication through the participating
+  // function: the SIP dialog with the client and the one with the controlling function, the requests of one passed to
+  // the other; the MSRP media go between the client and the controlling function (clause 9.2.3.3.1: the participating
+  // function replaces the media address only "if required").
+  struct DialogRelay {
+    std::string client_dialog, peer_dialog, peer, user;
+    std::string sent_dialog; // the dialog of the INVITE this server sent, until relay_answer has its final response
+    bool answered = false, ended = false;
+  };
+
+  std::map<std::string, std::shared_ptr<DialogRelay>> dialog_relays_; // by the dialog of either side
+
+  SipResponse relay_invite(const SipMessage &request, const User &user, const mcdata::Info &info);
+  SipResponse relay_invite_to_client(const SipMessage &request, const std::string &peer, const User &target);
+  void relay_answer(const std::shared_ptr<DialogRelay> &relay, const SipResponse &response, bool toward_peer);
+  std::optional<SipResponse> relay_in_dialog(const SipMessage &request);
+  void relay_ended(const std::string &dialog);
 
   // ---- The shared service parts (src/server/parts): location (TS 24.282 clause 17.2, with clauses 6.3.7.1.6 and
   // 6.3.7.1.7) ----
   //------------------------------------------------------------------------------
   // The host of this server's service parts (service_parts.cpp, location.cpp): the users,
   // mcdata-info and protection the shared procedures need, called per request.
-  class PartsGlue final : public LocationHost {
+  class PartsGlue final : public LocationHost, public PeerRegistrationHost {
   public:
     explicit PartsGlue(DataServer &server) : server_(server) {}
 
@@ -1174,6 +1295,24 @@ class DataServer {
                  const std::vector<SipHeader> &headers, SipResponseHandler handler) override;
     void respond(const std::string &transaction, const SipResponse &response) override;
     void schedule(std::function<void()> task) override;
+    // The peers (split.cpp): their bodies are protected in the SIP engine's body filter (sign_outgoing).
+    std::vector<BodyPart> seal_for_peer(const std::string &peer, std::vector<BodyPart> parts) override;
+    [[nodiscard]] bool peer_known(const std::string &peer) const override;
+    [[nodiscard]] std::string peer_uri(const std::string &peer) const override;
+    [[nodiscard]] std::vector<SipHeader> route_to(const std::string &peer,
+                                                  std::vector<SipHeader> headers) const override;
+    // PeerRegistrationHost (split.cpp).
+    [[nodiscard]] const PeerMap &peer_table() const override;
+    std::string registration_group_controller(const std::string &group) override;
+    [[nodiscard]] std::uint64_t registration_refresh_ms() const override;
+    void each_registration_user(const std::function<void(const PeerUser &)> &visit) override;
+    void registration_refused(const std::string &id, const std::string &group, bool deaffiliation) override;
+    [[nodiscard]] bool registration_accepted() const override;
+    std::optional<PeerUser> registration_user_by_id(const std::string &id) override;
+    bool registration_group_allowed(const std::string &group, const std::string &id, const std::string &peer) override;
+    bool deaffiliation_refused(const std::string &id, const std::string &group) override;
+    void peer_affiliation(const std::string &id, const std::string &client, const std::string &peer,
+                          const std::string &group, bool affiliated) override;
     // LocationHost (location.cpp).
     [[nodiscard]] Json location_settings() const override;
 
@@ -1196,6 +1335,7 @@ class DataServer {
 
   PartsGlue parts_glue_{*this};
   LocationService location_{parts_glue_, mcdata_service, mcdata_location_traits};
+  PeerRegistration peer_registration_{parts_glue_, mcdata_service};
 
   // ---- SIP dispatch (sip_dispatch.cpp) ----
   SipResponse incoming(const SipMessage &request);
@@ -1205,6 +1345,22 @@ class DataServer {
 
   // ---- Run loop (data_server.cpp) ----
   void tick();
+
+  // ---- Location from the SEAL location management server over SIP (seal_location.cpp): TS 24.545 ----
+  // This server is a VAL server of TS 24.545 (V19.4.0) that supports SIP: it subscribes to users' location with SIP
+  // MESSAGE requests to the public service identity of the SLM-S (clause 6.2.6.1.1), and receives the answers, the
+  // notifications (clause 6.2.7.1) and the end of the subscription the same way.
+  std::string seal_subscription_;
+  Json seal_status_ = {
+      {"subscription", ""}, {"notifications", 0}, {"positions", Json::object()}, {"history", Json::object()}};
+
+  std::string seal_psi() const;
+
+  void seal_send(const std::string &document);
+
+  void seal_command(const std::string &command);
+
+  std::optional<SipResponse> seal_message(const SipMessage &request, const std::string &sender);
 
   // ---- Lab-only reactions (lab_hooks.cpp, lab_hooks.hpp): off unless mcdata.lab_hooks and a "lab" command ----
   LabHooks lab_;

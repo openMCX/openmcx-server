@@ -19,12 +19,30 @@ namespace mcx {
 // MESSAGE): send the SIP MESSAGE request with the service information to the target user, with Accept-Contact
 // header fields for the media feature tag and the ICSI and the P-Asserted-Service header field; unless
 // `keep_request_uri`, the <mcptt-request-uri> is set to the target's ID.
-void McServer::relay_service_message(const User &target, McpttInfo info, bool keep_request_uri) {
+//
+// With `answer_transaction` (a client's request answered later, SipResponse::deferred), the target's final response
+// is the answer: TS 24.379 clauses 10.1.4.3.1, 10.1.4.3.2, 10.1.4.4, 10.1.5.3.1, 10.1.5.3.2, 10.1.5.4, 11.1.5.3.1,
+// 11.1.5.3.2, 11.1.5.4, 11.1.7.3.1, 11.1.7.3.2, 11.1.7.4, 11.1.8.3.1, 11.1.8.4, 11.1.9.3.1 and 11.1.9.4 (TS 24.281
+// clauses 9.2.4.3.1, 9.2.4.3.2 and 9.2.4.4): "Upon receipt of a SIP 2xx response" a 200 (OK) goes to the client;
+// "Upon receipt of a SIP 4xx, 5xx or 6xx response" that error response does. Those are the rules of the remote floor
+// trigger as well (remote_floor_reply).
+void McServer::relay_service_message(const User &target, McpttInfo info, bool keep_request_uri,
+                                     const std::string &answer_transaction) {
   if (!keep_request_uri) info.request_uri = target.id;
+  SipResponseHandler handler;
+  if (!answer_transaction.empty())
+    handler = [this, answer_transaction, target_id = target.id](const SipResponse &answer) {
+      if (answer.status_code < 200) return;
+      schedule([this, answer_transaction, target_id, answer] {
+        sip_.respond(answer_transaction, remote_floor_reply(answer));
+        event("private_service_answered", {{"target", target_id}, {"status", answer.status_code}});
+      });
+    };
   sip_.request("MESSAGE", target.sip, svc_.info_mime, service_info_xml_(info),
                user_route(target, {{"P-Asserted-Service", svc_.icsi},
                                    {"Accept-Contact", feature_accept()},
-                                   {"Accept-Contact", icsi_accept()}}));
+                                   {"Accept-Contact", icsi_accept()}}),
+               std::move(handler));
 }
 
 //------------------------------------------------------------------------------
@@ -42,7 +60,8 @@ SipResponse McServer::private_service_rejected(SipResponse &response, const User
 // TS 24.379 clause 10.1.5.4 (combined participating and controlling function): relay a remotely initiated group
 // call request (to the remote user) or response (to the requesting user) after its authorisation.
 SipResponse McServer::relay_remote_group_call(const User &user, McpttInfo &info, const std::string &target,
-                                              const User &recipient, const std::string &service_type) {
+                                              const User &recipient, const std::string &service_type,
+                                              const std::string &transaction) {
   SipResponse response;
   const auto reject = [&](int status, const std::string &warning) {
     return private_service_rejected(response, user, status, warning);
@@ -72,12 +91,12 @@ SipResponse McServer::relay_remote_group_call(const User &user, McpttInfo &info,
   info.called_party.clear();
   info.client_id.clear();
   if (request) remember_ric_priority(target, group, info);
-  relay_service_message(recipient, info);
+  relay_service_message(recipient, info, false, transaction);
   if (request)
     event("group_remote_init_relayed", {{"user_id", user.id}, {"remote", target}, {"group", group}});
   else
     event("group_remote_init_response_relayed", {{"user_id", user.id}, {"requester", target}, {"group", group}});
-  response.status_code = 200;
+  response.deferred = true;
   return response;
 }
 
@@ -86,7 +105,8 @@ SipResponse McServer::relay_remote_group_call(const User &user, McpttInfo &info,
 // relay a remote change of the selected group request (to the targeted user) or response (to the requester)
 // after its authorisation.
 SipResponse McServer::relay_group_selection_change(const User &user, McpttInfo &info, const std::string &target,
-                                                   const User &recipient, const std::string &service_type) {
+                                                   const User &recipient, const std::string &service_type,
+                                                   const std::string &transaction) {
   SipResponse response;
   const auto reject = [&](int status, const std::string &warning) {
     return private_service_rejected(response, user, status, warning);
@@ -122,7 +142,7 @@ SipResponse McServer::relay_group_selection_change(const User &user, McpttInfo &
   info.calling_user = user.id;
   info.calling_group = group;
   info.client_id.clear();
-  relay_service_message(recipient, info);
+  relay_service_message(recipient, info, false, transaction);
   event(request ? "group_selection_change_relayed" : "group_selection_change_response_relayed",
         {{"user_id", user.id},
          {"target", target},
@@ -131,7 +151,7 @@ SipResponse McServer::relay_group_selection_change(const User &user, McpttInfo &
          {"outcome", info.service.contains("selected-group-change-outcome")
                          ? info.service.at("selected-group-change-outcome")
                          : ""}});
-  response.status_code = 200;
+  response.deferred = true;
   return response;
 }
 
@@ -195,6 +215,9 @@ std::optional<SipResponse> McServer::authorize_private_service(const User &user,
     }
     info.service["forwarded-by-mcptt-id"] = user.id;
     info.service["forwarding-target-id"] = destination;
+    // TS 24.379 clause 11.1.9.4 8) b) v), vi) and c): whether the target was resolved from a functional alias.
+    info.service["forwarding-target-is-functional-alias"] = info.call_to_functional_alias == true ? "true" : "false";
+    if (info.call_to_functional_alias) info.call_to_functional_alias = false;
     forwarding_mappings_[target] = {destination, deadline};
   }
   return std::nullopt;
@@ -237,21 +260,21 @@ SipResponse McServer::private_service_message(const SipMessage &message, const U
   // in mcptt-request-uri. Combined participating and controlling function.
   if (service_type == "remotely-initiated-group-call-request" ||
       service_type == "remotely-initiated-group-call-response")
-    return relay_remote_group_call(user, info, target, *recipient, service_type);
+    return relay_remote_group_call(user, info, target, *recipient, service_type, message.transaction_id);
 
   // Remote change of the selected group (TS 24.379 clause 10.1.4, TS 24.281 clause 9.2.4): the group
   // is in <request-uri>, the targeted user (request) or the requester (response) in
   // the resource list. Combined participating and controlling function.
   if (service_type == "group-selection-change-request" || service_type == "group-selection-change-response")
-    return relay_group_selection_change(user, info, target, *recipient, service_type);
+    return relay_group_selection_change(user, info, target, *recipient, service_type, message.transaction_id);
   const auto policy = requester_rules(user, "private_call");
   const auto type = info.service.contains("request-type") ? info.service.at("request-type") : std::string{};
   if (auto refused = authorize_private_service(user, info, target, policy, type, response)) return *refused;
   info.calling_user = user.id;
   info.client_id.clear();
-  relay_service_message(*recipient, info);
+  relay_service_message(*recipient, info, false, message.transaction_id);
   event("private_service_relayed", {{"user_id", user.id}, {"target", target}, {"type", service_type}});
-  response.status_code = 200;
+  response.deferred = true;
   return response;
 }
 

@@ -535,6 +535,64 @@ int main() {
     both.mcdata = true;
     rejects([&] { (void)affiliation_xml(both, false); });
   }
+  {
+    // TS 24.379 clause 9.2.2.2.6 step 10 with clause 9.3.1.2 (per-group affiliation information): the group in
+    // "entity", the user's tuple, one <affiliation> per client, the <p-id>, no "expires"; read back as clause 9.2.2.3.3
+    // reads it. A per-user document is refused; MCVideo (TS 24.281 clause 8.3.1.2) has its own namespace.
+    GroupAffiliation group{"sip:rescue@mcx.test", "sip:medic@mcx.test", "p-1", {"urn:uuid:client-a"}};
+    const auto xml = group_affiliation_xml(group);
+    check(xml.find("entity=\"sip:rescue@mcx.test\"") != std::string::npos &&
+              xml.find("<tuple id=\"sip:medic@mcx.test\">") != std::string::npos &&
+              xml.find("client=\"urn:uuid:client-a\"") != std::string::npos && xml.find("expires") == std::string::npos,
+          "per-group affiliation document");
+    const auto back = parse_group_affiliation(xml);
+    check(back.group_id == group.group_id && back.user_id == group.user_id && back.clients == group.clients &&
+              back.publication_id == "p-1" && !back.mcvideo,
+          "per-group affiliation round trip");
+    group.clients.clear();
+    group.mcvideo = true;
+    const auto removed = parse_group_affiliation(group_affiliation_xml(group));
+    check(removed.clients.empty() && removed.mcvideo && removed.publication_id == "p-1",
+          "per-group de-affiliation keeps its service");
+    // TS 24.282 clauses 8.3.2.6 step 10 and 8.4.1: MCData in its own namespace, both ways.
+    group.mcvideo = false;
+    group.mcdata = true;
+    const auto data_removed = parse_group_affiliation(group_affiliation_xml(group));
+    check(data_removed.mcdata && !data_removed.mcvideo && data_removed.publication_id == "p-1",
+          "MCData per-group de-affiliation keeps its service");
+    group.clients = {"urn:uuid:client-a"};
+    const auto data_xml = group_affiliation_xml(group);
+    const auto data_back = parse_group_affiliation(data_xml);
+    check(data_xml.find("urn:3gpp:ns:mcdataPresInfo:1.0") != std::string::npos && data_back.mcdata &&
+              data_back.clients == group.clients,
+          "MCData per-group affiliation round trip");
+    group.mcvideo = true;
+    rejects([&] { (void)group_affiliation_xml(group); });
+    rejects([&] { parse_group_affiliation(affiliation_xml(affiliation, false)); });
+    // TS 24.379 clauses 6.3.2.1.3 and 10.1.1.3.1.1 step 5: the calling user set in a copy of the service information,
+    // the other elements kept; an element already there is replaced.
+    McpttInfo call;
+    call.session_type = "prearranged";
+    call.request_uri = "sip:rescue@mcx.test";
+    call.client_id = "urn:uuid:client-a";
+    auto relayed =
+        parse_mcptt_info(service_info_with_calling_user(mcptt_info_xml(call), "sip:medic@mcx.test", mcptt_service));
+    check(service_info_with_calling_user(mcptt_info_xml(call), "sip:medic@mcx.test", mcptt_service)
+                  .find("<mcptt-calling-user-id type=\"Normal\"><mcpttURI>sip:medic@mcx.test</mcpttURI>") !=
+              std::string::npos,
+          "calling user written as a Normal contentType");
+    check(relayed.calling_user == "sip:medic@mcx.test" && relayed.request_uri == call.request_uri &&
+              relayed.session_type == "prearranged" && relayed.client_id == call.client_id,
+          "calling user added to the service information");
+    call.calling_user = "sip:spoofed@mcx.test";
+    relayed =
+        parse_mcptt_info(service_info_with_calling_user(mcptt_info_xml(call), "sip:medic@mcx.test", mcptt_service));
+    check(relayed.calling_user == "sip:medic@mcx.test", "calling user replaced");
+    McpttInfo empty;
+    check(parse_mcptt_info(service_info_with_calling_user(mcptt_info_xml(empty), "sip:a@x", mcptt_service))
+                  .calling_user == "sip:a@x",
+          "calling user in empty service information");
+  }
 
   // TS 24.379 clause 6.2.1 and TS 24.380 clause 12.1.2.3: the SDP offer with the "mc_priority" and "mc_floor_ssrc"
   // fmtp attributes (TS 24.380 clauses 14.2.3 and 14.2.7).
@@ -877,6 +935,15 @@ int main() {
             std::string::npos,
         "mc-org not encoded in schema order");
   check(parse_mcptt_info(organization_xml).organization == "Alpha <Fire>", "mc-org lost");
+  // TS 24.379 annex F.1.2: <floor-state> of a non-controlling function's 200 (OK), between <mc-org> and
+  // <associated-group-id> (clause 6.3.4.2.2.2 step 8).
+  broadcast_info.floor_state = "floor-taken";
+  const auto floor_state_xml = mcptt_info_xml(broadcast_info);
+  check(floor_state_xml.find("</mc-org><floor-state>floor-taken</floor-state><associated-group-id") !=
+            std::string::npos,
+        "floor-state not encoded in schema order");
+  check(parse_mcptt_info(floor_state_xml).floor_state == "floor-taken", "floor-state lost");
+  broadcast_info.floor_state.clear();
   check(parse_mcptt_info(associated_xml).associated_group == "sip:subordinate@mcx.test", "associated-group-id lost");
   {
     // TS 24.281 annex F.1: the MCVideo <associated-group-id> is an xs:string (plain text, not <mcvideoURI>); it is
@@ -901,6 +968,17 @@ int main() {
     in_ext.replace(in_ext.find("</mcvideo-Params>"), 17, "<anyExt>" + element + "</anyExt></mcvideo-Params>");
     check(parse_service_info(in_ext, mcvideo_service).associated_group == video.associated_group,
           "an MCVideo associated-group-id in <anyExt> must be read");
+    // TS 24.281 clause 6.3.4.2.2.2 step 9: <transmission-state> of a non-controlling MCVideo function's 200 (OK);
+    // annex F.1.2 declares no such element in <mcvideo-Params>, so it is carried in <anyExt>.
+    video.floor_state = "transmit-taken";
+    const auto state_xml = service_info_xml(video, mcvideo_service);
+    const auto ext_at = state_xml.find("<anyExt>");
+    check(ext_at != std::string::npos &&
+              state_xml.find("<transmission-state>transmit-taken</transmission-state>") > ext_at &&
+              state_xml.find("<transmission-state>") < state_xml.find("</anyExt>"),
+          "transmission-state must be written in <anyExt>");
+    check(parse_service_info(state_xml, mcvideo_service).floor_state == "transmit-taken", "transmission-state lost");
+    check(state_xml.find("floor-state") == std::string::npos, "MCVideo information must not carry <floor-state>");
   }
   broadcast_info.associated_group.clear();
   broadcast_info.broadcast.reset();

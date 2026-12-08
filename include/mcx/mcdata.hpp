@@ -77,8 +77,9 @@ struct Info {
   // Ad hoc group emergency alert (TS 24.282 clause 16.2A, <anyExt>): <adhoc-alert-ind>, <adhoc-alert-ind-rcvd>,
   // <adhoc-grp-emg-alert-grp-ind>, <adhoc-additional-information>; <response-type> (6.3.7.1.5); the preconfigured group
   // of an ad hoc group (24.2.7.2, 9.2.2.2.1 3A)iv)A)): written <preconfigured-group-id> (annex D.1), read also as the
-  // <preconfigured-group> the procedures name.
-  std::optional<bool> adhoc_alert, adhoc_alert_received, adhoc_alert_group;
+  // <preconfigured-group> the procedures name. <end-to-end-security> (annex D.1 w): the initiator of an ad hoc group
+  // data communication asks the controlling function to determine that preconfigured group (24.2.2.1.1, 24.4.2.2 14)).
+  std::optional<bool> adhoc_alert, adhoc_alert_received, adhoc_alert_group, end_to_end_security;
   std::string adhoc_additional_information, response_type, preconfigured_group;
   // Functional alias to group binding (TS 24.282 clause 22.4.2, <anyExt>): <binding-ind>, <binding-fa-uri>,
   // <unbinding-fa-uri> (xs:anyURI, not contentType).

@@ -9,7 +9,8 @@
 // (src/server/talking_location.hpp); whether a group call is still ongoing for a new request
 // (src/server/group_session.hpp); which procedure a re-INVITE in a pre-established session's dialog belongs to, the
 // SDP answer to a call's re-INVITE in it, and the dialog a priority state change reaches a participant over such a
-// session in (src/server/pre_session_rules.hpp); the KMS of a user from the site configuration and the KRR decision
+// session in, the announced private call transfer's rules, and with separate controlling servers how a call reaches
+// the client of a session, the SDP answer for it and the floor SSRC passed on (src/server/pre_session_rules.hpp); the KMS of a user from the site configuration and the KRR decision
 // of an MCX server in the path (src/server/user_kms.hpp).
 //
 // Specifications: RFC 3261, RFC 3986, RFC 5875, TS 24.379 V19.7.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19),
@@ -27,6 +28,7 @@
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <map>
 #include <optional>
 using namespace mcx;
 
@@ -128,6 +130,21 @@ static void Clause_6_3_5_2_2_ImplicitFloorOutcome() {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 14.3.4 with clause 6.3.4.2.2 step 3b: the 200 (OK) grants the implicit floor request with
+// "mc_granted" only when configured, accepted, offered "mc_granted", the floor free, and not in a temporary group
+// session ("shall not"), an ambient listening call or a call over a pre-established session.
+static void Clause_14_3_4_GrantInAnswer() {
+  assert(implicit_grant_in_answer(true, true, true, false, false, false, true));
+  assert(!implicit_grant_in_answer(false, true, true, false, false, false, true)); // the default: Floor Granted
+  assert(!implicit_grant_in_answer(true, false, true, false, false, false, true)); // no accepted implicit request
+  assert(!implicit_grant_in_answer(true, true, false, false, false, false, true)); // no "mc_granted" offered
+  assert(!implicit_grant_in_answer(true, true, true, true, false, false, true));   // temporary group session
+  assert(!implicit_grant_in_answer(true, true, true, false, true, false, true));   // ambient listening call
+  assert(!implicit_grant_in_answer(true, true, true, false, false, true, true));   // pre-established session
+  assert(!implicit_grant_in_answer(true, true, true, false, false, false, false)); // another participant talks
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clauses 6.3.2.1.3 step 9, 10.1.1.3.1.1 steps 7 and 9, 11.1.1.3.1.1 step 21, 17.3.2.1.1 step 17 and
 // TS 24.484 clause 8.3.2.7: the location towards the controlling function.
 static void Clause_6_3_2_1_3_TalkingLocation() {
@@ -186,6 +203,23 @@ static void Clause_10_1_1_3_1_3_PreSessionReinvite() {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clause 11.1.8.2.3 steps 2 a) i), 2 b) and 3 a) i): <transfer-announced-ind> "true" announces a transfer;
+// over a pre-established session the REFER of a private call announcing one waits for the call's answer, to carry the
+// target's <replaces-header-value> (clause 11.1.1.3.1.2 step 15 has it for a call to a functional alias only).
+static void Clause_11_1_8_2_3_AnnouncedTransfer() {
+  struct Info {
+    std::string session_type;
+    std::map<std::string, std::string> service;
+  };
+  assert(transfer_announced(Info{"private", {{"transfer-announced-ind", "true"}}}));
+  assert(!transfer_announced(Info{"private", {{"transfer-announced-ind", "false"}}}));
+  assert(!transfer_announced(Info{"private", {{"call-transfer-ind", "true"}}}));
+  assert(pre_session_refer_waits(Info{"private", {{"transfer-announced-ind", "true"}}}));
+  assert(!pre_session_refer_waits(Info{"private", {}}));
+  assert(!pre_session_refer_waits(Info{"first-to-answer", {{"transfer-announced-ind", "true"}}}));
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clauses 6.3.3.1.6 and 10.1.1.3.6 with clause 6.3.2.2.5.3: a participant whose call came over its
 // pre-established session is told of the call's priority state in the session's dialog; any other in its leg's.
 static void Clause_6_3_3_1_6_PriorityReinviteDialog() {
@@ -228,6 +262,7 @@ static void Clause_6_3_2_1_5_2_PreSessionCallAnswer() {
     std::uint32_t granted_audio_ssrc = 0;
     std::optional<std::uint8_t> floor_priority;
     std::uint16_t audio_port = 0;
+    std::string direction = "sendrecv";
   };
 
   Media session;
@@ -252,6 +287,95 @@ static void Clause_6_3_2_1_5_2_PreSessionCallAnswer() {
 
   answer = pre_session_call_answer(session, std::optional<Media>());
   assert(!answer.implicit_request && answer.floor_priority == 5 && answer.audio_port == 4000);
+  assert(answer.direction == "sendrecv");
+
+  // RFC 3264 section 6.1: the answer to the hold of a call over the session ("sendonly") is the call's "recvonly";
+  // the session's media, which the next answer is based on again, keep their direction.
+  Media held;
+  held.direction = "recvonly";
+  answer = pre_session_call_answer(session, std::optional<Media>(held));
+  assert(answer.direction == "recvonly" && answer.audio_port == 4000 && session.direction == "sendrecv");
+  answer = pre_session_call_answer(session, std::optional<Media>(Media{}));
+  assert(answer.direction == "sendrecv");
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 8.3.2.1 and 8.3.2.2 with clause 11.1.1.3.1.3: the peer's SDP of a re-INVITE in the session's
+// dialog during a call over the session (the "sendonly" of the call's hold) is not the session's negotiated media, so
+// a later call over the session starts "sendrecv" and can be held; outside a call it is the session's modification.
+static void Clause_8_3_2_PreSessionTakesAnsweredMedia() {
+  assert(!pre_session_takes_answered_media(true));
+  assert(pre_session_takes_answered_media(false));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 6.3.2.2.5.3 and 6.3.2.2.6.3 step 1: a priority call or a Priv-Answer-Mode goes on demand with
+// Replaces; otherwise automatic commencement is the Connect, manual commencement a re-INVITE in the session.
+static void Clause_6_3_2_2_5_3_PreSessionOfferKind() {
+  assert(pre_session_offer_kind(true, false, false) == PreSessionOffer::replaces);
+  assert(pre_session_offer_kind(false, true, true) == PreSessionOffer::replaces);
+  assert(pre_session_offer_kind(true, false, true) == PreSessionOffer::replaces);
+  assert(pre_session_offer_kind(false, false, false) == PreSessionOffer::automatic);
+  assert(pre_session_offer_kind(false, false, true) == PreSessionOffer::manual);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.2.2.5.3 step 3 with TS 24.380 clause 14.3.8: the answer to the controlling function's offer
+// keeps the offer's media at the session's ports, with the client's speech SSRC and the floor SSRC the client offered
+// for the session; no ICE, implicit floor request, grant or key management of this side. An offer without
+// "mc_floor_ssrc" gets none.
+static void Clause_6_3_2_2_5_3_PreSessionRelayAnswer() {
+  struct Media {
+    std::string address, floor_address, key_mgmt;
+    std::uint16_t audio_port = 0, rtcp_port = 0, floor_port = 0;
+    std::uint32_t floor_ssrc = 0, audio_ssrc = 0, granted_audio_ssrc = 0;
+    std::optional<int> ice;
+    bool implicit_request = false, granted = false, queueing = false;
+    std::optional<std::uint8_t> floor_priority;
+  };
+  Media offer;
+  offer.address = offer.floor_address = "10.0.0.9";
+  offer.audio_port = 30000;
+  offer.rtcp_port = 30001;
+  offer.floor_port = 30002;
+  offer.floor_ssrc = 111;
+  offer.audio_ssrc = 222;
+  offer.granted_audio_ssrc = 5;
+  offer.implicit_request = offer.granted = offer.queueing = true;
+  offer.floor_priority = 7;
+  offer.key_mgmt = "mikey AAAA";
+  offer.ice = 1;
+  Media session;
+  session.floor_ssrc = 333;
+  session.audio_ssrc = 444;
+  Media ports;
+  ports.address = "10.0.0.2";
+  ports.audio_port = 40000;
+  ports.rtcp_port = 40001;
+  ports.floor_port = 40002;
+  auto answer = pre_session_relay_answer(offer, session, ports);
+  assert(answer.address == "10.0.0.2" && answer.floor_address == "10.0.0.2");
+  assert(answer.audio_port == 40000 && answer.rtcp_port == 40001 && answer.floor_port == 40002);
+  assert(answer.floor_ssrc == 333 && answer.audio_ssrc == 444);
+  assert(!answer.ice && !answer.implicit_request && !answer.granted && answer.granted_audio_ssrc == 0);
+  assert(answer.key_mgmt.empty());
+  assert(answer.queueing && answer.floor_priority == 7); // the controlling function's own offer, kept
+  offer.floor_ssrc = 0;
+  assert(pre_session_relay_answer(offer, session, ports).floor_ssrc == 0);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clauses 4.3.3.1 and 14.2.7: the client's floor control message passed to the controlling function gets
+// the SSRC of the controlling function's SDP in its RTCP header; none given (0), or a runt, leaves it.
+static void Clause_14_2_7_PreSessionFloorSsrc() {
+  std::vector<std::uint8_t> packet{0x80, 204, 0, 2, 0, 0, 0, 1, 'M', 'C', 'P', 'T'};
+  assert(set_floor_ssrc(packet, 0x01020304));
+  assert(packet[4] == 1 && packet[5] == 2 && packet[6] == 3 && packet[7] == 4);
+  assert(packet[8] == 'M' && packet[1] == 204);
+  assert(!set_floor_ssrc(packet, 0x01020304)); // already that SSRC
+  assert(!set_floor_ssrc(packet, 0));
+  std::vector<std::uint8_t> runt{0x80, 204, 0};
+  assert(!set_floor_ssrc(runt, 7) && runt.size() == 3);
 }
 
 //------------------------------------------------------------------------------
@@ -291,13 +415,19 @@ int main() {
   Clause_14_3_5_ImplicitFloorAccepted();
   Clause_14_3_6_McSsrc();
   Clause_6_3_5_2_2_ImplicitFloorOutcome();
+  Clause_14_3_4_GrantInAnswer();
   Clause_6_3_2_1_3_TalkingLocation();
   Clause_10_1_1_4_2_GroupCallOngoing();
   Clause_10_1_1_3_1_3_PreSessionReinvite();
   Clause_6_3_3_1_6_PriorityReinviteDialog();
+  Clause_11_1_8_2_3_AnnouncedTransfer();
   Clause_6_4_UpgradeImplicitFloorAccepted();
   Clause_6_3_4_3_6_UpgradeFloorOutcome();
   Clause_6_3_2_1_5_2_PreSessionCallAnswer();
+  Clause_8_3_2_PreSessionTakesAnsweredMedia();
+  Clause_6_3_2_2_5_3_PreSessionOfferKind();
+  Clause_6_3_2_2_5_3_PreSessionRelayAnswer();
+  Clause_14_2_7_PreSessionFloorSsrc();
   Clause_5_2_8_2_3_UserKms();
   std::cout << "server request values: all checks passed\n";
   return 0;

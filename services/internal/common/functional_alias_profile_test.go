@@ -82,6 +82,36 @@ func TestFunctionalAliasListInProfiles(test *testing.T) {
 }
 
 // ------------------------------------------------------------------------------
+// TS 24.379 clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10: the functional alias call policy of an alias goes in
+// its <FunctionalAliasList> entry as <ListOfAllowedFAsToCall> and <ListOfAllowedFAsToBeCalledFrom>, schema-valid; an
+// alias without a policy has neither.
+func TestFunctionalAliasCallPolicyInProfile(test *testing.T) {
+	cfg := testConfig()
+	cfg.FunctionalAliases = []FunctionalAlias{
+		{ID: "sip:dispatcher@mcx.test", Users: []string{cfg.Users[0].MCPTTID}, MaxSimultaneousActivations: 1,
+			AllowedToCall: []string{"sip:medic@mcx.test"}, AllowedCalledFrom: []string{"sip:chief@mcx.test"}},
+		{ID: "sip:medic@mcx.test", Users: []string{cfg.Users[0].MCPTTID}, MaxSimultaneousActivations: 1},
+	}
+	svc := &service{cfg: cfg}
+	raw, err := xml.Marshal(svc.servedProfileXML(cfg.Users[0]))
+	if err != nil {
+		test.Fatal(err)
+	}
+	if err := userProfileSchema.validate(raw); err != nil {
+		test.Fatalf("MCPTT profile fails its schema: %v\n%s", err, raw)
+	}
+	want := "<entry><uri-entry>sip:dispatcher@mcx.test</uri-entry><anyExt><ListOfAllowedFAsToCall><entry><uri-entry>" +
+		"sip:medic@mcx.test</uri-entry></entry></ListOfAllowedFAsToCall><ListOfAllowedFAsToBeCalledFrom><entry>" +
+		"<uri-entry>sip:chief@mcx.test</uri-entry></entry></ListOfAllowedFAsToBeCalledFrom></anyExt></entry>"
+	if !strings.Contains(string(raw), want) {
+		test.Fatalf("MCPTT profile lacks %s:\n%s", want, raw)
+	}
+	if !strings.Contains(string(raw), "<entry><uri-entry>sip:medic@mcx.test</uri-entry></entry>") {
+		test.Fatalf("an alias without a call policy got one:\n%s", raw)
+	}
+}
+
+// ------------------------------------------------------------------------------
 // TestMCDataGroupCallInProfile: <MCData-group-call> in the anyExt of the MCData profile's actions (TS 24.484 clause
 // 10.3.2.1 item 11 b xx H)), with the <MCDataGroupInitiation> entries of TS 24.282 clause 6.2.8.1.8 and the ad hoc
 // alert rights of clause 6.2.8.1.19; schema-valid; "none" leaves the element out.

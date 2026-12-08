@@ -24,7 +24,7 @@ func mcdataLocationConfig(cfg Config) Config {
 	cfg.Users[0].MCData = &MCDataPolicy{TransmitData: true, Targets: []string{"sip:bob.mcdata@mcx.test"},
 		IncomingFrom: []string{"sip:bob.mcdata@mcx.test"}, MaxData1To1: 2048, EmergencyAlert: true, Adhoc: true,
 		StoreComms: true, StoreGroupComms: []string{cfg.Groups[0].ID}, ImplicitAffiliations: []string{cfg.Groups[0].ID},
-		Organization: "fire"}
+		Organization: "fire", RequestAffiliatedGroups: true, AffiliateOthers: true}
 	cfg.Groups[0].MCData = &GroupMCData{Members: []string{"sip:alice.mcdata@mcx.test", "sip:bob.mcdata@mcx.test"}}
 	cfg.Users[0].Location = &LocationPolicy{Request: true, Configure: true}
 	no := false
@@ -67,6 +67,9 @@ func TestMCDataProfileAndLocationDocuments(test *testing.T) {
 		"<IncomingOne-to-OneCommunicationList>",
 		`<allow-transmit-data xmlns="urn:3gpp:ns:mcdata:user-profile:1.0">true</allow-transmit-data>`,
 		`<allow-adhoc-group-data-comn xmlns="urn:3gpp:ns:mcdata:user-profile:1.0">true</allow-adhoc-group-data-comn>`,
+		// TS 24.484 tables 10.3.2.7-5 and 10.3.2.7-6 (TS 24.282 clauses 8.3.2.3, 8.3.2.4 and 8.3.2.8).
+		`<allow-request-affiliated-groups xmlns="urn:3gpp:ns:mcdata:user-profile:1.0">true</allow-request-affiliated-groups>`,
+		`<allow-request-to-affiliate-other-users xmlns="urn:3gpp:ns:mcdata:user-profile:1.0">true</allow-request-to-affiliate-other-users>`,
 		"/xcap-root/org.3gpp.mcs.location-user-config/users/sip:alice.mcdata@mcx.test/location-user-config-1.xml"} {
 		if !strings.Contains(body, want) {
 			test.Fatalf("MCData profile lacks %s:\n%s", want, body)

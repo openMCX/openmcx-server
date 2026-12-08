@@ -219,6 +219,62 @@ static void adhoc_release_for_all() {
 // (185, 186, 187, 189); clause 17.4.6.1: participant criteria (local policy); clause 17.2.6.1.1 step 2: the
 // "method" SIP URI parameter (INVITE or BYE) of participant list modification entries.
 //------------------------------------------------------------------------------
+// TS 24.379 clause 12.1A.3.3, "Upon receipt of SIP 2xx responses", with clauses 6.3.3.1.13.10 and 6.3.3.1.24: after a
+// 2xx, the authorised users of the alert are sent its participant lists, each once; the lists hold every recipient and
+// those that have not acknowledged.
+static void adhoc_alert_participant_lists() {
+  const std::string caller = "sip:a@mcx.test", bob = "sip:b@mcx.test", carol = "sip:c@mcx.test",
+                    dave = "sip:d@mcx.test", adhoc = "sip:adhoc-z@mcx.test", criteria = "member:sip:ops@mcx.test";
+  // bob, carol and dave alerted; bob acknowledged (2xx). The initiator (caller) and carol are authorised
+  // (<allow-to-recv-adhoc-group-emergency-alert-participants-info>), bob and dave are not.
+  std::set<std::string> recipients{bob, carol, dave}, acknowledged{bob}, informed;
+  int asked = 0;
+  const auto authorized = [&](const std::string &id) {
+    ++asked;
+    return id == caller || id == carol;
+  };
+  auto sent = adhoc_alert_newly_authorized(caller, recipients, informed, authorized);
+  check(sent == std::vector<std::string>({caller, carol}), "participant lists not sent to the authorised users only");
+  check(asked == 4, "authorisation not determined for every user of the alert, the initiator included");
+  // Step 3: "each new user determined to be authorized": the next 2xx (carol's) sends nothing again.
+  acknowledged.insert(carol);
+  sent = adhoc_alert_newly_authorized(caller, recipients, informed, authorized);
+  check(sent.empty(), "participant lists sent twice to the same user");
+  // A user newly authorised (dave's profile changed) at a later 2xx is sent them then.
+  sent = adhoc_alert_newly_authorized(caller, recipients, informed, [&](const std::string &id) { return id == dave; });
+  check(sent == std::vector<std::string>({dave}), "newly authorised user not sent the participant lists");
+
+  // Clause 6.3.3.1.24 step 5: the total list, those without a 2xx, the criteria, the target and the ad hoc group.
+  acknowledged = {bob};
+  const auto info = adhoc_alert_participants_info(adhoc, carol, criteria, recipients, acknowledged);
+  const auto xml = mcptt_info_xml(info);
+  check(xml.find("<adhoc-alert-participant-list><entry><uri-entry>sip:b@mcx.test</uri-entry></entry>") !=
+                std::string::npos &&
+            xml.find("<adhoc-alert-participant-not-ack-list><entry><uri-entry>sip:c@mcx.test</uri-entry></entry>") !=
+                std::string::npos &&
+            xml.find("<adhoc-alert-ind>") == std::string::npos,
+        "participant lists not written as mcpttIdListType, or <adhoc-alert-ind> added");
+  const auto parsed = parse_mcptt_info(xml);
+  check(parsed.request_uri == carol && parsed.calling_group == adhoc && parsed.participant_criteria == criteria,
+        "participant list message elements wrong");
+  check(parsed.adhoc_alert_participants == std::vector<std::string>({bob, carol, dave}),
+        "total participant list wrong");
+  check(parsed.adhoc_alert_not_acknowledged == std::vector<std::string>({carol, dave}),
+        "not-acknowledged participant list wrong");
+  // Everyone acknowledged: the not-acknowledged list is present and empty.
+  const auto all =
+      parse_mcptt_info(mcptt_info_xml(adhoc_alert_participants_info(adhoc, carol, criteria, recipients, recipients)));
+  check(all.adhoc_alert_not_acknowledged && all.adhoc_alert_not_acknowledged->empty(),
+        "empty not-acknowledged list not kept");
+  // A withdrawn user (no longer meeting the criteria) is in neither list.
+  const auto withdrawn = parse_mcptt_info(
+      mcptt_info_xml(adhoc_alert_participants_info(adhoc, carol, criteria, {bob, carol}, acknowledged)));
+  check(withdrawn.adhoc_alert_participants == std::vector<std::string>({bob, carol}) &&
+            withdrawn.adhoc_alert_not_acknowledged == std::vector<std::string>({carol}),
+        "withdrawn user kept in the participant lists");
+}
+
+//------------------------------------------------------------------------------
 // TS 24.281 clause 22.4.3.2 step 2 with clause 6.3.3.1.25 step 5: the notification of ad hoc group call redirection
 // goes to the remaining participants, with the targeted user, the ad hoc group and the migrating user's IDs.
 static void adhoc_redirection() {
@@ -360,12 +416,14 @@ int main() {
   {
     const std::string full = "sip:adhoc-full@mcx.test", partial = "sip:adhoc-partial@mcx.test",
                       clear = "sip:adhoc-clear@mcx.test", foreign = "sip:adhoc-foreign@mcx.test",
-                      missing = "sip:adhoc-missing@mcx.test";
+                      missing = "sip:adhoc-missing@mcx.test", ordinary = "sip:adhoc-ordinary@mcx.test";
     const std::map<std::string, nlohmann::json> documents = {
-        {full, {{"members", {caller, bob, carol}}, {"protect_media", true}}},
-        {partial, {{"members", {caller, bob}}, {"protect_media", true}}},
-        {clear, {{"members", {caller, bob, carol}}, {"protect_media", false}}},
-        {foreign, {{"members", {bob, carol}}, {"protect_media", true}}},
+        {full, {{"members", {caller, bob, carol}}, {"protect_media", true}, {"preconfigured_use_only", true}}},
+        {partial, {{"members", {caller, bob}}, {"protect_media", true}, {"preconfigured_use_only", true}}},
+        {clear, {{"members", {caller, bob, carol}}, {"protect_media", false}, {"preconfigured_use_only", true}}},
+        {foreign, {{"members", {bob, carol}}, {"protect_media", true}, {"preconfigured_use_only", true}}},
+        // A group for group communications (no <preconfigured-group-use-only> "true"), otherwise the best choice.
+        {ordinary, {{"members", {caller, bob, carol}}, {"protect_media", true}}},
     };
     const auto lookup = [&](const std::string &id) {
       const auto found = documents.find(id);
@@ -380,6 +438,10 @@ int main() {
     check(pick({partial}, {bob, carol}) == partial, "a group listing some invitees refused");
     check(pick({missing, clear, foreign}, {bob}).empty(), "unknown, clear or caller-less group chosen");
     check(pick({missing, clear, partial}, {bob}) == partial, "a usable group after unusable ones not found");
+    // Clause 17.1 NOTE 1 with TS 24.481 clause 7.2.4.2: only a preconfigured group provides the security context.
+    check(pick({ordinary}, {bob, carol}).empty(), "a group without <preconfigured-group-use-only> chosen");
+    check(pick({ordinary, partial}, {bob, carol}) == partial,
+          "a group without <preconfigured-group-use-only> preferred to a preconfigured one");
     check(select_adhoc_security_group(nlohmann::json::object(), caller, {bob}, lookup).group.empty(),
           "a group chosen without security_groups");
     check(select_adhoc_security_group(nlohmann::json{{"security_groups", full}}, caller, {bob}, lookup).group.empty(),
@@ -528,6 +590,7 @@ int main() {
   }
   adhoc_refer_over_pre_established_session();
   adhoc_release_for_all();
+  adhoc_alert_participant_lists();
   adhoc_redirection();
   adhoc_pre_session_reinvite_choice();
   std::cout << "ad hoc authorization and resource-list tests passed\n";

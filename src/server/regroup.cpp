@@ -129,13 +129,13 @@ SipResponse McServer::regroup_message(const SipMessage &message, User &user, con
                                 {"warning", create ? 160 : 161}});
       return response;
     }
-    // TS 24.379 clause 16.2.2.2 steps 4 to 6: to the controlling function of the preconfigured group.
+    // TS 24.379 clause 16.2.2.2 steps 4 to 6: to the controlling function of the preconfigured group, the service
+    // information copied (5 c), with the user in <mcptt-calling-user-id>) and this function's PSI asserted (5 e).
     const auto held = regroups_.find(regroup.regroup_uri);
     const auto owner =
         !create && held != regroups_.end() ? held->second.controller : group_controller(regroup.preconfigured_group);
     if (!owner.empty())
-      return relay_message(message, peers_.at(owner).service_uri,
-                           route_to(owner, {{"P-Asserted-Identity", "<" + user.sip + ">"}}));
+      return relay_message(relayed_for(message, user.id), peers_.at(owner).service_uri, relayed_to(owner));
   }
   if (!create) return regroup_remove(user, regroup, regroup_carry(message));
   return regroup.users.empty() ? regroup_create(message, user, regroup) : regroup_user_create(message, user, regroup);

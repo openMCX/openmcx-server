@@ -349,8 +349,27 @@ func (svc *service) tearDownTemporaryGroup(writer http.ResponseWriter, request *
 // TS 33.180 clause 5.7: keyGroup is a group as the GMS keys it: a temporary group's
 // members are those of its constituent groups, for every MC service: the MCPTT IDs, and
 // the MCVideo and MCData IDs of the constituents' MCVideo and MCData parts (TS 24.281
-// clause 4.7.1 and TS 24.282: an MCVideo or MCData server asks for its user's own ID).
+// clause 4.7.1 and TS 24.282: an MCVideo or MCData server asks for its user's own ID). TS 33.180 clause 7.3.5: "the
+// group-broadcast group ID is predefined and assigned a GMK", and the GMS gives a group's GMK to its members (clause
+// 7.3.1); the members of a group-broadcast group are its subordinate groups (TS 23.379 clause 10.6.2.5.2.1), so their
+// MCPTT members hold its GMK, besides its own members (who may start its calls).
 func (svc *service) keyGroup(original Group) Group {
+	if original.Type == "group-broadcast" {
+		out := original
+		out.Members = append([]string(nil), original.Members...)
+		for _, id := range original.SubordinateGroups {
+			subordinate, ok := svc.group(id)
+			if !ok {
+				continue
+			}
+			for _, member := range subordinate.Members {
+				if !slices.Contains(out.Members, member) {
+					out.Members = append(out.Members, member)
+				}
+			}
+		}
+		return out
+	}
 	if len(original.TemporaryConstituents) == 0 {
 		return original
 	}

@@ -169,6 +169,16 @@ std::pair<std::string, std::string> body_and_type(const resip::SipMessage &messa
   if (sip_detail::ascii_lower(type).starts_with("multipart/") && body.starts_with("\r\n--")) body.erase(0, 2);
   return {type, body};
 }
+
+//------------------------------------------------------------------------------
+// Helper: an application's public Contact URI (SipResponse::contact_uri), refused unless it is a plain SIP or SIPS URI
+// that fits in a header field.
+const std::string &checked_public_uri(const std::string &uri) {
+  if (uri.size() > 2048 || uri.find_first_of("<>\r\n \t") != uri.npos ||
+      (!uri.starts_with("sip:") && !uri.starts_with("sips:")))
+    throw std::invalid_argument("invalid public SIP Contact URI");
+  return uri;
+}
 } // namespace
 
 //------------------------------------------------------------------------------
@@ -212,11 +222,8 @@ SipResponse SipEngine::Impl::safe_application_response(const SipMessage &request
 std::string SipEngine::Impl::response_contact(const SipResponse &response) const {
   std::string contact = contact_uri();
   if (!response.contact_uri.empty()) {
-    const auto &uri = response.contact_uri;
-    if (uri.size() > 2048 || uri.find_first_of("<>\r\n \t") != uri.npos ||
-        (!uri.starts_with("sip:") && !uri.starts_with("sips:")))
-      throw std::invalid_argument("invalid public SIP Contact URI");
-    contact = "<" + uri + ">" + (response.contact_tags.empty() ? sip_detail::service_tags(config) : response.contact_tags);
+    contact = "<" + checked_public_uri(response.contact_uri) + ">" +
+              (response.contact_tags.empty() ? sip_detail::service_tags(config) : response.contact_tags);
   } else if (!response.contact_tags.empty()) {
     contact = "<" + sip_detail::contact_target(config) + ">" + response.contact_tags;
   }
@@ -331,6 +338,9 @@ std::string SipEngine::Impl::create_invite(std::string_view request_uri, const M
       std::erase_if(request.headers, [](const SipHeader &known) { return ascii_equal(known.name, "Session-Expires"); });
     request.headers.push_back(header);
   }
+  // TS 24.229 clause 5.1.3.1: a UE's initial INVITE accepts SDP, the 3GPP IM CN subsystem XML body and its own bodies.
+  if (!config.invite_accept.empty() && get_header(headers, "Accept").empty())
+    request.headers.push_back({"Accept", config.invite_accept});
   merge_headers(request.headers, config.invite_request_headers);
   std::tie(request.content_type, request.body) = sdp_body(dialog->local_sdp, parts);
 
@@ -637,9 +647,13 @@ void SipEngine::Impl::send_offer(std::string_view dialog_id, std::string_view me
   // request names the target the peer then uses): the MCData session identity of a communication within a
   // pre-established session (TS 24.282 clauses 9.2.5.1.3 step 6 and 9.2.5.2.2.2 step 3 iii), or the session's own
   // identity again when it ends. It must reach this endpoint (a URI the SIP core routes here).
+  // Option tags of a Supported or Require among the headers join this side's header field of that name (merge_headers,
+  // RFC 3261 section 7.3.1).
   for (const auto &header : headers)
     if (ascii_equal(header.name, "Contact"))
       request.contact = header.value;
+    else if (ascii_equal(header.name, "Supported") || ascii_equal(header.name, "Require"))
+      merge_headers(request.headers, {header});
     else
       request.headers.push_back(header);
   dialog.local_sdp = std::move(sdp);
@@ -1138,7 +1152,9 @@ void SipEngine::Impl::subscribe_response(const resip::SipMessage &message, Pendi
 //------------------------------------------------------------------------------
 // RFC 6665 section 4.2.1: the notifier's dialog of an initial
 // SUBSCRIBE that the application accepts: a new local tag, the subscriber's tag, target and route set, this side's
-// Contact (SIPS for a SIPS request); then the 2xx with that Contact.
+// Contact (SIPS for a SIPS request); then the 2xx with that Contact. The application's public URI
+// (SipResponse::contact_uri), with the service tags, takes the place of this endpoint's address: an MCPTT or MCVideo
+// session identity for a conference event subscription (TS 24.379 clause 10.1.3.3 item 2, TS 24.281 clause 9.2.3.3).
 void SipEngine::Impl::accept_subscription(const resip::SipMessage &message, const SipResponse &response) {
   const std::string call_id = message.header(resip::h_CallId).value().c_str();
   if (dialogs.contains(call_id)) throw std::invalid_argument("SIP Call-ID collision");
@@ -1164,7 +1180,9 @@ void SipEngine::Impl::accept_subscription(const resip::SipMessage &message, cons
   dialog->sips = lower(request_uri).starts_with("sips:") ||
                  (!dialog->route_set.empty() ? lower(dialog->route_set.front()).find("<sips:") != std::string::npos
                                              : lower(dialog->remote_target).starts_with("sips:"));
-  dialog->contact = contact_uri();
+  dialog->contact = response.contact_uri.empty()
+                       ? contact_uri()
+                       : "<" + checked_public_uri(response.contact_uri) + ">" + sip_detail::service_tags(config);
   if (dialog->sips) {
     const auto at = dialog->contact.starts_with('<') ? 1U : 0U;
     if (dialog->contact.compare(at, 4, "sip:") == 0) dialog->contact.insert(at + 3, "s");

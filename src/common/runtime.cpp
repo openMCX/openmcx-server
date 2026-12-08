@@ -9,6 +9,7 @@
 #include "mcx/runtime.hpp"
 
 #include "mcx/banner.hpp"
+#include "mcx/crl.hpp"
 
 #include <fcntl.h>
 #include <netdb.h>
@@ -24,6 +25,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <sys/socket.h>
 #include <sys/stat.h>
 
 namespace mcx {
@@ -47,6 +49,10 @@ Json load_config(const std::string &path, bool disable_tls) {
   file >> cfg;
   const char *environment = std::getenv("MCX_LOG");
   set_log_level(parse_log_level(environment && *environment ? environment : cfg.value("log_level", "info")));
+  // TS 33.310 clause 7.6: the CRLs retrieved from distribution points, and the failures, as events (mcx/crl.hpp).
+  set_crl_event_sink([](std::string_view kind, const std::string &uri, const std::string &detail) {
+    event(kind, {{"uri", uri}, {"detail", detail}});
+  });
   for (auto field : {"control_fifo", "status_file"}) required(cfg, field);
   auto &sip = cfg.at("sip");
   // TS 33.203 (sip.auth "aka"): IPsec instead of TLS on the SIP hop, so no SIP core URI over TLS and no client
@@ -75,24 +81,6 @@ Json load_config(const std::string &path, bool disable_tls) {
   if (media.value("mode", 0) < 0 || media.value("mode", 0) > 8) throw std::runtime_error("unsupported AMR-WB mode");
 
   return cfg;
-}
-
-//------------------------------------------------------------------------------
-// TS 24.379 clauses 6.6.2.3.2 and 6.6.3.3.2: the signalling protection of the CMS's view of a service configuration
-// document (services/internal/common/service_config.go getInternalServiceConfig).
-std::optional<ServiceProtection> service_protection_of(const Json &service_config) {
-  if (!service_config.is_object() || !service_config.contains("signalling_protection") ||
-      !service_config.contains("protection_between_servers"))
-    return std::nullopt;
-  const auto &signalling = service_config.at("signalling_protection");
-  const auto &between = service_config.at("protection_between_servers");
-  ServiceProtection out;
-  out.confidentiality = signalling.at("confidentiality").get<bool>();
-  out.integrity = signalling.at("integrity").get<bool>();
-  out.between_servers = between.at("allow_signalling").get<bool>();
-  for (const auto *name : {"allow_floor_control", "allow_transmission_control"})
-    if (between.contains(name)) out.between_servers_control = between.at(name).get<bool>();
-  return out;
 }
 
 //------------------------------------------------------------------------------
@@ -238,6 +226,11 @@ UdpSocket::UdpSocket(const std::string &address, std::uint16_t port) {
     fd_ = -1;
     throw std::runtime_error("UDP bind: " + reason);
   }
+  // The kernel's receive time of each datagram (Datagram::arrival_ns); without it the time stays unknown. The kernel
+  // turns the timestamps on shortly after the first socket asks; a datagram received before is stamped when read,
+  // which keeps the order in which McServer::run reads (speech first).
+  const int on = 1;
+  (void)setsockopt(fd_, SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on));
 }
 
 //------------------------------------------------------------------------------
@@ -251,15 +244,47 @@ UdpSocket::~UdpSocket() {
 std::optional<Datagram> UdpSocket::receive() {
   Datagram datagram;
   datagram.bytes.resize(65536);
-  socklen_t len = sizeof(datagram.source);
-  auto received = recvfrom(fd_, datagram.bytes.data(), datagram.bytes.size(), 0,
-                           reinterpret_cast<sockaddr *>(&datagram.source), &len);
+  iovec data{datagram.bytes.data(), datagram.bytes.size()};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(timespec))];
+  msghdr message{};
+  message.msg_name = &datagram.source;
+  message.msg_namelen = sizeof(datagram.source);
+  message.msg_iov = &data;
+  message.msg_iovlen = 1;
+  message.msg_control = control;
+  message.msg_controllen = sizeof(control);
+  auto received = recvmsg(fd_, &message, 0);
   if (received < 0) {
     if (errno == EAGAIN || errno == EWOULDBLOCK) return {};
     throw std::runtime_error("UDP receive failed");
   }
   datagram.bytes.resize(received);
+  for (auto *header = CMSG_FIRSTHDR(&message); header; header = CMSG_NXTHDR(&message, header))
+    if (header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_TIMESTAMPNS) {
+      timespec when{};
+      std::memcpy(&when, CMSG_DATA(header), sizeof(when));
+      datagram.arrival_ns = static_cast<std::uint64_t>(when.tv_sec) * 1000000000ULL + when.tv_nsec;
+    }
   return datagram;
+}
+
+//------------------------------------------------------------------------------
+// Helper: two sockets' datagrams merged in arrival order (runtime.hpp).
+std::vector<std::pair<int, Datagram>> in_arrival_order(std::vector<Datagram> first, std::vector<Datagram> second) {
+  std::vector<std::pair<int, Datagram>> merged;
+  merged.reserve(first.size() + second.size());
+  std::size_t a = 0, b = 0;
+  while (a < first.size() || b < second.size()) {
+    const bool take_first =
+        b == second.size() ||
+        (a < first.size() && (!first[a].arrival_ns || !second[b].arrival_ns ||
+                               first[a].arrival_ns <= second[b].arrival_ns));
+    if (take_first)
+      merged.emplace_back(0, std::move(first[a++]));
+    else
+      merged.emplace_back(1, std::move(second[b++]));
+  }
+  return merged;
 }
 
 //------------------------------------------------------------------------------

@@ -24,6 +24,15 @@ bool csk_in_use(const keying::KeyMessage &csk) {
     return false;
   }
 }
+
+// TS 33.180 clause 9.2.1.4 ("The MCX Server may decide to update an existing CSK at any time. This may be due to CSK
+// revocation or expiry"): how long before its Expiry time a served user's CSK is renewed by a key download, by
+// default (security.csk_renewal_lead_s; OpenMCX's choice, no specification gives a value), at most half the key
+// period (csk_renewal_due); and how long a renewal that got no 200 (OK) waits before it is sent again.
+constexpr std::uint64_t default_csk_renewal_lead_s = 600;
+constexpr std::uint64_t csk_renewal_retry_interval_ms = 30000;
+// OpenMCX: how often the served users' CSKs are checked for renewal.
+constexpr std::uint64_t csk_renewal_check_ms = 1000;
 } // namespace
 
 //------------------------------------------------------------------------------
@@ -126,7 +135,7 @@ std::optional<xmlsec::Key> McServer::user_xml_key(const std::string &sip) const 
 // P-Asserted-Service (step 4) and the new CSK in a MIKEY-SAKKE I_MESSAGE (step 5) from this function's identity to
 // the user's MC service ID (TS 33.180 clause 5.8.1). TS 33.180 clause 5.8.2 step 2: the server uses the new CSK once
 // the client answers 200 (OK); until then, and after any other answer, the CSK held stays.
-void McServer::send_csk_download(const std::string &id) {
+void McServer::send_csk_download(const std::string &id, bool renewal) {
   const auto found = std::find_if(users_.begin(), users_.end(), [&id](const auto &entry) {
     return entry.second.id == id && entry.second.peer.empty();
   });
@@ -137,7 +146,9 @@ void McServer::send_csk_download(const std::string &id) {
   keying::KeyMessage csk;
   std::string mikey;
   try {
-    std::tie(csk, mikey) = keys_->make_csk(id);
+    // A renewal outlives the CSK it replaces (KeyClient::make_csk).
+    const auto &held = found->second.csk->properties;
+    std::tie(csk, mikey) = keys_->make_csk(id, renewal && held ? held->expiry_unix_seconds : 0);
   } catch (const std::exception &error) {
     event("csk_download_refused", {{"user_id", id}, {"reason", error.what()}});
     return;
@@ -158,7 +169,50 @@ void McServer::send_csk_download(const std::string &id) {
                  user->second.csk = csk;
                  event("csk_downloaded", {{"user_id", id}, {"csk_id", csk.csb_id}});
                });
-  event("csk_download_sent", {{"user_id", id}, {"csk_id", csk.csb_id}});
+  event("csk_download_sent", {{"user_id", id},
+                              {"csk_id", csk.csb_id},
+                              {"expiry", csk.properties ? csk.properties->expiry_unix_seconds : 0},
+                              {"renewal", renewal}});
+}
+
+//------------------------------------------------------------------------------
+// TS 33.180 clause 9.2.1.2 ("If during the active SIP session an update of the CSK is required, the server generates
+// a CSK and provides it to the client using the mechanism defined in clause 5.8") and clause 9.2.1.4 (an update "due
+// to CSK revocation or expiry"), with annex E.6.10 (past its Expiry time the key "shall no longer be used"): a served
+// user's CSK with an Expiry time is renewed by a key download (TS 24.379 clause 7.3.7, TS 24.281 clause 7.3.7, under
+// their condition: confidentiality protection enabled) security.csk_renewal_lead_s before that time, once per CSK; a
+// renewal that is not answered 200 (OK) is sent again after csk_renewal_retry_interval_ms while that CSK is held. A
+// CSK the client replaces in the meantime (its own upload in a service authorisation, TS 24.379 clause 7.2.2 step 3)
+// is renewed in its turn.
+void McServer::csk_renewal_tick(std::uint64_t now) {
+  if (!keys_ || !xml_protection() || now < csk_renewal_checked_ms_ + csk_renewal_check_ms) return;
+  csk_renewal_checked_ms_ = now;
+  std::uint64_t lead = default_csk_renewal_lead_s;
+  if (cfg_.contains("security")) lead = cfg_.at("security").value("csk_renewal_lead_s", lead);
+  std::uint64_t period = 0;
+  try {
+    period = keys_->key_period_seconds();
+  } catch (const std::exception &) {
+    return; // no identity keys yet: no key download can be made
+  }
+  const auto unix_now = static_cast<std::uint64_t>(std::time(nullptr));
+  std::vector<std::pair<std::string, std::string>> due; // SIP URI, MC service ID
+  for (auto &[sip, user] : users_) {
+    if (!user.peer.empty() || !csk_renewal_due(user.csk, unix_now, lead, period)) continue;
+    if (user.csk_renewing == user.csk->csb_id && now < user.csk_renewal_retry_ms) continue;
+    user.csk_renewing = user.csk->csb_id;
+    user.csk_renewal_retry_ms = now + csk_renewal_retry_interval_ms;
+    event("csk_renewal_due",
+          {{"user_id", user.id}, {"csk_id", user.csk->csb_id}, {"expiry", user.csk->properties->expiry_unix_seconds}});
+    due.emplace_back(sip, user.id);
+  }
+  // A CSK the client replaced in the meantime (its own renewal, which can cross this one) is not renewed again.
+  for (const auto &[sip, id] : due)
+    schedule([this, sip, id, csk_id = users_.at(sip).csk->csb_id] {
+      const auto user = users_.find(sip);
+      if (user == users_.end() || !user->second.csk || user->second.csk->csb_id != csk_id) return;
+      send_csk_download(id, true);
+    });
 }
 
 //------------------------------------------------------------------------------

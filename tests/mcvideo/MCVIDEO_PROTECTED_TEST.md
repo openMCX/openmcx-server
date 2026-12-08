@@ -55,6 +55,7 @@ The scenario makes 34 checks over debug TCP and 32 over TLS, where the SDP check
 | MV-SE-07 | Protected private call without transmission control, under a new PCK. Both send at once, and each decodes the other with every compared picture equal |
 | MV-SE-08 | Protected remotely initiated ambient viewing call. client-a's new PCK reaches client-b through the server, and client-a's pictures of client-b are equal |
 | MV-SE-09 | Over debug TCP, the private and ambient offers carry the PCK in `a=key-mgmt:mikey` |
+| MV-SE-10 | client-a and client-b also affiliate to video-field (as a monitored group): each obtains its GMK through its own GKTP subscription, the same for both and not the selected group's; client-a's protected call on video-field reaches only them, and client-b's pictures of client-a, decrypted under video-field's GMK, are equal (TS 24.281 §4.7.1, TS 33.180 §5.7) |
 
 ## Coverage gaps
 

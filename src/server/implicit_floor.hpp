@@ -69,6 +69,22 @@ constexpr ImplicitFloorOutcome implicit_floor_outcome(bool other_talker, bool qu
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 14.3.4: with "mc_granted" in the SDP offer of the initial INVITE (clause 14.2.4), the controlling
+// MCPTT function "may use the SIP 200 (OK) response to indicate that the implicit floor request is granted" when the
+// call is not a temporary group session ("shall not" otherwise), and then "shall include the "mc_granted" fmtp
+// attribute in the SDP answer". Clause 6.3.4.2.2 step 3b: with "mc_granted" negotiated (not in an ambient listening
+// call) the general state machine enters 'G: Floor Taken'. Whether the 200 (OK) grants the floor: configured
+// (mcptt.implicit_grant_in_answer, local policy: the clause's "may"), the implicit floor request accepted in this
+// answer (accepted, clause 14.3.5), "mc_granted" offered, not a temporary group session, not an ambient listening
+// call, not a call over a pre-established session (no initial INVITE of the call: clause 14.5, a later offer has no
+// "mc_granted"), and the floor free at once (floor_free: nobody has the permission to send media and the floor is
+// not initialising); otherwise the floor is granted, queued or refused by floor control messages as before.
+constexpr bool implicit_grant_in_answer(bool configured, bool accepted, bool granted_offered, bool temporary_group,
+                                        bool ambient, bool pre_established, bool floor_free) {
+  return configured && accepted && granted_offered && !temporary_group && !ambient && !pre_established && floor_free;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.379 clause 6.4: "A SIP re-INVITE request [...] shall be regarded by the MCPTT server as an implicit floor
 // request when the MCPTT client: 1) performs an upgrade of: a) an MCPTT group call to an emergency MCPTT group call;
 // b) an MCPTT private call to an emergency MCPTT private call; or c) an MCPTT group call to an imminent peril MCPTT

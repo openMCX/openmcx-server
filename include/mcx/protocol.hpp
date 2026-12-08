@@ -81,6 +81,11 @@ struct McpttInfo {
   // <mc-org> (an xs:string after <broadcast-ind>): the mission critical organisation of an emergency alert's originator
   // (TS 24.379 clause 6.3.3.1.12 steps 2 and 3, TS 24.281 the same).
   std::string organization;
+  // TS 24.379 annex F.1.2 and F.1.3 13): <floor-state> ("floor-idle" or "floor-taken"), the state of the floor in a
+  // non-controlling MCPTT function, in its 200 (OK) to the controlling MCPTT function (clause 6.3.4.2.2.2 step 8).
+  // MCVideo: the <transmission-state> of TS 24.281 clause 6.3.4.2.2.2 step 9 ("transmit-idle" or "transmit-taken",
+  // values of this implementation), in <anyExt>.
+  std::string floor_state;
   std::string originated_by;
   std::optional<bool> alert_received;
   std::optional<bool> emergency_received;
@@ -142,6 +147,16 @@ struct McpttInfo {
   // function copies them into the INVITE to the called user (clause 6.3.3.1.2 step 11), whose client checks them
   // (clauses 11.1.1.2.1.2, 11.1.9.2.1 1A)).
   std::optional<std::vector<ForwardingEntry>> forwarding_immediate_list, forwarding_other_list;
+  // TS 24.379 clause 6.3.3.1.24 5) c) i), ii) (TS 24.281 annex F.1.2, mcvideoIdListType): the
+  // <adhoc-alert-participant-list> (every user of the ad hoc group emergency alert) and the
+  // <adhoc-alert-participant-not-ack-list> (those that have not acknowledged it), mcpttIdListType: the MCPTT IDs
+  // (<uri-entry>) of their <entry> elements, absent or as received.
+  std::optional<std::vector<std::string>> adhoc_alert_participants, adhoc_alert_not_acknowledged;
+  // TS 24.379 clause 6.3.3.3 and annex F.1.3 n) (TS 24.281 annex F.1.2): the <non-acknowledged-user> elements of the
+  // SIP INFO request to the originator of an acknowledged group call that went ahead without all required members:
+  // "the MCPTT IDs of invited members to a group call that have not sent a SIP 200 (OK) response", each a contentType
+  // (<mcpttURI>).
+  std::vector<std::string> non_acknowledged_users;
   // Plain-text <anyExt> elements of the private call services (TS 24.379
   // clauses 11.1.5 to 11.1.9), keyed by element name: request-type, response-type,
   // urgency-ind, time-of-request, notify-remote-user, ric-app-level-priority,
@@ -413,6 +428,31 @@ struct McDataTxRxLimits {
 McDataTxRxLimits parse_mcdata_tx_limits(std::string_view xml);
 
 //------------------------------------------------------------------------------
+// TS 24.484 clause 8.4.2.1 (MCPTT) with the semantics of clause 8.4.2.7: the floor control values of <on-network>:
+// <transmit-time>/<time-limit> (T2, 30 s when absent), <floor-control-queue> (queueing when present) and its
+// <depth> (1 when absent), the timers and counters of <fc-timers-counters> by their TS 24.380 names ("t1", ...,
+// "c56"; timers in milliseconds), and <max-immediate-forwardings> of the <anyExt> (item 46; 1 when absent).
+struct ServiceFloorControl {
+  std::uint64_t time_limit_ms = 30000;
+  bool queue = false;
+  unsigned queue_depth = 1;
+  std::map<std::string, std::uint64_t> timers_counters;
+  unsigned max_immediate_forwardings = 1;
+};
+
+ServiceFloorControl parse_service_floor_control(std::string_view xml);
+
+//------------------------------------------------------------------------------
+// TS 24.484 clause 10.4.2.1 items e) and f) (MCData) with clause 10.4.2.6: <file-availability>, in seconds; without
+// <max-file-availability> "there is no limit imposed on file availability time" (no value).
+struct McDataFileAvailability {
+  std::uint64_t default_s = 0;
+  std::optional<std::uint64_t> max_s;
+};
+
+McDataFileAvailability parse_mcdata_file_availability(std::string_view xml);
+
+//------------------------------------------------------------------------------
 // TS 24.484 clause 7.2.2.1 item 4 and clause 7.2.2.7 item 5 (TS 24.483 clause 8.2.9 GMSURI): the <GMS-URI> of the
 // <on-network> element of an MCS UE initial configuration document, "the public service identity for performing
 // subscription proxy function of the GMS".
@@ -547,6 +587,18 @@ struct Affiliation {
   // instead of MCPTT (urn:3gpp:ns:mcpttPresInfo:1.0); at most one is set.
   bool mcdata = false;
   bool mcvideo = false;
+};
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9.3.1.2 (TS 24.281 clause 8.3.1.2): the PIDF indicating per-group affiliation information of one
+// user, as an MC server sends it to the server owning the group (TS 24.379 clause 9.2.2.2.6): the group, the user,
+// the clients at which the user is interested in the group and the p-id of the publication.
+struct GroupAffiliation {
+  std::string group_id, user_id, publication_id;
+  std::vector<std::string> clients;
+  // MCVideo (urn:3gpp:ns:mcvideoPresInfo:1.0) or MCData (TS 24.282 clause 8.4.1, urn:3gpp:ns:mcdataPresInfo:1.0)
+  // instead of MCPTT (urn:3gpp:ns:mcpttPresInfo:1.0).
+  bool mcvideo = false, mcdata = false;
 };
 
 //------------------------------------------------------------------------------
@@ -781,6 +833,11 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
 // TS 24.379 annex F.1.2: writes the <mcpttinfo> document.
 std::string mcptt_info_xml(const McpttInfo &info);
 //------------------------------------------------------------------------------
+// TS 24.379 clauses 6.3.2.1.3, 10.1.1.3.1.1 step 5 and 10.1.3.3 step 5 (TS 24.281 likewise): the <mcptt-Params> (or
+// <mcvideo-Params>) of a service information document with its <mcptt-calling-user-id> set to the MC service ID, the
+// other elements as they are.
+std::string service_info_with_calling_user(std::string_view xml, const std::string &id, const ServiceProfile &service);
+//------------------------------------------------------------------------------
 // TS 24.379 annex F.1.2: reads an <mcpttinfo> document.
 McpttInfo parse_mcptt_info(std::string_view xml);
 //------------------------------------------------------------------------------
@@ -843,6 +900,15 @@ std::string affiliation_xml(const Affiliation &affiliation, bool notification);
 // TS 24.379 clause 9.3.1.2 (TS 24.282 clause 8.4.1, TS 24.281 clause 8.3.1): reads an affiliation PIDF: a request
 // (its one tuple), or with `client` a notification, of whose tuples that client's is read (none: no group).
 Affiliation parse_affiliation(std::string_view xml, std::string_view client = {});
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9.2.2.2.6 step 10 with the per-group syntax of clause 9.3.1.2 (TS 24.281 clauses 8.2.2.2.6 and
+// 8.3.1.2): writes the per-group affiliation PIDF, its <p-id> set and no "expires" attribute.
+std::string group_affiliation_xml(const GroupAffiliation &affiliation);
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9.2.2.3.3 steps 7, 8, 11 c) i) and 12 (TS 24.281 clause 8.2.2.3.3): reads a per-group affiliation
+// PIDF: its "entity", its one <tuple> with its "id" and the "client" of each <affiliation>, and its <p-id>. A per-user
+// document (an <affiliation> with no "client") is refused.
+GroupAffiliation parse_group_affiliation(std::string_view xml);
 //------------------------------------------------------------------------------
 // TS 24.379 clause 7.2.3 with clause 7.4.1.2.2: writes the application/poc-settings+xml of a client.
 std::string poc_settings_xml(std::string_view client_id, unsigned profile_index = 0);

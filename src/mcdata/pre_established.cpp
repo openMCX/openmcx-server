@@ -397,8 +397,9 @@ SipResponse DataServer::pre_session_refer(const SipMessage &request) {
 // combination of the indications, 403 with warning 150) and 6B (a), c): an unauthorised emergency or imminent peril
 // group communication, clauses 6.3.7.2.6 and 6.3.7.2.4, 403 with warning 233 or 236 and the refused indications, as
 // on demand; b): an unauthorised emergency alert, clause 6.3.7.2.1, 403); clause 9.2.5.2.2.1 steps 4 ii and iii (a
-// one-to-one communication: 403 with warning 233 without <allow-emergency-private-call>, 236 for an imminent peril
-// one, which TS 24.282 defines for groups only). None: the request may go on.
+// one-to-one communication: 403 with warning 233 without <allow-emergency-private-call> or to a target not among the
+// <MCDataPrivateRecipient> of clause 6.3.7.2.6, 236 for an imminent peril one, which TS 24.282 defines for groups
+// only). None: the request may go on.
 std::optional<SipResponse> DataServer::pre_session_priority_refused(const User &user, const mcdata::Info &info,
                                                                     const std::string &target) {
   if (!info.emergency && !info.imminent_peril && info.alert != true) return std::nullopt;
@@ -417,7 +418,8 @@ std::optional<SipResponse> DataServer::pre_session_priority_refused(const User &
       return reject_priority(user.id, false);
     return std::nullopt;
   }
-  if (info.emergency == true && !profile(user.id).value("mcdata", Json::object()).value("emergency_private", false))
+  if (info.emergency == true &&
+      !authorize_mcdata_emergency_private(profile(user.id).value("mcdata", Json::object()), target))
     return reject(403, "233 user not authorised to initiate emergency communication", user.id,
                   "pre-established-priority");
   if (info.imminent_peril == true)

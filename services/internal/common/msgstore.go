@@ -57,9 +57,10 @@ type nmsFlags struct {
 	Flag []string `json:"flag"`
 }
 type nmsPayloadPart struct {
-	ContentType string `json:"contentType,omitempty"`
-	Size        int64  `json:"size,omitempty"`
-	Href        string `json:"href,omitempty"`
+	ContentType        string `json:"contentType,omitempty"`
+	Size               int64  `json:"size,omitempty"`
+	Href               string `json:"href,omitempty"`
+	ContentDisposition string `json:"contentDisposition,omitempty"`
 	// Stored here (not in OMA JSON): the file holding the part, when it is local.
 	file string
 }
@@ -105,9 +106,12 @@ type storedObject struct {
 	Parts         []storedPart   `json:"parts,omitempty"`
 	Created       int64          `json:"created"` // creation cursor
 	ModSeq        int64          `json:"mod_seq"`
+	// The internal date (OMA NMS clause 6.8, the Date search and sort): when the object was stored, in UTC.
+	Stored string `json:"stored,omitempty"`
 }
 type storedPart struct {
 	ContentType string `json:"content_type,omitempty"`
+	Disposition string `json:"disposition,omitempty"` // its Content-Disposition (a file name), if it had one
 	Size        int64  `json:"size"`
 	Href        string `json:"href,omitempty"` // a remote payload (the content server)
 	File        string `json:"file,omitempty"` // a local payload
@@ -353,15 +357,16 @@ func (svc *service) objectView(request *http.Request, box *storeBox, object *sto
 		if part.File != "" {
 			href = base + "/objects/" + object.ID + "/payloadParts/" + strconv.Itoa(index+1)
 		}
-		view.PayloadPart = append(view.PayloadPart, nmsPayloadPart{ContentType: part.ContentType, Size: part.Size, Href: href})
+		view.PayloadPart = append(view.PayloadPart, nmsPayloadPart{ContentType: part.ContentType, Size: part.Size, Href: href,
+			ContentDisposition: part.Disposition})
 	}
 	return view
 }
 
 // ------------------------------------------------------------------------------
-// TS 24.282 clause 21.2.18.2: the OMA NMS Folder of a stored folder; with content, its subfolders and
-// objects as references (retrieve content of a given folder).
-func (svc *service) folderView(request *http.Request, box *storeBox, folder *storedFolder, content bool) nmsFolder {
+// TS 24.282 clauses 21.2.11.2 and 21.2.18.2: the OMA NMS Folder of a stored folder, without its content (which
+// folderContent adds as the listFilter of the request asks).
+func (svc *service) folderView(request *http.Request, box *storeBox, folder *storedFolder) nmsFolder {
 	base := svc.boxURL(request, box)
 	view := nmsFolder{Name: folder.Name, ResourceURL: base + "/folders/" + folder.ID, Path: folderPath(box, folder.ID), LastModSeq: folder.ModSeq}
 	if folder.Parent != "" {
@@ -369,25 +374,6 @@ func (svc *service) folderView(request *http.Request, box *storeBox, folder *sto
 	}
 	if len(folder.Attributes) > 0 {
 		view.Attributes = &nmsAttributes{Attribute: folder.Attributes}
-	}
-	if content {
-		view.SubFolders = &struct {
-			FolderReference []nmsReference `json:"folderReference"`
-		}{FolderReference: []nmsReference{}}
-		view.Objects = &struct {
-			ObjectReference []nmsReference `json:"objectReference"`
-		}{ObjectReference: []nmsReference{}}
-		for _, child := range sortedFolders(box) {
-			if child.Parent == folder.ID {
-				view.SubFolders.FolderReference = append(view.SubFolders.FolderReference,
-					nmsReference{ResourceURL: base + "/folders/" + child.ID, Path: folderPath(box, child.ID), Name: child.Name})
-			}
-		}
-		for _, object := range sortedObjects(box) {
-			if object.Folder == folder.ID {
-				view.Objects.ObjectReference = append(view.Objects.ObjectReference, nmsReference{ResourceURL: base + "/objects/" + object.ID})
-			}
-		}
 	}
 	return view
 }

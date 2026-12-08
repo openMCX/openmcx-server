@@ -53,6 +53,10 @@ def idle(roles=ROLES):
 def rejected(role, code, text):
     failure = st(role).get('last_call_failure') or {}
     return st(role).get('call_state') == 'idle' and failure.get('status') == code and text in failure.get('warning', '')
+def refused_locally(role, group):
+    failure = st(role).get('last_call_failure') or {}
+    return (st(role).get('call_state') == 'idle' and failure.get('group') == group and 'status' not in failure
+            and 'not allowed on the preconfigured group' in failure.get('reason', ''))
 def on(roles, group):
     return all(st(r).get('affiliated') and st(r).get('group_id') == group for r in roles)
 PY
@@ -165,7 +169,7 @@ step '11. Chat groups that do not allow a chat call now'
 mcx client-c group sip:operations-chat-preconfigured@mcx.test
 wait_for 'client-c on operations-chat-preconfigured' "on(['client-c'], 'sip:operations-chat-preconfigured@mcx.test')"
 mcx client-c chat
-wait_for 'refused with 403 and warning 167' "rejected('client-c', 403, '167 call is not allowed on the preconfigured group')"
+wait_for 'client-c refuses it itself: calls are not allowed, nothing is sent' "refused_locally('client-c', 'sip:operations-chat-preconfigured@mcx.test') and idle()"
 mcx client-c group sip:operations-chat-regrouped@mcx.test
 wait_for 'client-c on operations-chat-regrouped' "on(['client-c'], 'sip:operations-chat-regrouped@mcx.test')"
 mcx client-c chat

@@ -576,6 +576,55 @@ func TestCMSServesCalleePrivateCallPolicy(test *testing.T) {
 }
 
 // ------------------------------------------------------------------------------
+// TS 24.484 clause 8.3.2.7: the CMS serves a user's call forwarding settings to the servers (TS 24.379 clauses
+// 11.1.1.3.2 steps 4 and 6 and 6.3.2.5), and the configuration refuses a condition TS 24.484 does not define, an
+// unknown or own target, a target that is not a functional alias with <forward-to-functional-alias>, and a timeout
+// outside 1 s to 5 min.
+func TestCMSServesCallForwardingSettings(test *testing.T) {
+	cfg, key := testConfig(), testKey(test)
+	cfg.Users[1].PrivateCall = &PrivateCallPolicy{AllowForwarding: true, ForwardingOn: true, ForwardingCondition: "no-answer",
+		ForwardingTarget: "sip:alice@mcx.test", NoAnswerTimeout: 3000}
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/internal/user?mcptt_id="+url.QueryEscape("sip:bob@mcx.test"), nil)
+	req.SetBasicAuth(cfg.ServerClientID, cfg.ServerSecret)
+	roleHandler(test, RoleCMS, cfg, key, test.TempDir()).ServeHTTP(rr, req)
+	for _, want := range []string{`"allow_forwarding":true`, `"forwarding_on":true`, `"forwarding_condition":"no-answer"`,
+		`"forwarding_target":"sip:alice@mcx.test"`, `"forward_no_answer_timeout_ms":3000`} {
+		if !strings.Contains(rr.Body.String(), want) {
+			test.Fatalf("%s not served: %s", want, rr.Body.String())
+		}
+	}
+	for name, policy := range map[string]*PrivateCallPolicy{
+		"condition":      {ForwardingCondition: "busy"},
+		"unknown target": {ForwardingTarget: "sip:unknown@mcx.test"},
+		"own target":     {ForwardingTarget: "sip:bob@mcx.test"},
+		"not an alias":   {ForwardingTarget: "sip:alice@mcx.test", ForwardToFunctionalAlias: true},
+		"timeout":        {NoAnswerTimeout: 500},
+	} {
+		bad := testConfig()
+		bad.Users[1].PrivateCall = policy
+		if err := bad.Validate(); err == nil {
+			test.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+// ------------------------------------------------------------------------------
+// The xs:duration of <call-forwarding-no-answer-timeout> (TS 24.484 clause 8.3.2.7) read back in milliseconds.
+func TestDurationMs(test *testing.T) {
+	for value, want := range map[string]uint{"PT20S": 20000, "PT3.5S": 3500, "PT1M": 60000, "PT1H2M3S": 3723000} {
+		if got, ok := durationMs(value); !ok || got != want {
+			test.Fatalf("%s: %d %v", value, got, ok)
+		}
+	}
+	for _, value := range []string{"", "PT", "P1D", "PT-1S", "PT1.5M", "PT5X", "20"} {
+		if _, ok := durationMs(value); ok {
+			test.Fatalf("%s accepted", value)
+		}
+	}
+}
+
+// ------------------------------------------------------------------------------
 // The CMS serves the emergency private call and alert rights with their recipients, and the configuration refuses
 // an unknown or own recipient.
 func TestCMSServesEmergencyPrivateCallPolicy(test *testing.T) {
@@ -707,7 +756,7 @@ func TestProfileAndGroupDocumentsCarryRulesets(test *testing.T) {
 	cfg.Users[0].PrivateCall = &PrivateCallPolicy{Allow: true, AutomaticCommencement: true, Targets: []string{"sip:bob@mcx.test"},
 		Emergency: true, EmergencyAny: true, Callback: true, AmbientRemote: true}
 	cfg.Users[0].AdhocCall = &AdhocCallPolicy{Allow: true, Modify: true}
-	cfg.Users[0].GroupCall = &GroupCallPolicy{RemoteInit: true}
+	cfg.Users[0].GroupCall = &GroupCallPolicy{RemoteInit: true, NonAcknowledgedUsers: true}
 	cfg.Groups[0].UserPriorities = map[string]int{"sip:bob@mcx.test": 7}
 	cfg.Groups[0].PreconfiguredUseOnly = true
 	// Other members' entries, with their priorities, need the member-list rule (TS 24.481 clause 7.2.12.1).
@@ -732,6 +781,7 @@ func TestProfileAndGroupDocumentsCarryRulesets(test *testing.T) {
 			`<allow-to-modify-adhoc-group-call-participants-info xmlns="urn:3gpp:mcptt:user-profile:1.0">true</allow-to-modify-adhoc-group-call-participants-info>`,
 			`<allow-request-remote-initiated-ambient-listening xmlns="urn:3gpp:mcptt:user-profile:1.0">true</allow-request-remote-initiated-ambient-listening>`,
 			`<allow-request-remote-init-group-call xmlns="urn:3gpp:mcptt:user-profile:1.0">true</allow-request-remote-init-group-call>`,
+			`<allow-to-receive-non-acknowledged-users-information xmlns="urn:3gpp:mcptt:user-profile:1.0">true</allow-to-receive-non-acknowledged-users-information>`,
 			`<PrivateCallList><PrivateCallURI><uri-entry>sip:bob@mcx.test</uri-entry></PrivateCallURI></PrivateCallList>`,
 			`<emergency-private-call-recipients entry-info="LocallyDetermined">`}
 		if role == RoleGMS {

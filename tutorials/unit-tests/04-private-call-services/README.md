@@ -114,9 +114,9 @@ user.
 | 3 | `client-a: remote-call <bob> <client-d> auto` | client-a asks client-b's device to call client-d (clause 11.1.7). client-b places the call and reports the outcome, which the server relays to client-a. |
 | 4 | `client-a: private <bob> auto`, `client-a: transfer <client-d>` | client-a sends a transfer request for its call (clause 11.1.8.2.1). client-b keeps the call with client-a, calls client-d and reports success (clause 11.1.8.2.2); only then does client-a end its call with client-b. Had the call to client-d failed, client-a and client-b would still be talking. For this, a user may be in two private calls at a time (the lab's limit N10 is 2). |
 | 5 | `client-a: transfer <client-d> announced`, then `… complete` | Announced transfer (clause 11.1.8.2.3): client-a puts client-b on hold (re-INVITE `sendonly`) and calls client-d. The transfer request then carries client-d's dialog in `<replaces-header-value>`; client-b's INVITE to client-d has a `Replaces` header (RFC 3891), and client-d's call with client-a is replaced. |
-| 6 | `client-a: private <bob> manual`, `client-b: forward <client-d>` | Forwarding by hand while the call rings (clause 11.1.9.2.1): client-b sends a forwarding request and answers the INVITE with 480 and warning 175 "call is forwarded". client-a gets the request with the target and calls client-d (clause 11.1.9.2.2), then tells client-b it worked. |
+| 6 | `client-a: private <bob> manual`, `client-b: forward <client-d>` | Forwarding by hand while the call rings (clause 11.1.9.2.1): client-b sends a forwarding request and answers the INVITE with 480 and warning 175 "call is forwarded". client-a gets the request with the target and calls client-d (clause 11.1.9.2.2) with `Priv-Answer-Mode: Manual`, the commencement mode of the call it continues (clause 11.1.1.2.1.1 14C a)). The server keeps that as `Answer-Mode: Manual`, so client-d rings and the tutorial answers on it (`client-d: answer`); client-a then tells client-b it worked. (The 1.0.0 images sent the forwarded call `Auto`, and client-d answered at once, as in the reference capture.) |
 | 7 | `client-a: private <client-c> auto` | Immediate forwarding: the server never rings client-c; it answers client-a 480 with warning 175 and a forwarding request to bob (clause 11.1.1.3.2 step 4). |
-| 8 | `client-b: private <client-d> manual` | Forwarding on no answer: client-d rings, and when TNP1 runs out (3 s, clause 6.3.2.5) the server cancels the INVITE and forwards client-b to alice. |
+| 8 | `client-b: private <client-d> manual` | Forwarding on no answer: client-d rings, and when TNP1 runs out (3 s, clause 6.3.2.5) the server cancels the INVITE and forwards client-b to alice. client-b's new call keeps manual commencement (clause 11.1.1.2.1.1 14C a)), so alice rings and the tutorial answers on it (`client-a: answer`; the 1.0.0 images answered at once). |
 | 9 | `client-a: first-to-answer <bob> <client-d>`, `client-b: answer` | First-to-answer (clause 11.1.1.4.1): the server invites both, each with `Priv-Answer-Mode: Manual`, and sends 183 Session Progress to client-a at the first ringing. client-b answers first and gets the call; client-d's INVITE is cancelled. |
 
 ## 4. Look at the capture
@@ -167,6 +167,9 @@ What to look for, in the reference run:
   client-b, keeping the held call, calls client-d with a `Replaces` header (876, to client-d 884); client-d ends the
   replaced call with client-a (BYE 890). client-b's response (914) reaches client-a (927), and client-a ends the held
   call with client-b (BYE 934, to client-b 939).
+In the reference capture (the 1.0.0 images), the forwarded calls of steps 6 and 8 carry `Answer-Mode: Auto` (frames
+1035 and 1265); later images carry `Priv-Answer-Mode: Manual` and `Answer-Mode: Manual`, and the target rings.
+
 - **Forwarding by hand** (frames 973 to 1077): client-a's INVITE reaches client-b with `Answer-Mode: Manual` (983).
   client-b's forwarding request with `<forwarding-reason>manual-input</forwarding-reason>` (998) reaches client-a
   (1009) with `<forwarding-target-id>`, and client-b answers 480 with warning 175 (1007, to client-a 1021). client-a
@@ -297,8 +300,9 @@ sequenceDiagram
     S->>A: MESSAGE forward-private-call-request, forwarding-target-id D
     B-->>S: 480, warning 175 call is forwarded
     S-->>A: 480, warning 175
-    A->>S: INVITE D
-    S->>D: INVITE
+    A->>S: INVITE D, Priv-Answer-Mode Manual
+    S->>D: INVITE, Answer-Mode Manual
+    Note over D: rings; the user answers
     D-->>S: 200 OK
     S-->>A: 200 OK
     A->>S: MESSAGE forward-private-call-response, success

@@ -20,7 +20,16 @@ SipResponse DataServer::message(const SipMessage &sip_request) {
   if (asserted.empty() || asserted != sip_request.from_uri || found == users_.end() ||
       found->second.expires <= std::time(nullptr))
     return reject(404, "141 user unknown to the participating function", asserted, "message");
-  auto &user = found->second;
+  return message_from(sip_request, found->second);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clauses 9.2.2.3.1, 9.2.2.4.2, 10.2.4.4.2 and 12.2.3: the MESSAGE of a user: one served here (message), or
+// one a participating peer passed on (split.cpp, peer_originating). A participating function passes the user's
+// communications on to its controlling function once its own checks are done (relay_message); the procedures of the
+// participating function stay here: the discovery of the media storage function (clause 10.2.1.3.4), the control of
+// the message store (clause 21.3.3.2) and the UNDELIVERED notification (clause 12.2.2.1 step 5).
+SipResponse DataServer::message_from(const SipMessage &sip_request, User &user) {
   if (sip_request.request_uri != service_uri_)
     return reject(404, "142 unable to determine the controlling function", user.id, "message");
 
@@ -34,17 +43,24 @@ SipResponse DataServer::message(const SipMessage &sip_request) {
     const auto &alert_info = *parsed_info;
     // Lab only (lab_hooks.hpp group-cancel): TS 24.282 clause 6.2.7.5's cancellation of a group's emergency state.
     if (auto handled = lab_group_cancel(user, alert_info)) return *handled;
-    // TS 24.282 clause 8.3.2.8: an affiliation status change request in negotiated mode (clause 8.2.4).
-    if (part(sip_request, features::affiliation_command_mime))
-      return negotiated_affiliation(sip_request, user, alert_info);
     // TS 24.282 clauses 16.2A.2.1 and 16.2A.3: an ad hoc group emergency alert, its cancellation or the change of its
     // criteria (before <alert-ind>, which only the controlling function sets on it, clause 6.3.7.1.3).
     if (alert_info.adhoc_alert) return adhoc_alert(sip_request, user, alert_info);
     if (alert_info.alert) {
       if (!alert_info.calling_user.empty() && alert_info.calling_user != user.id)
         return reject(403, "", user.id, "emergency-alert");
+      if (auto relayed = relay_message(sip_request, user, alert_info, mcdata::MessageType{})) return *relayed;
       return emergency_alert(sip_request, user, alert_info);
     }
+  }
+  if (parsed_info && parsed_info->request_type == "ad-hoc-group-determination") {
+    // TS 24.282 clauses 24.3.7.2 and 24.4.7.2: a "SIP MESSAGE request for ad hoc group determination", passed on by a
+    // participating function to its controlling function.
+    const auto &determination = *parsed_info;
+    if (!determination.calling_user.empty() && determination.calling_user != user.id)
+      return reject(403, "", user.id, "adhoc-determination");
+    if (auto relayed = relay_message(sip_request, user, determination, mcdata::MessageType{})) return *relayed;
+    return adhoc_determination(sip_request, user, determination);
   }
   // TS 24.282 clause 11.3.3.1: a request for the list of deferred group communications (DEFERRED DATA REQUEST).
   if (const auto *request = part(sip_request, mcdata::signalling_mime);
@@ -59,9 +75,6 @@ SipResponse DataServer::message(const SipMessage &sip_request) {
     // TS 24.282 clause 21.3.3.2: control of the storage of communications.
     if (discovery.request_type == "store-comms-in-msgstore-ctrl-req")
       return msgstore_control(sip_request, user, discovery);
-    // TS 24.282 clauses 24.3.7.2 and 24.4.7.2: ad hoc group determination.
-    if (discovery.request_type == "ad-hoc-group-determination")
-      return adhoc_determination(sip_request, user, discovery);
     // TS 24.282 clauses 22.4.2.2.2 and 22.4.2.3.2: binding (unbinding) of a functional alias with MCData groups.
     if (discovery.request_type == "fa-group-binding-req") return alias_binding(sip_request, user, discovery);
   }
@@ -73,6 +86,18 @@ SipResponse DataServer::message(const SipMessage &sip_request) {
   auto info = *parsed_info;
   if (!info.calling_user.empty() && info.calling_user != user.id) return reject(403, "", user.id, "message");
   const auto type = mcdata::message_type(signalling->body);
+  // TS 24.282 clauses 9.2.2.2.1 and 10.2.4.2.1: a group request names the client it comes from, checked below for a
+  // combined server and here by a participating one, where the client is bound, before it passes the request on.
+  if (participating_only() &&
+      (info.request_type == "group-sds" || info.request_type == "ad-hoc-group-sds" ||
+       info.request_type == "group-fd") &&
+      info.client_id != user.client)
+    return reject(403, "", user.id, info.request_type.c_str());
+  // TS 24.282 clause 12.2.2.1 step 5: an UNDELIVERED notification stays with the participating function, which holds
+  // the message for re-delivery (notification).
+  if (type != mcdata::MessageType::SdsNotification ||
+      mcdata::decode_sds_notification(signalling->body).type != mcdata::DispositionNotification::Undelivered)
+    if (auto relayed = relay_message(sip_request, user, info, type)) return *relayed;
 
   // TS 24.282 clause 10.2.4.4.2 steps 3 to 5 and clause 12.2 for file distribution over HTTP.
   if (file || type == mcdata::MessageType::FdSignalling || type == mcdata::MessageType::FdNotification) {

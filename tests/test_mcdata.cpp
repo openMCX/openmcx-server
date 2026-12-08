@@ -333,6 +333,19 @@ int main() {
                      "sip:q@x</preconfigured-group></anyExt></mcdata-Params></mcdatainfo>")
                   .preconfigured_group == "sip:q@x",
           "MCData-Info <preconfigured-group> read");
+    // TS 24.282 annex D.1 w) and y): <end-to-end-security> of the initiator and the <preconfigured-group-id> answered.
+    Info secured;
+    secured.request_type = "adhoc-group-sds-session";
+    secured.end_to_end_security = true;
+    const auto secured_xml = info_xml(secured);
+    check(secured_xml.find("<anyExt><end-to-end-security>true</end-to-end-security></anyExt>") != std::string::npos &&
+              parse_info(secured_xml).end_to_end_security == true && !parse_info(info_xml(adhoc)).end_to_end_security,
+          "MCData-Info <end-to-end-security>");
+    secured.end_to_end_security = false;
+    secured.preconfigured_group = "sip:p@x";
+    const auto answered = parse_info(info_xml(secured));
+    check(answered.end_to_end_security == false && answered.preconfigured_group == "sip:p@x",
+          "MCData-Info <end-to-end-security> false with <preconfigured-group-id>");
   }
   DeferredListResponse listed;
   listed.count = 1;

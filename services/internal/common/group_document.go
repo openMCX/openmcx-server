@@ -14,7 +14,10 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -65,6 +68,12 @@ type listServiceXML struct {
 	// TS 24.481 clause 7.2.2 (MCData group document): <mcdata-protect-media>, read as the group's media protection.
 	MCDataProtectMedia *bool `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 mcdata-protect-media,omitempty"`
 	ProtectFloor       bool  `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 protect-floor-control-signalling"`
+	// The acknowledged group call (TS 24.481 clause 7.2.4.2, TS 24.379 clause 6.3.3.3): the minimum number of members
+	// acknowledging before the call starts, the value of timer TNG1 (xs:duration) and the action at its expiry
+	// ("proceed" or "abandon", table 7.2.2-1); the required members carry <on-network-required> in their <entry>.
+	MinimumToStart *int   `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 on-network-minimum-number-to-start,omitempty"`
+	AckTimeout     string `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 on-network-timeout-for-acknowledgement-of-required-members,omitempty"`
+	AckAction      string `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 on-network-action-upon-expiration-of-timeout-for-acknowledgement-of-required-members,omitempty"`
 	// TS 24.481 clause 7.2.4.2: <mcptt-on-network-audio-cut-in>, <multi-talker-control>,
 	// <max-number-simultaneous-talkers> and <audio-mixing-entity> ("UE" or "NW", table 7.2.2-1).
 	AudioCutIn             bool   `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 mcptt-on-network-audio-cut-in,omitempty"`
@@ -180,6 +189,9 @@ type groupEntryXML struct {
 	RecvOnly *struct{} `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 on-network-recvonly,omitempty"`
 	// <multi-talker-allowed> (TS 24.481 clause 7.2.4.2): the member is authorized for multi-talker floor control.
 	MultiTalkerAllowed *struct{} `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 multi-talker-allowed,omitempty"`
+	// <on-network-required> (TS 24.481 clause 7.2.4.2): the member is a required member of the group's calls (TS 24.379
+	// clause 6.3.3.3).
+	Required *struct{} `xml:"urn:3gpp:ns:mcpttGroupInfo:1.0 on-network-required,omitempty"`
 }
 
 // ------------------------------------------------------------------------------
@@ -384,6 +396,7 @@ func groupDocument(group Group, withList bool) ([]byte, error) {
 	if withList {
 		list := &groupListXML{Entries: []groupEntryXML{}}
 		receiveOnly := policyIDs(group.PriorityPolicy, "receive_only_users")
+		required := policyIDs(group.CallPolicy, "required_members")
 		for _, id := range group.Members {
 			entry := groupEntryXML{URI: id, UserPriority: group.UserPriorities[id], ParticipantType: group.ParticipantTypes[id]}
 			if slices.Contains(receiveOnly, id) {
@@ -391,6 +404,9 @@ func groupDocument(group Group, withList bool) ([]byte, error) {
 			}
 			if group.MultiTalker != nil && slices.Contains(group.MultiTalker.Allowed, id) {
 				entry.MultiTalkerAllowed = &struct{}{}
+			}
+			if slices.Contains(required, id) {
+				entry.Required = &struct{}{}
 			}
 			list.Entries = append(list.Entries, entry)
 		}
@@ -419,6 +435,19 @@ func groupDocument(group Group, withList bool) ([]byte, error) {
 	}
 	if max, ok := group.CallPolicy["max_participants"].(float64); ok {
 		ls.MaxParticipants = int(max)
+	}
+	// The acknowledged group call (TS 24.481 clause 7.2.4.2): call_policy minimum_participants counts the originator,
+	// <on-network-minimum-number-to-start> the members acknowledging; acknowledgement_timeout_ms is the value of TNG1
+	// and acknowledgement_action the action at its expiry.
+	if minimum, ok := group.CallPolicy["minimum_participants"].(float64); ok && minimum >= 1 {
+		toStart := int(minimum) - 1
+		ls.MinimumToStart = &toStart
+	}
+	if timeout, ok := group.CallPolicy["acknowledgement_timeout_ms"].(float64); ok && timeout > 0 {
+		ls.AckTimeout = acknowledgementDuration(timeout)
+	}
+	if action, ok := group.CallPolicy["acknowledgement_action"].(string); ok {
+		ls.AckAction = action
 	}
 	if data := group.MCData; data != nil {
 		ls.AllowSDS, ls.AllowFD = &data.AllowSDS, &data.AllowFD
@@ -454,6 +483,84 @@ func groupDocument(group Group, withList bool) ([]byte, error) {
 		return nil, err
 	}
 	return append([]byte(xml.Header), doc...), nil
+}
+
+// ------------------------------------------------------------------------------
+// Helper: the xs:duration of a number of milliseconds (TS 24.481 clause 7.2.2:
+// <on-network-timeout-for-acknowledgement-of-required-members>), in seconds with the fraction it needs.
+func acknowledgementDuration(ms float64) string {
+	return "PT" + strconv.FormatFloat(ms/1000, 'f', -1, 64) + "S"
+}
+
+// Helper: the xs:duration forms read: days, hours, minutes and seconds.
+var acknowledgementDurationForm = regexp.MustCompile(`^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$`)
+
+// ------------------------------------------------------------------------------
+// Helper: the milliseconds of an xs:duration of days, hours, minutes and seconds ("PT30S", "PT1M30.5S", "P1DT1H");
+// years and months, which have no fixed length, and a negative duration are refused.
+func acknowledgementMs(duration string) (float64, error) {
+	found := acknowledgementDurationForm.FindStringSubmatch(duration)
+	if found == nil || duration == "P" || strings.HasSuffix(duration, "T") {
+		return 0, fmt.Errorf("unsupported duration %q", duration)
+	}
+	total := 0.0
+	for index, unit := range []float64{86400, 3600, 60, 1} {
+		if found[index+1] == "" {
+			continue
+		}
+		value, err := strconv.ParseFloat(found[index+1], 64)
+		if err != nil {
+			return 0, err
+		}
+		total += value * unit
+	}
+	return math.Round(total * 1000), nil
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.481 clause 7.2.4.2: the acknowledged group call elements of an uploaded group document, for the keys the
+// project extension's call_policy does not carry: the <on-network-required> members (required_members),
+// <on-network-minimum-number-to-start> (minimum_participants, which counts the originator),
+// <on-network-timeout-for-acknowledgement-of-required-members> (acknowledgement_timeout_ms) and the action at its
+// expiry (acknowledgement_action; a value other than "proceed" and "abandon" is kept and read as "abandon", item u)).
+func readAcknowledgement(group *Group, ls listServiceXML) error {
+	set := func(key string, value interface{}) {
+		if _, ok := group.CallPolicy[key]; ok {
+			return
+		}
+		if group.CallPolicy == nil {
+			group.CallPolicy = map[string]interface{}{}
+		}
+		group.CallPolicy[key] = value
+	}
+	if ls.List != nil {
+		var required []interface{}
+		for _, entry := range ls.List.Entries {
+			if entry.Required != nil {
+				required = append(required, entry.URI)
+			}
+		}
+		if len(required) > 0 {
+			set("required_members", required)
+		}
+	}
+	if ls.MinimumToStart != nil {
+		if *ls.MinimumToStart < 0 {
+			return errors.New("a negative <on-network-minimum-number-to-start>")
+		}
+		set("minimum_participants", float64(*ls.MinimumToStart+1))
+	}
+	if ls.AckTimeout != "" {
+		ms, err := acknowledgementMs(strings.TrimSpace(ls.AckTimeout))
+		if err != nil {
+			return err
+		}
+		set("acknowledgement_timeout_ms", ms)
+	}
+	if action := strings.TrimSpace(ls.AckAction); action != "" {
+		set("acknowledgement_action", action)
+	}
+	return nil
 }
 
 // ------------------------------------------------------------------------------
@@ -568,6 +675,9 @@ func parseGroupDocument(raw []byte) (Group, error) {
 	}
 	if group.CallPolicy == nil && ls.MaxParticipants > 0 {
 		group.CallPolicy = map[string]interface{}{"max_participants": float64(ls.MaxParticipants)}
+	}
+	if err := readAcknowledgement(&group, ls); err != nil {
+		return Group{}, err
 	}
 	return group, nil
 }

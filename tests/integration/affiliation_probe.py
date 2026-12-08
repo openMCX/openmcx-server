@@ -46,11 +46,13 @@ INFO = {
 
 
 # ------------------------------------------------------------------------------
-def body(service, user, client, groups, client_id=True, pidf=True):
-    """The body of an affiliation PUBLISH: the service info (request URI and, with client_id, the client ID) and,
-    with pidf, the PIDF in a multipart body; without, the service info alone."""
+def body(service, user, client, groups, client_id=True, pidf=True, info_client=None):
+    """The body of an affiliation PUBLISH: the service info (request URI and, with client_id, the client ID:
+    info_client, else client) and, with pidf, the PIDF of client in a multipart body; without, the service info
+    alone."""
     mime, root, ns, prefix, uri, string, pres = INFO[service]
-    named = f'<{prefix}-client-id type="Normal"><{string}>{escape(client)}</{string}></{prefix}-client-id>'
+    named = (f'<{prefix}-client-id type="Normal"><{string}>{escape(info_client or client)}</{string}>'
+             f'</{prefix}-client-id>')
     info = (f'<?xml version="1.0"?><{root} xmlns="{ns}"><{prefix}-Params>'
             f'<{prefix}-request-uri type="Normal"><{uri}>{escape(user)}</{uri}></{prefix}-request-uri>'
             f'{named if client_id else ""}</{prefix}-Params></{root}>')

@@ -54,6 +54,9 @@ const std::vector<std::pair<std::string, std::set<std::string>>> &service_elemen
       // TS 24.379 annex F.1.3 ah) and clause 11.1.9.2.1 2) d) i) D): the functional alias the forwarding user was
       // called at.
       {"forwarded-by-functional-alias", {}},
+      // TS 24.379 annex F.1.2 and clause 11.1.9.4 8) b) vi), c): whether the <forwarding-target-id> was resolved from
+      // a functional alias.
+      {"forwarding-target-is-functional-alias", {"true", "false"}},
       // Functional alias status determination (TS 24.379 clause 9A.2.1.3, TS 24.281 clause 20.2.1.3).
       {"req-type",
        {"mc-service-authorisation-notify-request", "functional-alias-status-determination",
@@ -133,6 +136,9 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
   flag("imminentperil-ind", info.imminent_peril);
   flag("broadcast-ind", info.broadcast);
   if (!info.organization.empty()) out += "<mc-org>" + xml_escape(info.organization) + "</mc-org>";
+  // TS 24.379 annex F.1.2: <floor-state> (xs:string) follows <mc-org> in <mcptt-Params>.
+  if (names.prefix == "mcptt" && !info.floor_state.empty())
+    out += "<floor-state>" + xml_escape(info.floor_state) + "</floor-state>";
 
   // TS 24.379 annex F.1.2: <associated-group-id> is a contentType (wrapped in <mcpttURI>); TS 24.281 annex F.1.2 types
   // it xs:string, so the MCVideo element holds the group identity as its text.
@@ -169,6 +175,10 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
     if (value) ext += std::string("<") + name + ">" + (*value ? "true" : "false") + "</" + name + ">";
   };
   if (!info.video_push_url.empty()) ext += "<video-push-url>" + xml_escape(info.video_push_url) + "</video-push-url>";
+  // TS 24.281 clause 6.3.4.2.2.2 step 9: the <transmission-state> of the non-controlling MCVideo function's 200 (OK).
+  // Annex F.1.2 declares no such element in <mcvideo-Params>: it is written in <anyExt>.
+  if (names.prefix == "mcvideo" && !info.floor_state.empty())
+    ext += "<transmission-state>" + xml_escape(info.floor_state) + "</transmission-state>";
   if (!info.participant_criteria.empty())
     ext += "<" + names.criteria + ">" + xml_escape(info.participant_criteria) + "</" + names.criteria + ">";
 
@@ -242,6 +252,23 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
   };
   forwarding_list("forwarding-immediate-list", info.forwarding_immediate_list);
   forwarding_list("forwarding-other-list", info.forwarding_other_list);
+  // TS 24.379 clause 6.3.3.1.24 5) c) i), ii): the participant lists of an ad hoc group emergency alert, one <entry>
+  // with its <uri-entry> per MCPTT ID.
+  const auto id_list = [&](const char *name, const std::optional<std::vector<std::string>> &list) {
+    if (!list) return;
+    ext += std::string("<") + name + ">";
+    for (const auto &id : *list) {
+      conference_uri(id);
+      ext += "<entry><uri-entry>" + xml_escape(id) + "</uri-entry></entry>";
+    }
+    ext += std::string("</") + name + ">";
+  };
+  // TS 24.379 clause 6.3.3.3 and annex F.1.3 n): one <non-acknowledged-user> (contentType) per MCPTT ID. TS 24.281
+  // annex F.1.2 has no such element: not written for MCVideo.
+  if (names.prefix == "mcptt")
+    for (const auto &id : info.non_acknowledged_users) uri("non-acknowledged-user", id);
+  id_list("adhoc-alert-participant-list", info.adhoc_alert_participants);
+  id_list("adhoc-alert-participant-not-ack-list", info.adhoc_alert_not_acknowledged);
   if (!info.private_call_kms_uri.empty()) {
     conference_uri(info.private_call_kms_uri);
     ext += "<PrivateCallKMSURI><PrivateCallKMSURI><uri-entry>" + xml_escape(info.private_call_kms_uri) +
@@ -528,6 +555,22 @@ void parse_info_extensions(xmlNode *ext, const InfoNames &names, McpttInfo &out)
   parse_service_elements(ext, names, out);
   out.forwarding_immediate_list = forwarding_list(ext, "forwarding-immediate-list", info_ns);
   out.forwarding_other_list = forwarding_list(ext, "forwarding-other-list", info_ns);
+  // TS 24.379 clause 6.3.3.1.24 5) c) i), ii): the ad hoc group emergency alert's participant lists, their MCPTT IDs.
+  const auto id_list = [&](const char *name) -> std::optional<std::vector<std::string>> {
+    auto list = forwarding_list(ext, name, info_ns);
+    if (!list) return std::nullopt;
+    std::vector<std::string> ids;
+    for (auto &entry : *list) ids.push_back(std::move(entry.uri));
+    return ids;
+  };
+  out.adhoc_alert_participants = id_list("adhoc-alert-participant-list");
+  out.adhoc_alert_not_acknowledged = id_list("adhoc-alert-participant-not-ack-list");
+  // TS 24.379 annex F.1.3 n): "one or more <non-acknowledged-user> elements".
+  for (auto node = ext->children; node; node = node->next)
+    if (is(node, "non-acknowledged-user", info_ns)) {
+      out.non_acknowledged_users.push_back(content(node, names));
+      conference_uri(out.non_acknowledged_users.back());
+    }
   out.functional_alias = ext_uri(ext, "functional-alias-URI", names);
   out.called_functional_alias = ext_uri(ext, "called-functional-alias-URI", names);
   out.call_to_functional_alias = ext_flag(ext, "call-to-functional-alias-ind", info_ns);
@@ -586,6 +629,7 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
   out.alert = info_flag(params, "alert-ind", names);
   out.broadcast = info_flag(params, "broadcast-ind", names);
   out.organization = info_value(params, "mc-org", false, names);
+  if (names.prefix == "mcptt") out.floor_state = info_value(params, "floor-state", false, names);
   out.alert_received = info_flag(params, "alert-ind-rcvd", names);
   // <emergency-ind-rcvd> in <mcptt-Params>, as older peers (and this codec before) send it; its schema position,
   // <anyExt> (TS 24.379 annex F.1.2, F.1.3 19) p)), is read below.
@@ -605,6 +649,10 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
     // TS 24.281 clause 9.2.1.2.1.1 step 14 d) i) places <associated-group-id> in <anyExt>, while annex F.1 has it in
     // <mcvideo-Params> (written there): read either.
     if (out.associated_group.empty()) out.associated_group = associated_group_id(ext, names);
+    // TS 24.281 clause 6.3.4.2.2.2 step 9: <transmission-state>, written in <anyExt> (annex F.1.2 has no such
+    // element in <mcvideo-Params>).
+    if (names.prefix == "mcvideo")
+      if (auto node = unique_child(ext, "transmission-state", info_ns, false)) out.floor_state = scalar(node);
     // TS 24.379 annex F.1.2 and F.1.3 19) p), 2) d): <emergency-ind-rcvd> in <anyExt>, a contentType with
     // <mcpttBoolean>; a bare xs:boolean (the TS 24.282 annex D.1.2 form) is accepted too.
     if (!out.emergency_received)
@@ -618,6 +666,47 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
   }
 
   return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 6.3.2.1.3, 10.1.1.3.1.1 step 5 and 10.1.3.3 step 5 (TS 24.281 likewise): the document with
+// <mcptt-calling-user-id> (a contentType of type "Normal", wrapped in <mcpttURI>, annex F.1.2) set to the ID: an
+// element already there (also one with encrypted content) is replaced in place, else the new one follows
+// <mcptt-request-uri> (or the elements before it in the schema's order: <session-type>, <mcptt-access-token>), else it
+// is the first.
+std::string service_info_with_calling_user(std::string_view xml, const std::string &id, const ServiceProfile &service) {
+  const InfoNames names(service);
+  auto doc = document(xml);
+  auto root = xmlDocGetRootElement(doc.get());
+  if (!is(root, names.root.c_str(), names.ns.c_str())) invalid("wrong MCPTT root namespace");
+  auto params = unique_child(root, names.params.c_str(), names.ns.c_str());
+  const auto element = names.element("calling-user-id");
+  auto node = xmlNewDocNode(doc.get(), params->ns, reinterpret_cast<const xmlChar *>(element.c_str()), nullptr);
+  xmlNewProp(node, reinterpret_cast<const xmlChar *>("type"), reinterpret_cast<const xmlChar *>("Normal"));
+  xmlNewTextChild(node, params->ns, reinterpret_cast<const xmlChar *>(names.uri.c_str()),
+                  reinterpret_cast<const xmlChar *>(id.c_str()));
+  if (auto old = unique_child(params, element.c_str(), names.ns.c_str(), false)) {
+    xmlReplaceNode(old, node);
+    xmlFreeNode(old);
+  } else {
+    xmlNode *before = nullptr;
+    for (const auto &name : {names.element("request-uri"), std::string("session-type"), names.element("access-token")})
+      if (!before) before = unique_child(params, name.c_str(), names.ns.c_str(), false);
+    if (before)
+      xmlAddNextSibling(before, node);
+    else if (params->children)
+      xmlAddPrevSibling(params->children, node);
+    else
+      xmlAddChild(params, node);
+  }
+  xmlChar *out = nullptr;
+  int size = 0;
+  xmlDocDumpMemory(doc.get(), &out, &size);
+  if (!out) invalid("service information not written");
+  std::string written(reinterpret_cast<const char *>(out), static_cast<std::size_t>(size));
+  xmlFree(out);
+  bounded(written);
+  return written;
 }
 
 //------------------------------------------------------------------------------

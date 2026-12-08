@@ -4,7 +4,8 @@
 
 // Functional aliases on split servers: the MCPTT server serving the user passes each status change on to the MCPTT
 // server owning the alias and follows its outcome (TS 24.379 clauses 9A.2.2.2.6 and 9A.2.2.2.7), and the owning
-// server decides and notifies (clauses 9A.2.2.3.3 to 9A.2.2.3.5) (members of McServer). MCVideo follows the same
+// server decides and notifies (clauses 9A.2.2.3.3 to 9A.2.2.3.5); a user's subscription to the users of an alias goes
+// on to the owning server (clause 9A.2.2.2.10, alias_subscribe), which takes it here (members of McServer). MCVideo follows the same
 // clauses of TS 24.281 clause 20.2.2.
 //
 // Between the servers the per-functional alias document names the user in the tuple id, as TS 24.379 clauses
@@ -104,6 +105,7 @@ SipResponse McServer::served_alias_publish(const SipMessage &message, const User
   for (auto &[alias, entry] : entries) {
     if (listed(alias) || entry.status == "deactivating") continue;
     entry.status = "deactivating";
+    entry.publish_id = request.publish_id;
     onward.emplace_back(alias, false);
   }
   // Step 12 a: an entry listed again stays, a deactivating one is activated again (step 15 c); step 12 c: a new entry
@@ -189,6 +191,7 @@ void McServer::onward_alias_answered(const std::string &id, const std::string &a
   if (users == served_aliases_.end()) return;
   const auto found = users->second.find(alias);
   if (found == users->second.end() || found->second.onward_id != pid) return; // a later change superseded it
+  const auto handled = found->second.publish_id; // the client's PUBLISH this outcome answers
   if (code >= 300) {
     // Clause 9A.2.2.2.6: the entry is removed.
     const bool offered = activation && !found->second.take_over && alias_takeover_offered(id, alias);
@@ -205,7 +208,7 @@ void McServer::onward_alias_answered(const std::string &id, const std::string &a
     return; // clause 9A.2.2.2.7: the owning server's NOTIFY tells whether the activation took effect
   }
   if (users->second.empty()) served_aliases_.erase(users);
-  alias_status_changed({id}, {});
+  alias_status_changed({id}, {}, id, handled);
 }
 
 //------------------------------------------------------------------------------
@@ -242,11 +245,15 @@ void McServer::subscribe_alias_owner(const std::string &id, const std::string &a
           std::erase_if(alias_upstream_,
                         [&](const auto &entry) { return entry.second.user == id && entry.second.alias == alias; });
           // Without the owning server's status the activation is not known to have taken effect.
+          std::string handled;
           if (auto users = served_aliases_.find(id); users != served_aliases_.end()) {
-            users->second.erase(alias);
+            if (const auto found = users->second.find(alias); found != users->second.end()) {
+              if (found->second.status == "activating") handled = found->second.publish_id;
+              users->second.erase(found);
+            }
             if (users->second.empty()) served_aliases_.erase(users);
           }
-          alias_status_changed({id}, {});
+          alias_status_changed({id}, {}, id, handled);
         });
       },
       "multipart/mixed; boundary=" + boundary,
@@ -277,7 +284,8 @@ void McServer::unsubscribe_alias_owner(const std::string &id, const std::string 
 // TS 24.379 clause 9A.2.2.2.7: the owning server's NOTIFY with the per-functional alias status of the served user.
 // Listed: an activating entry becomes "activated" (step 1). Not listed: an activated or deactivating entry becomes
 // "deactivated" (step 2), and so does an activating one when the NOTIFY carries its p-id-fa (step 3); a deactivated
-// entry is removed and its status sent to the user's subscriptions (clause 9A.2.2.2.5).
+// entry is removed and its status sent to the user's subscriptions (clause 9A.2.2.2.5), with the p-id-fa of the
+// client's PUBLISH whose outcome it is (served_alias_owner_status).
 SipResponse McServer::owner_alias_notify(const SipMessage &message) {
   SipResponse response;
   response.status_code = 200;
@@ -310,21 +318,19 @@ SipResponse McServer::owner_alias_notify(const SipMessage &message) {
   const auto found = users->second.find(alias);
   if (found == users->second.end()) return response;
   auto &entry = found->second;
-  bool changed = false;
-  if (listed && entry.status == "activating") {
-    entry.status = "activated";
-    changed = true;
-  } else if (!listed && (entry.status == "activated" || entry.status == "deactivating" ||
-                         (entry.status == "activating" && status.publish_id == entry.onward_id))) {
+  const auto outcome =
+      served_alias_owner_status(entry.status, listed, status.publish_id, entry.onward_id, entry.publish_id);
+  if (!outcome.changed) return response;
+  if (outcome.removed) {
     users->second.erase(found);
     if (users->second.empty()) served_aliases_.erase(users);
     unsubscribe_alias_owner(id, alias);
-    changed = true;
+  } else {
+    entry.status = "activated";
   }
-  if (changed) {
-    event("functional_alias_owner_status", {{"user_id", id}, {"alias", alias}, {"active", listed}});
-    schedule([this, id] { alias_status_changed({id}, {}); });
-  }
+  event("functional_alias_owner_status",
+        {{"user_id", id}, {"alias", alias}, {"active", listed}, {"p_id_fa", outcome.handled}});
+  schedule([this, id, handled = outcome.handled] { alias_status_changed({id}, {}, id, handled); });
   return response;
 }
 
@@ -334,7 +340,10 @@ SipResponse McServer::owner_alias_notify(const SipMessage &message) {
 void McServer::deactivate_served_aliases(const std::string &id) {
   const auto users = served_aliases_.find(id);
   if (users == served_aliases_.end()) return;
-  for (auto &[alias, entry] : users->second) entry.status = "deactivating";
+  for (auto &[alias, entry] : users->second) {
+    entry.status = "deactivating";
+    entry.publish_id.clear(); // no PUBLISH of the user's
+  }
   std::vector<std::string> aliases;
   for (const auto &[alias, entry] : users->second) aliases.push_back(alias);
   for (const auto &alias : aliases) send_alias_onward(id, alias, false);
@@ -466,6 +475,38 @@ SipResponse McServer::owned_alias_subscribe(const SipMessage &message, const std
         {{"peer", peer}, {"alias", info.request_uri}, {"user_id", info.calling_user}});
   schedule([this, dialog = message.dialog_id] { notify_peer_alias(dialog); });
   return response;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9A.2.2.3.4 (TS 24.281 clause 20.2.2.3.4) at the server owning the aliases: the subscription to the
+// users of an alias that a serving server passed on (clause 9A.2.2.2.10: the alias in <mcptt-request-uri>, the
+// subscribing user in <mcptt-calling-user-id>, <req-type> "fa-user-status-determination"), taken as the user's own
+// (alias_subscribe: Expires, the alias and the local policy of step 5), with its per-functional alias NOTIFYs
+// (clause 9A.2.2.3.5) on the serving server's dialog; and a SUBSCRIBE in that dialog. The serving server checked the
+// user's <allow-query-functional-alias-other-user> (clause 9A.2.2.2.10 step 1).
+bool McServer::peer_alias_users_subscribe(const SipMessage &message, const std::string &peer,
+                                          const std::string &event_name, SipResponse &response) {
+  if (message.method != "SUBSCRIBE" || event_name != "presence") return false;
+  if (const auto held = alias_subscriptions_.find(message.dialog_id); held != alias_subscriptions_.end()) {
+    response = alias_subscribe(message, held->second.subscriber, {}, {}, peer);
+    return true;
+  }
+  McpttInfo info;
+  try {
+    info = message_info(message, svc_);
+  } catch (const std::exception &) {
+    return false; // no service information: not this procedure
+  }
+  const auto req_type = info.service.find("req-type");
+  if (req_type == info.service.end() || req_type->second != "fa-user-status-determination") return false;
+  if (info.request_uri.empty() || info.calling_user.empty()) {
+    response.status_code = 403;
+    event("functional_alias_subscription_rejected",
+          {{"peer", peer}, {"status", 403}, {"reason", "alias or user missing"}});
+    return true;
+  }
+  response = alias_subscribe(message, info.calling_user, info, req_type->second, peer);
+  return true;
 }
 
 //------------------------------------------------------------------------------

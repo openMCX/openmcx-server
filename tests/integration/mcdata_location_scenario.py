@@ -289,6 +289,107 @@ def main():
             ),
             20,
         )
+        # SLS: the location information subscription of TS 24.545 V19.4.0 over SIP. The MCData server, a VAL server,
+        # subscribes with SIP MESSAGE requests at the PSI of the SEAL location management server (the MCPTT server
+        # is its SIP front) and is answered and notified in SIP MESSAGE requests.
+        def server_command(text):
+            """Run one openmcx-mcdata-server command at the MCData server; a failure raises RuntimeError."""
+            run = subprocess.run(
+                cli
+                + [
+                    'exec',
+                    '-T',
+                    'mcdata-server',
+                    'openmcx-mcdata-server',
+                    '--config',
+                    '/config/mcdata-server.json',
+                    '--command',
+                    text,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if run.returncode:
+                raise RuntimeError(f'mcdata-server {text}: {run.stderr.strip() or run.stdout.strip()}')
+
+        # ------------------------------------------------------------------------------
+        def seal(role):
+            """The container's SEAL location management state, or {}."""
+            return status(role).get('seal') or {}
+
+        # ------------------------------------------------------------------------------
+        def seal_at(user):
+            """The position of the user that the MCData server was notified of, or {}."""
+            return (seal('mcdata-server').get('positions') or {}).get(user) or {}
+
+        # ------------------------------------------------------------------------------
+        def front():
+            """The MCPTT server's state as the SIP front of the location management server, or {}."""
+            return seal('mcptt-server').get('front') or {}
+
+        # The SLM-S knows its users by their MCPTT ID (the identity of their access token).
+        bob = configs['client-b']['mcptt']['user_id']
+        data_psi = json.loads((generated / 'mcdata-server.json').read_text())['mcdata']['service_uri']
+        move('client-b', 48.4, 2.4)
+        command('client-b', 'seal start')
+        wait(
+            'SLS-01 bob\'s client reports its position to the location management server',
+            lambda: seal('client-b').get('reports_sent', 0) >= 1 and seal('client-b').get('last_status') == 200,
+            20,
+        )
+        server_command(f'seal-subscribe {bob} 1 120')
+        wait(
+            'SLS-01 the MCData server subscribes with a SIP MESSAGE request (6.2.6.1.1.1); the answer comes in a SIP '
+            'MESSAGE request with the subscription identifier and the expiry (6.2.6.2.1.1)',
+            lambda: (
+                seal('mcdata-server').get('subscription')
+                and seal('mcdata-server').get('expiry') == 120
+                and seal('mcdata-server').get('last_status') == 200
+                and seal('mcdata-server').get('users') == [bob]
+            ),
+        )
+        wait(
+            'SLS-01 the MCPTT server, the SIP front, holds the subscription for the MCData server',
+            lambda: (
+                ((front().get('servers') or {}).get(data_psi) or {}).get('subscriptions')
+                == [seal('mcdata-server').get('subscription')]
+            ),
+        )
+        wait(
+            'SLS-02 bob\'s position is notified to the MCData server in a SIP MESSAGE request (6.2.7.2)',
+            lambda: near(seal_at(bob), 48.4, 2.4),
+            20,
+        )
+        move('client-b', 48.45, 2.45)
+        wait('SLS-02 bob moves: the new position is notified', lambda: near(seal_at(bob), 48.45, 2.45), 20)
+        server_command('seal-unsubscribe')
+        wait(
+            'SLS-03 the MCData server deletes the subscription (6.2.6.1.1.2); the SLM-S confirms (6.2.6.2.1.2)',
+            lambda: (
+                seal('mcdata-server').get('subscription') == ''
+                and seal('mcdata-server').get('ended')
+                and not front().get('servers')
+            ),
+        )
+        notified = seal('mcdata-server').get('notifications', 0)
+        server_command(f'seal-subscribe {bob} 1 4')
+        wait(
+            'SLS-04 a subscription of 4 seconds is accepted',
+            lambda: seal('mcdata-server').get('subscription') and seal('mcdata-server').get('expiry') == 4,
+        )
+        wait(
+            'SLS-04 at TLM-1 the SLM-S tells the MCData server that the subscription ended (6.2.6.2.1.3)',
+            lambda: (
+                seal('mcdata-server').get('subscription') == ''
+                and seal('mcdata-server').get('ended')
+                and seal('mcdata-server').get('notifications', 0) > notified
+                and not front().get('servers')
+            ),
+            20,
+        )
+        command('client-b', 'seal stop')
+        observations['seal'] = dict(server=seal('mcdata-server'), front=front())
         if protected:
             xml = status('mcdata-server').get('xml_protection') or {}
             check(

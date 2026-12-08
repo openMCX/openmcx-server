@@ -29,11 +29,18 @@ GROUP_AREA = (48.02, 2.02)  # the group's geographic area
 # Two E-UTRAN cell global identities (PLMN 208 01, as text) for the cell change trigger.
 ECGI_1 = '208010' + '0' * 27 + '1'
 ECGI_2 = '208010' + '0' * 26 + '10'
+# Two NR cell global identities for the SEAL cell change trigger (tNcgi of TS 24.545 clause 7.4: MCC, MNC, 28 bits).
+NCGI_1 = '208010' + '0' * 27 + '1'
+NCGI_2 = '208010' + '0' * 26 + '10'
+# The area of the SEAL <geographical-area-change> triggers (tools/prepare-prearranged-test.py SEAL_ZONE): its centre
+# and its corners.
+SEAL_ZONE = (48.3, 2.3)
+SEAL_ZONE_CORNERS = [[48.29, 2.29], [48.29, 2.31], [48.31, 2.31], [48.31, 2.29]]
 
 
 # ------------------------------------------------------------------------------
 def main():
-    """Run the location checks LOC-01 to LOC-17 and the SEAL checks SL-01 to SL-06, and write location.json."""
+    """Run the location checks LOC-01 to LOC-17 and the SEAL checks SL-01 to SL-10, and write location.json."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compose', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
@@ -500,6 +507,125 @@ def main():
                 and seal('client-b').get('reports_sent', 0) > sent_before
             ),
         )
+
+        # SL-07 TS 24.545 clauses 6.2.2.3.1 and 6.2.2.2.2: the other triggers of the configuration. Each report names
+        # the triggers met; the MCPTT server, still subscribed, is notified with them.
+        def by_trigger(role, trigger):
+            """The reports of the role's SEAL client that named the trigger."""
+            return (seal(role).get('reports_by_trigger') or {}).get(trigger, 0)
+
+        # ------------------------------------------------------------------------------
+        def notified(trigger):
+            """The MCPTT server received a notification naming the trigger."""
+            return trigger in (seal('mcptt-server').get('triggers') or [])
+
+        check(
+            'SL-07 the configuration carries six triggers: periodic, distance, cell change, area entry and exit, '
+            'configuration received',
+            seal('client-b').get('triggers') == 6 and '/requests' in seal('client-b').get('request_uri', ''),
+        )
+        check(
+            'SL-07 the arrival of the configuration caused a report (location-configuration-received)',
+            by_trigger('client-b', 'configuration-received') >= 1,
+        )
+        before = by_trigger('client-b', 'distance')
+        move('client-b', 48.25, 2.25)
+        wait(
+            'SL-07 bob travels more than 500 m: a report names the distance trigger, and so does the notification',
+            lambda: by_trigger('client-b', 'distance') > before and notified('distance'),
+            20,
+        )
+        command('client-b', f'location radio nr_cell {NCGI_1}')
+        command('client-b', f'location radio nr_cell {NCGI_2}')
+        wait(
+            'SL-07 bob changes NR cell: a report names the cell change trigger and carries the serving NCGI, '
+            'notified to the MCPTT server',
+            lambda: (
+                by_trigger('client-b', 'cell-any') >= 1
+                and notified('cell-any')
+                and seal_at(ids['client-b']).get('ncgi') == NCGI_2
+            ),
+            20,
+        )
+        move('client-b', *SEAL_ZONE)
+        wait(
+            'SL-07 bob enters the area: a report names the area entry trigger',
+            lambda: by_trigger('client-b', 'area-enter') >= 1 and notified('area-enter'),
+            20,
+        )
+        wait('SL-07 the MCPTT server knows bob in the area', lambda: near(seal_at(ids['client-b']), *SEAL_ZONE), 20)
+        # SL-08 TS 24.545 clause 6.2.9: the MCPTT server asks which users are in an area.
+        server_command('seal-query ' + json.dumps(dict(polygon=SEAL_ZONE_CORNERS)))
+        wait(
+            'SL-08 the MCPTT server asks which users are in the area: bob',
+            lambda: (seal('mcptt-server').get('last_query') or {}).get('users') == [ids['client-b']],
+        )
+        server_command('seal-query ' + json.dumps(dict(arc=dict(center=[47.0, 1.0], radius=500, included_angle=179))))
+        wait(
+            'SL-08 and in an arc elsewhere: no one',
+            lambda: (seal('mcptt-server').get('last_query') or {}) == dict(status=200, users=[]),
+        )
+        move('client-b', 48.2, 2.2)
+        wait(
+            'SL-07 bob leaves the area: a report names the area exit trigger',
+            lambda: by_trigger('client-b', 'area-exit') >= 1 and notified('area-exit'),
+            20,
+        )
+        # SL-09 TS 24.545 clause 6.2.4: alice, who may request locations, asks the location management server for
+        # bob's; bob, who may not, is refused carol's.
+        command('client-a', 'seal start')
+        wait('SL-09 alice\'s client reads its configuration', lambda: seal('client-a').get('started'))
+
+        # ------------------------------------------------------------------------------
+        def asked(role, user):
+            """The answer to the role's request for the user's location, or {}."""
+            return (seal(role).get('requested') or {}).get(user) or {}
+
+        command('client-a', f"seal request {ids['client-b']}")
+        wait(
+            'SL-09 alice asks for bob\'s location and gets the stored, still valid position',
+            lambda: (
+                asked('client-a', ids['client-b']).get('status') == 200
+                and near(asked('client-a', ids['client-b']), 48.2, 2.2)
+                and asked('client-a', ids['client-b']).get('ncgi') == NCGI_2
+            ),
+        )
+        answered_before = seal('client-b').get('requests_answered', 0)
+        command('client-b', f"seal request {ids['client-c']}")
+        wait(
+            'SL-09 bob, without the right to request locations, is refused (403)',
+            lambda: asked('client-b', ids['client-c']).get('status') == 403,
+        )
+        # SL-10 TS 24.545 clauses 6.2.5 and 6.2.3: the MCPTT server cancels bob's triggers; his client stops
+        # reporting. Once the stored position is no longer valid, alice's request makes the location management
+        # server ask bob's client on demand, and the answer is the position it then reports.
+        server_command(f"seal-cancel {ids['client-b']}")
+        wait(
+            'SL-10 the MCPTT server cancels bob\'s reporting triggers: his client deletes its configuration',
+            lambda: (
+                (seal('mcptt-server').get('last_cancel') or {}).get('status') == 200
+                and seal('client-b').get('cancelled')
+                and seal('client-b').get('triggers') == 0
+            ),
+        )
+        time.sleep(1.5)  # a report under way
+        sent_cancelled = seal('client-b').get('reports_sent', 0)
+        move('client-b', 48.15, 2.15)
+        time.sleep(4)  # two periods of the cancelled trigger, and longer than the stored position is valid
+        check(
+            'SL-10 bob\'s client reports no more, though it moved',
+            seal('client-b').get('reports_sent', 0) == sent_cancelled
+            and seal('client-b').get('requests_answered', 0) == answered_before,
+        )
+        command('client-a', f"seal request {ids['client-b']}")
+        wait(
+            'SL-10 alice asks again: bob\'s client is asked on demand, reports, and alice gets the new position',
+            lambda: (
+                seal('client-b').get('requests_answered', 0) == answered_before + 1
+                and near(asked('client-a', ids['client-b']), 48.15, 2.15)
+            ),
+        )
+        command('client-a', 'seal stop')
         # SL-06 unsubscription.
         server_command('seal-unsubscribe')
         wait('SL-06 the MCPTT server unsubscribes', lambda: seal('mcptt-server').get('subscription') == '')

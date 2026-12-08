@@ -10,8 +10,8 @@ Covers the client and controlling MCPTT function procedures of TS 24.379 clause 
 (clauses 17.2.4.1.1, 17.2.5.1.1 and 17.4.4.1.1), release by the initiator and by timer TNG3
 (clause 6.3.8.1 items 3 and 5), emergency and imminent peril calls (clause 17.4.2.2 steps 3A to
 3D, 14A and 14B), participants determination by criteria (clause 17.4.6.1), participants modify
-(clause 17.4.5.1.1, warning 190), and the ad hoc group emergency alert (clause 12.1A), with
-floor control per TS 24.380 clause 6.3.4.
+(clause 17.4.5.1.1, warning 190), and the ad hoc group emergency alert (clause 12.1A) with its
+participant lists (clause 6.3.3.1.24), with floor control per TS 24.380 clause 6.3.4.
 
 Run against a separate four-client fixture prepared with --adhoc. Check labels
 carry the IDs used in tests/mcptt/ADHOC_CALL_TEST.md.
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # ------------------------------------------------------------------------------
 def main():
-    """Run the ad hoc group call checks AH-01 to AH-18 and write integration/adhoc-call-results.json."""
+    """Run the ad hoc group call checks AH-01 to AH-19 and write integration/adhoc-call-results.json."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compose', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
@@ -90,6 +90,53 @@ def main():
                 return
             time.sleep(0.05)
         raise AssertionError(label + ' timed out: ' + json.dumps(snapshot()))
+
+    # ------------------------------------------------------------------------------
+    def lists_sent(alert_group):
+        """The participant lists of the alert alert_group the MCPTT server sent (TS 24.379 clause 6.3.3.1.24): its
+        adhoc_alert_participants_sent log events, in order."""
+        run = subprocess.run(cli + ['logs', '--no-color', 'mcptt-server'], capture_output=True, text=True, timeout=60)
+        found = []
+        for line in run.stdout.splitlines():
+            text = line.split('|', 1)[-1].strip()
+            if '"event":"adhoc_alert_participants_sent"' in text:
+                try:
+                    entry = json.loads(text)
+                except json.JSONDecodeError:
+                    continue
+                if entry.get('group_id') == alert_group:
+                    found.append(entry)
+        return found
+
+    # ------------------------------------------------------------------------------
+    def participant_lists(alert_group, recipients, label):
+        """AH-19 (TS 24.379 clause 12.1A.3.3, "Upon receipt of SIP 2xx responses", steps 2 and 3, with clauses
+        6.3.3.1.13.10 and 6.3.3.1.24): client-c, the one user granted
+        <allow-to-recv-adhoc-group-emergency-alert-participants-info>, is sent the lists of the alert at the first
+        acknowledgement: every recipient in <adhoc-alert-participant-list>, all but that acknowledging one in
+        <adhoc-alert-participant-not-ack-list>."""
+        wait(
+            f'AH-19 {label}: client-c, granted the right, is sent the participant lists after a 2xx',
+            lambda: any(entry.get('user_id') == ids['client-c'] for entry in lists_sent(alert_group)),
+            20,
+        )
+        sent = next(entry for entry in lists_sent(alert_group) if entry.get('user_id') == ids['client-c'])
+        observations.setdefault('adhoc_alert_participant_lists', {})[label] = sent
+        wanted = {ids[client] for client in recipients}
+        assert sorted(sent.get('participants', [])) == sorted(wanted), f'{label}: participant list {sent}'
+        checks.append(f'AH-19 {label}: the participant list is every recipient ({", ".join(recipients)})')
+        missing = set(sent.get('not_acknowledged', []))
+        assert missing < wanted and len(missing) == len(wanted) - 1, f'{label}: not-acknowledged list {sent}'
+        checks.append(f'AH-19 {label}: the not-acknowledged list is the recipients but the one whose 2xx sent them')
+
+    # ------------------------------------------------------------------------------
+    def lists_once(alert_group, label):
+        """AH-19: over the alert's life (withdrawals, new alerts, joins), client-c is sent the lists once ("each new
+        user determined to be authorized") and no user without the right (the initiator client-a, the other
+        recipients) is sent them."""
+        users = [entry.get('user_id') for entry in lists_sent(alert_group)]
+        assert users == [ids['client-c']], f'{label}: participant lists sent to {users}'
+        checks.append(f'AH-19 {label}: the lists went to client-c once and to no user without the right')
 
     # ------------------------------------------------------------------------------
     def sessions():
@@ -580,6 +627,7 @@ def main():
         )
         assert group not in (status('client-b').get('received_adhoc_alerts') or {}), 'alert sent outside the criteria'
         checks.append('AH-17 users outside the criteria are not alerted')
+        participant_lists(group, ['client-c', 'client-d'], 'first alert')
         on('client-d', first)
         wait(
             'AH-17 a user leaving the criteria has the alert withdrawn',
@@ -655,6 +703,7 @@ def main():
             ),
             20,
         )
+        lists_once(group, 'first alert')
         on('client-c', first)
         on('client-d', first)
 
@@ -685,6 +734,7 @@ def main():
             'AH-18 the first group is alerted',
             lambda: all(alerted_second(c) for c in ['client-b', 'client-c', 'client-d']),
         )
+        participant_lists(second_alert, ['client-b', 'client-c', 'client-d'], 'second alert')
         command('client-a', 'adhoc emergency alert-group')
         wait(
             'AH-18 the second alert call invites them',
@@ -723,6 +773,7 @@ def main():
             ),
             20,
         )
+        lists_once(second_alert, 'second alert')
 
         # AH-10 TNG3 group call timer releases the ad hoc call (TS 24.379 clause 6.3.8.1 item 5).
         if args.skip_timer:

@@ -254,6 +254,75 @@ type profileOnNetworkExt struct {
 	IncomingList    *privateCallList  `xml:"IncomingPrivateCallList,omitempty"`
 	// Item 10 g ii: <FunctionalAliasList>, the functional aliases the user may activate.
 	FunctionalAliasList *profileEntryList `xml:"FunctionalAliasList,omitempty"`
+	// Items 10 g vi), vii), viii), x) and xi) (TS 24.484 clause 8.3.2.7): the call forwarding settings the terminating
+	// participating function applies (TS 24.379 clauses 11.1.1.3.2 steps 4 and 6 and 6.3.2.5).
+	ForwardingTimeout   string `xml:"call-forwarding-no-answer-timeout,omitempty"`
+	ForwardingCondition string `xml:"call-forwarding-condition,omitempty"`
+	ForwardingTarget    string `xml:"call-forwarding-target,omitempty"`
+	ForwardingOn        *bool  `xml:"call-forwarding-on,omitempty"`
+	ForwardToAlias      *bool  `xml:"forward-to-functional-alias,omitempty"`
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clause 8.3.2.7: setForwarding writes the call forwarding settings of private into ext:
+// <call-forwarding-on> with any of them set, <forward-to-functional-alias> when true, and the condition, target and
+// <call-forwarding-no-answer-timeout> (xs:duration) when set.
+func (ext *profileOnNetworkExt) setForwarding(private *PrivateCallPolicy) {
+	if private.ForwardingOn || private.ForwardingCondition != "" || private.ForwardingTarget != "" {
+		on := private.ForwardingOn
+		ext.ForwardingOn = &on
+	}
+	if private.ForwardToFunctionalAlias {
+		yes := true
+		ext.ForwardToAlias = &yes
+	}
+	ext.ForwardingCondition, ext.ForwardingTarget = private.ForwardingCondition, private.ForwardingTarget
+	if private.NoAnswerTimeout > 0 {
+		ext.ForwardingTimeout = durationOf(int(private.NoAnswerTimeout))
+	}
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clause 8.3.2.7: forwarding reads the call forwarding settings of ext back into private; a
+// <call-forwarding-no-answer-timeout> that is not a duration of hours, minutes and seconds is left out (the 20 s of TS
+// 24.379 clause B.2.2 apply).
+func (ext *profileOnNetworkExt) forwarding(private *PrivateCallPolicy) {
+	private.ForwardingOn = ext.ForwardingOn != nil && *ext.ForwardingOn
+	private.ForwardToFunctionalAlias = ext.ForwardToAlias != nil && *ext.ForwardToAlias
+	private.ForwardingCondition = strings.TrimSpace(ext.ForwardingCondition)
+	private.ForwardingTarget = strings.TrimSpace(ext.ForwardingTarget)
+	if ms, ok := durationMs(ext.ForwardingTimeout); ok {
+		private.NoAnswerTimeout = ms
+	}
+}
+
+// ------------------------------------------------------------------------------
+// Helper: the milliseconds of an xs:duration of the form PT[<h>H][<m>M][<s>S] (seconds possibly with a fraction).
+func durationMs(value string) (uint, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(value), "PT")
+	if !ok || rest == "" {
+		return 0, false
+	}
+	total := 0.0
+	for _, unit := range []struct {
+		suffix byte
+		ms     float64
+	}{{'H', 3600000}, {'M', 60000}, {'S', 1000}} {
+		at := strings.IndexByte(rest, unit.suffix)
+		if at < 0 {
+			continue
+		}
+		number, err := strconv.ParseFloat(rest[:at], 64)
+		if err != nil || number < 0 || (unit.suffix != 'S' && strings.Contains(rest[:at], ".")) {
+			return 0, false
+		}
+		total += number * unit.ms
+		rest = rest[at+1:]
+	}
+	if rest != "" || total > float64(^uint32(0)) {
+		return 0, false
+	}
+	return uint(total), true
 }
 
 // ------------------------------------------------------------------------------
@@ -399,6 +468,7 @@ func profileRights(user User) []profileRight {
 		mcptt(private.RemoteInit, "allow-request-remote-init-private-call")
 		mcptt(private.Transfer, "allow-call-transfer")
 		mcptt(private.ForwardManual, "allow-call-forward-manual-input")
+		mcptt(private.AllowForwarding, "allow-call-forwarding")
 		mcptt(private.IncomingAny, "allow-to-receive-private-call-from-any-user")
 		mcptt(private.AmbientRemote, "allow-request-remote-initiated-ambient-listening")
 		mcptt(private.AmbientLocal, "allow-request-locally-initiated-ambient-listening")
@@ -411,6 +481,7 @@ func profileRights(user User) []profileRight {
 		mcptt(adhoc.Modify, "allow-to-modify-adhoc-group-call-participants-info")
 		mcptt(adhoc.Alert, "allow-activate-adhoc-group-emergency-alert")
 		mcptt(adhoc.AlertCancel, "allow-cancel-adhoc-group-emergency-alert")
+		mcptt(adhoc.AlertParticipants, "allow-to-recv-adhoc-group-emergency-alert-participants-info")
 	}
 	if groupCall := user.GroupCall; groupCall != nil {
 		mcptt(groupCall.RemoteInit, "allow-request-remote-init-group-call")
@@ -418,12 +489,14 @@ func profileRights(user User) []profileRight {
 		mcptt(groupCall.EmergencyCancel, "allow-cancel-group-emergency")
 		mcptt(groupCall.Imminent, "allow-imminent-peril-call")
 		mcptt(groupCall.ImminentCancel, "allow-cancel-imminent-peril")
+		mcptt(groupCall.NonAcknowledgedUsers, "allow-to-receive-non-acknowledged-users-information")
 	}
 	// One element each for group and private emergency alerts (TS 24.379 clauses 6.3.3.1.13.1 and 6.3.3.1.13.3).
 	alert, alertCancel := user.alertRights()
 	mcptt(alert, "allow-activate-emergency-alert")
 	mcptt(alertCancel, "allow-cancel-emergency-alert")
 	mcptt(user.FunctionalAliasTakeover, "allow-takeover-functional-alias-other-user")
+	mcptt(user.FunctionalAliasQuery, "allow-query-functional-alias-other-user")
 	mcptt(user.FunctionalAliasBinding, "allow-functional-alias-binding-with-group")
 	mcptt(user.LocationWhenTalking, "allow-location-info-when-talking")
 	mcptt(user.TriggerRemoteFloorRequest, "allow-trigger-remote-floor-request")
@@ -442,6 +515,8 @@ func profileRights(user User) []profileRight {
 		mcdata(mcdataPolicy.EmergencyGroup, "allow-emergency-group-call")
 		mcdata(mcdataPolicy.ImminentPeril, "allow-imminent-peril-call")
 		mcdata(mcdataPolicy.ImminentPerilCancel, "allow-cancel-imminent-peril")
+		mcdata(mcdataPolicy.RequestAffiliatedGroups, "allow-request-affiliated-groups")
+		mcdata(mcdataPolicy.AffiliateOthers, "allow-request-to-affiliate-other-users")
 		// The MCData user profile schema has no group emergency cancellation right.
 		add(profileExtensionNS)(mcdataPolicy.EmergencyGroupCancel, "allow-cancel-group-emergency")
 	}
@@ -551,6 +626,13 @@ func userProfileXML(user User) profileXML {
 		if len(private.IncomingFrom) > 0 {
 			list := newPrivateCallList(private.IncomingFrom)
 			on.AnyExt = &profileOnNetworkExt{IncomingList: &list}
+		}
+		if private.ForwardingOn || private.ForwardingCondition != "" || private.ForwardingTarget != "" ||
+			private.ForwardToFunctionalAlias || private.NoAnswerTimeout > 0 {
+			if on.AnyExt == nil {
+				on.AnyExt = &profileOnNetworkExt{}
+			}
+			on.AnyExt.setForwarding(private)
 		}
 		if private.Emergency {
 			doc.Extension.EmergencyRecipients = recipients(private.EmergencyAny, private.EmergencyRecipients)

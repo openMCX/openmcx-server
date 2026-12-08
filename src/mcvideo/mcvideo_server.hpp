@@ -68,6 +68,17 @@ class McvideoServer final : public McServer {
 
   void remote_transmission(Leg &leg, const mcx::transmission::Packet &packet);
 
+  // ---- Non-controlling MCVideo function of an MCVideo group (non_controlling.cpp): TS 24.581 clause 6.5 ----
+  // TS 24.581 clauses 6.5.4 and 6.5.5: a transmission control message at the non-controlling function, from a client
+  // of the group or from the controlling function; the relayed messages are sent on (non_controlling_send).
+  void non_controlling_transmission(Leg &leg, const mcx::transmission::Packet &packet);
+  void non_controlling_send(const Session &session, mcx::transmission::NonControllingTransmission::Output output);
+  // TS 24.581 clauses 6.5.4.12 and 6.5.4.13: video at the non-controlling function.
+  void non_controlling_video(Leg &leg, const Datagram &datagram);
+  // At the controlling function: a transmission control message on the leg to a non-controlling function names the
+  // client behind it; false when it was answered or dropped here.
+  bool link_transmission(Leg &leg, const mcx::transmission::Packet &packet);
+
   // ---- Video relay (video_media.cpp): TS 24.581 clause 6.3 ----
   void video_packet(Leg &leg, const Datagram &datagram);
 
@@ -130,6 +141,11 @@ class McvideoServer final : public McServer {
   void service_media_packets(Leg &leg) override;
 
   bool initial_service_state(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session) override;
+  std::optional<InitiatorFloorRequest> initiator_floor_request(Leg &leg,
+                                                               const std::shared_ptr<Session> &session) override;
+  std::unique_ptr<NonControllingRelay> make_non_controlling() override;
+  void non_controlling_state(Leg &leg, const Session &session) override;
+  void non_controlling_unpermitted(Leg &leg) override;
 
   //------------------------------------------------------------------------------
   // TS 24.281 clause 12.2.3.2.5 step 2: a one-from-server video pull streams its recording.

@@ -66,8 +66,9 @@ def access_token(cfg):
 
     # ------------------------------------------------------------------------------
     def call(method, url, data=None):
+        # Accept: application/json: the IdMS's request ID, not its sign-in form (TS 24.482 clause 6.3.1 item 2).
         request = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode() if data else None,
-                                         method=method)
+                                         method=method, headers={"Accept": "application/json"})
         try:
             with opener.open(request, timeout=10) as response:
                 return response.status, response.headers, response.read()

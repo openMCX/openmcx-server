@@ -26,12 +26,13 @@ void DataServer::alert_message(const User &target, mcdata::Info info, const std:
     return csk_expired_not_sent(target.id, "alert", error);
   }
   const auto boundary = "mcdata-" + random_id();
-  sip_.request("MESSAGE", target.sip,
+  sip_.request("MESSAGE", request_target(target),
                parts.size() == 1 ? std::string(mcdata::info_mime) : "multipart/mixed; boundary=" + boundary,
                parts.size() == 1 ? parts.front().body : multipart_body(parts, boundary),
-               {{"Accept-Contact", "*;+g.3gpp.mcdata;require;explicit"},
-                {"Accept-Contact", "*;+g.3gpp.icsi-ref=\"" + url_encode(mcdata::icsi) + "\";require;explicit"},
-                {"P-Asserted-Service", std::string(mcdata::icsi)}},
+               request_headers(target, {{"Accept-Contact", "*;+g.3gpp.mcdata;require;explicit"},
+                                        {"Accept-Contact",
+                                         "*;+g.3gpp.icsi-ref=\"" + url_encode(mcdata::icsi) + "\";require;explicit"},
+                                        {"P-Asserted-Service", std::string(mcdata::icsi)}}),
                [this, id = target.id](const SipResponse &response) {
                  if (response.status_code >= 200)
                    event("mcdata_alert_delivery_result", {{"user_id", id}, {"status", response.status_code}});

@@ -37,6 +37,8 @@ void DataServer::media_file_received(const std::shared_ptr<MediaSession> &sessio
     ++relayed;
     count("media_files_delivered");
   }
+  // TS 24.282 clause 21.3.1: the file relayed is kept for the users who store this communication.
+  store_media_file(*session, message.body);
   counters_.add("media_file_bytes", static_cast<std::uint64_t>(message.body.size()));
   session->relayed_bytes += message.body.size();
   event("mcdata_media_file_relayed", {{"user_id", session->owner},
@@ -111,6 +113,8 @@ void DataServer::media_received(const std::shared_ptr<MediaSession> &session, co
                                          {"message_id", session->message_id},
                                          {"notification", notification},
                                          {"relayed", relayed}});
+    // TS 24.282 clause 21.3.1: a message of the session is kept for the users who store this communication.
+    if (!notification) store_media_sds(*session, bodies);
     return;
   }
   if (!session->originating) return;
@@ -122,6 +126,8 @@ void DataServer::media_received(const std::shared_ptr<MediaSession> &session, co
                                      {"recipients", session->recipients},
                                      {"message_id", session->message_id}});
   media_sds_dispatched(*session, signalling->second);
+  // TS 24.282 clause 21.3.1: the SDS is kept for the users who store this communication.
+  store_media_sds(*session, bodies);
 
   // The sender releases its own session once its SEND is answered (TS 24.582
   // clause 6.1.1.2.1), so this leg is left to that or to its deadline.
@@ -151,6 +157,19 @@ std::pair<unsigned, std::string> DataServer::media_accept(const MediaSession &se
   const auto bodies = message.parts();
   const auto payload = bodies.find(std::string(mcdata::payload_mime));
   const std::uint64_t size = payload == bodies.end() ? 0 : payload->second.size();
+  // TS 24.282 clause 6.6.3.1 with clause 24.4.2.2 step 14: a DATA PAYLOAD in the clear is not forwarded to an
+  // end-to-end protected ad hoc group (adhoc_clear_payload_refused), as on the signalling plane.
+  if (const auto adhoc = adhoc_groups_.find(session.group);
+      session.adhoc && adhoc != adhoc_groups_.end() && payload != bodies.end() &&
+      adhoc_clear_payload_refused(adhoc->second.security_group,
+                                  !payload->second.empty() && (static_cast<std::uint8_t>(payload->second[0]) & 0x40))) {
+    count("media_sds_refused");
+    event("mcdata_adhoc_security_refused",
+          {{"user_id", session.originator},
+           {"group_id", session.group},
+           {"reason", "a payload in the clear for an end-to-end protected adhoc group"}});
+    return {msrp_forbidden, "Forbidden"};
+  }
   if (standalone_sds_send_status(size, session.max_bytes) == msrp_ok) return {msrp_ok, "OK"};
   count("media_sds_refused");
   event("mcdata_media_sds_refused", {{"user_id", session.originator},
@@ -433,11 +452,16 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
     leg->endpoint = pre->endpoint;
     leg->endpoint->set_callbacks(media_callbacks(leg));
     offer = pre->local;
-    offer.direction = "recvonly"; // as this server's own offer to a recipient (media_offer)
   } else {
+    // TS 24.282 clauses 9.2.3.4.1, 9.2.4.4.1 and 10.2.5.4.1: the offer to a recipient is "a=setup:actpass"; this
+    // server listens, and connects itself to a recipient that answers "a=setup:passive" (RFC 4145 section 4.1).
     offer = media_offer(leg);
+    offer.setup = "actpass";
   }
-  if (adhoc && leg->session) offer.direction = "sendrecv"; // TS 24.282 clause 24.4.2.1.1 step 10 with clause 9.2.4.4.1
+  // TS 24.282 clauses 9.2.3.4.1 (a standalone SDS) and 10.2.5.4.1 (a file): "a=sendonly"; clause 9.2.4.4.1 (an SDS
+  // session, one-to-one, group or ad hoc: clause 24.4.2.1.1 step 10): "a=sendrecv". The media_offer default,
+  // "recvonly", is this server's answer to an originator's offer.
+  offer.direction = leg->session ? "sendrecv" : "sendonly";
   if (const auto key = media_key_mgmt_.find({originator, target}); group.empty() && key != media_key_mgmt_.end()) {
     offer.key_mgmt = key->second;
     media_key_mgmt_.erase(key);
@@ -460,6 +484,10 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
   info.request_uri = target;
   info.calling_user = originator;
   info.calling_group = group; // TS 24.282 clause 9.2.3.4.3: the recipient learns the group
+  // TS 24.282 clause 24.4.2.1.1 step 7 d): "if end-to-end security is requested for the call, the <anyExt> element
+  // with the <preconfigured-group-id> element set to the preconfigured group identity as determined in the clause
+  // 24.4.2.2".
+  if (adhoc) info.preconfigured_group = adhoc_groups_.at(group).security_group;
   // TS 24.282 clauses 9.2.3.4.3 step c and 9.2.4.4.3 step d: the <used-priority> of an SDS or an SDS session is the
   // <user-requested-priority> of the originator's INVITE, which is not passed on.
   if (!file) info.used_priority = used_priority;
@@ -538,9 +566,11 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
     return pre->dialog;
   }
   const auto dialog = sip_.invite_sdp(
-      recipient->sip, leg->sdp, parts,
-      [this, message_id, target, answered](const SipResponse &response) {
+      request_target(*recipient), leg->sdp, parts,
+      [this, message_id, target, answered, weak = std::weak_ptr<MediaSession>(leg)](const SipResponse &response) {
         if (response.status_code < 200) return;
+        if (response.status_code / 100 == 2)
+          if (const auto held = weak.lock()) media_connect_if_passive(held, response);
         if (response.status_code >= 300)
           // TS 24.282 clause 10.2.5.4.4: a recipient may decline the file (480 with warning 110).
           event("mcdata_media_delivery_failed", {{"message_id", message_id},
@@ -570,7 +600,7 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
         // TS 24.282 clause 24.4.2.1.1 step 6: the public user identity of the inviting client.
         if (adhoc)
           if (const auto *inviting = by_id(originator)) headers.push_back({"Referred-By", "<" + inviting->sip + ">"});
-        return headers;
+        return request_headers(*recipient, std::move(headers));
       }());
   leg->dialog = dialog;
   media_[dialog] = leg;

@@ -27,6 +27,15 @@ class McpttServer final : public McServer {
 
   void send_floor_notice(Leg &leg, const FloorNotice &notice);
 
+  // floor_request() and initiator_floor_request() (floor_control.cpp): TS 24.380 clause 4.1.1.4, the effective floor
+  // priority and pre-emption level of a floor request.
+  struct FloorRank {
+    std::uint8_t priority{}, preemptive{};
+  };
+
+  std::optional<FloorRank> floor_rank(const Leg &leg, const Session &session, const Json &policy, std::uint8_t priority,
+                                      bool overrider, bool implicit, const MediaPlaneController &arbitrator);
+
   // floor_packet() (floor_control.cpp): TS 24.380 clauses 6.3.5.4.12, 6.3.5.5.11 and 6.3.4.4.13, a Queued Floor
   // Requests Cancel Request; clauses 6.3.5.4.15 and 6.3.4.4.16, a Floor Revoke Request.
   void queued_floor_requests(Leg &leg, const std::shared_ptr<Session> &session, MediaPlaneController &arbitrator,
@@ -64,6 +73,9 @@ class McpttServer final : public McServer {
 
   void upgrade_floor_request(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session) override;
 
+  void grant_implicit_in_answer(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session,
+                                SipResponse &response) override;
+
   //------------------------------------------------------------------------------
   // TS 24.379 clause 6.2.1: an MCPTT call carries speech and floor control only.
   std::unique_ptr<UdpSocket> service_media(MediaDescription & /*local*/, unsigned /*offset*/,
@@ -80,6 +92,9 @@ class McpttServer final : public McServer {
   void service_media_packets(Leg & /*leg*/) override {}
 
   bool initial_service_state(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session) override;
+
+  std::optional<InitiatorFloorRequest> initiator_floor_request(Leg &leg,
+                                                               const std::shared_ptr<Session> &session) override;
 
   //------------------------------------------------------------------------------
   // TS 24.379 clause 6.3.8: the core supervises an MCPTT call alone.

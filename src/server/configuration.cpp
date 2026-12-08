@@ -89,6 +89,30 @@ SipResponse McServer::config_subscribe(const SipMessage &message, const std::str
 }
 
 //------------------------------------------------------------------------------
+// TS 24.484 clause 6.3.13.3.2.4: an MCS server's subscription to a service configuration document, which the
+// MCPTT server takes as the SIP front of the CMS: the Request-URI is the CMS's PSI (this server's
+// <service>.cms_psi, by default its own service PSI) with the "auid" parameter of a service configuration document
+// (clause 6.3.13.2.3 a)); the identity asserted is in the authorized MCS server list (clause 6.2.4.1,
+// <service>.mcs_servers, the caller checked it) and the MCPTT ICSI is in P-Asserted-Service. The subscription then
+// follows the document in the global tree, as a CMC's does (config_subscribe, notify_configuration).
+SipResponse McServer::server_config_subscribe(const SipMessage &message, const std::string &identity) {
+  SipResponse response;
+  const auto &service = cfg_.at(svc_.name);
+  const auto psi = service.value("cms_psi", service.at("service_uri").get<std::string>());
+  const auto auid = request_uri_auid(message.request_uri);
+  if (!auid || request_uri_base(message.request_uri) != psi ||
+      get_header(message.headers, "P-Asserted-Service") != mcptt_service.icsi) {
+    response.status_code = 403;
+    return response;
+  }
+  if (!auid->ends_with(".service-config") || !config_auid(*auid)) {
+    response.status_code = 404;
+    return response;
+  }
+  return config_subscribe(message, identity, {ConfigDocument{*auid, {}, "service-config.xml"}});
+}
+
+//------------------------------------------------------------------------------
 // TS 24.484 clause 6.3.13.3.2.2 step e and RFC 5875: the full state first, then each change of a document's
 // entity tag.
 void McServer::notify_configuration(const std::string &dialog) {

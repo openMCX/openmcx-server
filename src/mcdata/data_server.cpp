@@ -17,35 +17,12 @@ namespace mcx {
 // Helper: the periodic tick: runs the location, media and IP connectivity timers, TDC1 (disposition
 // aggregation), TDC2 (file availability) and TDC3 (request for extension, TS 24.282 clause 13.2.4.5.4.1),
 // expires users and writes the status file.
-//------------------------------------------------------------------------------
-// TS 24.484 clause 10.4: read the MCData service configuration from the CMS every 30 seconds, every 2 seconds until
-// the first answer.
-void DataServer::refresh_service_config(std::uint64_t now) {
-  const bool known = !service_config_.empty();
-  if (service_config_at_ && now - service_config_at_ < (known ? 30000u : 2000u)) return;
-  service_config_at_ = now;
-  try {
-    auto config = internal("cms", "/internal/service-config?service=mcdata");
-    if (!config.is_object() || !config.contains("resource_priority")) return;
-    auto protection = service_protection_of(config);
-    if (!protection) return;
-    if (config != service_config_)
-      event("service_config_read",
-            Json{{"resource_priority", config.at("resource_priority")},
-                 {"signalling_protection", config.at("signalling_protection")}});
-    service_config_ = std::move(config);
-    signalling_protection_ = protection;
-  } catch (const std::exception &error) {
-    if (!known) event("service_config_unavailable", Json{{"reason", error.what()}});
-  }
-}
-
-//------------------------------------------------------------------------------
 void DataServer::tick() {
   const auto now = monotonic_ms();
-  refresh_service_config(now);
+  service_config_client_.tick(now);
   location_.tick(now);
   settings_subscription_tick(now);
+  affiliation_subscription_tick(now);
   gdd_tick(now);     // TS 24.282 clause 8.3.3.10
   conference_tick(); // TS 24.282 clause 25.4.2
   for (auto &[group, sub] : group_subscriptions_)
@@ -72,6 +49,9 @@ void DataServer::tick() {
   for (const auto &[sip, user] : users_)
     if (user.expires <= std::time(nullptr)) ended.push_back(sip);
   for (const auto &sip : ended) remove_binding(users_.find(sip), "service authorisation ended");
+  // TS 24.282 clause 8.3.2.6: the affiliation changes of the served users to the servers owning the groups.
+  publish_affiliations();
+  peer_registration_.refresh(now);
   if (now - last_save_ < 200) return;
   last_save_ = now;
   save_status();
@@ -127,16 +107,27 @@ void DataServer::file_transfer_timers(std::uint64_t now, unsigned indication) {
 void DataServer::save_status() {
   status_["ready"] = true;
   status_["users"] = Json::object();
-  for (const auto &[sip, user] : users_)
+  for (const auto &[sip, user] : users_) {
     status_["users"][user.id] = {{"client_id", user.client},
                                  {"groups", user.groups},
                                  {"csk_id", user.csk ? Json(user.csk->csb_id) : Json(nullptr)}};
+    if (!user.peer.empty()) status_["users"][user.id]["server"] = user.peer; // served by a participating peer
+  }
+  status_["dialog_relays"] = dialog_relays_.size() / 2;
+  // TS 24.282 clause 8.3.2.4: the subscriptions of authorised users to other users' affiliation status.
+  status_["affiliation_subscriptions"] = Json::array();
+  for (const auto &[sip, user] : users_)
+    for (const auto &dialog : other_affiliation_subscriptions_.of_served(user.id, std::time(nullptr)))
+      if (const auto *held = other_affiliation_subscriptions_.find(dialog))
+        status_["affiliation_subscriptions"].push_back(
+            {{"served", held->served}, {"subscriber", held->subscriber}, {"expires", held->expires}});
   status_["counters"] = counters_.json();
   Json subscriptions = Json::object();
   for (const auto &[group, sub] : group_subscriptions_) subscriptions[group] = sub.active;
   status_["group_documents"] = {
       {"subscriptions", subscriptions}, {"kept", group_cache_.size()}, {"counters", group_docs_}};
   status_["location"] = location_.status();
+  status_["seal"] = seal_status_;
   status_["msgstore"] = {{"counters", msgstore_counters_.json()}, {"users", storage_.size()}};
   status_["xml_protection"] = {{"enabled", protects_xml()},
                                {"encrypted", xml_encrypted_},
@@ -145,12 +136,24 @@ void DataServer::save_status() {
                                {"integrity", integrity_protection()},
                                {"signed", xml_signed_},
                                {"verified", xml_verified_}};
+  // TS 24.282 clauses 6.5.2.3.2, 6.5.3.3.2 and 6.6.3.3: the protection towards the other MCData servers (SPK).
+  const auto between = between_servers_protection();
+  status_["protection_between_servers"] = {{"enabled", between ? Json(*between) : Json(nullptr)},
+                                           {"peers", peers_.size()},
+                                           {"encrypted", peer_protection_counts_.encrypted},
+                                           {"decrypted", peer_protection_counts_.decrypted},
+                                           {"signed", peer_protection_counts_.signed_bodies},
+                                           {"verified", peer_protection_counts_.verified},
+                                           {"sealed", peer_protection_counts_.sealed},
+                                           {"opened", peer_protection_counts_.opened},
+                                           {"refused", peer_refused_}};
   status_["signalling_protection"] = {{"enabled", protect_signalling()},
                                       {"opened", signalling_opened_},
                                       {"sealed", signalling_sealed_},
                                       {"refused", signalling_refused_}};
   status_["pending_dispositions"] = dispatched_.size();
   status_["pre_sessions"] = pre_session_status(); // TS 24.282 clause 18.3
+  status_["service_configuration"] = service_config_client_.status();
   status_["lab_hooks"] = {{"enabled", lab_.enabled()}, {"armed", lab_.armed_count()}};
   status_communications();
   status_procedures();
@@ -229,6 +232,10 @@ void DataServer::status_procedures() {
                                         {"remaining", process.remaining}};
   status_["adhoc_groups"] = Json::object();
   for (const auto &[id, group] : adhoc_groups_) status_["adhoc_groups"][id] = group.members;
+  // The preconfigured group of each end-to-end protected ad hoc group (TS 24.282 clause 24.4.2.2 step 14).
+  status_["adhoc_security_groups"] = Json::object();
+  for (const auto &[id, group] : adhoc_groups_)
+    if (!group.security_group.empty()) status_["adhoc_security_groups"][id] = group.security_group;
 }
 
 //------------------------------------------------------------------------------
@@ -249,6 +256,7 @@ DataServer::DataServer(Json cfg, bool disable_tls)
           {[this](const SipMessage &received) { return incoming(received); },
            [this](std::string_view dialog, SipCallState state, int) {
              if (state == SipCallState::disconnected) {
+               relay_ended(std::string(dialog)); // split.cpp; first: it passes the BYE's Reason on
                media_released(std::string(dialog));
                ipcon_released(std::string(dialog));
              }
@@ -264,9 +272,26 @@ DataServer::DataServer(Json cfg, bool disable_tls)
       core_address_(resolve_ipv4(cfg_.at("trusted_core"))) {
   service_uri_ = cfg_.at("mcdata").at("service_uri").get<std::string>();
   session_service_ = service_uri_;
-  status_ = {{"sip_transport", disable_tls ? "tcp" : "tls"}, {"instance_id", random_id()}, {"role", "mcdata-server"}};
+  // TS 23.282 clause 6.4.3.1.2: the participating and controlling functions together or apart (split.cpp), with the
+  // other MCData servers of the system and the SPKs provisioned with them (configured_peer, as the MCPTT server's;
+  // TS 33.180 clause 5.5).
+  const auto &mcdata = cfg_.at("mcdata");
+  role_ = mcdata.value("role", "both");
+  if (role_ != "both" && role_ != "participating" && role_ != "controlling")
+    throw std::runtime_error("mcdata.role must be both, participating or controlling");
+  const auto servers = mcdata.value("servers", Json::object());
+  for (const auto &[name, entry] : servers.items()) peers_[name] = configured_peer(name, entry, disable_tls);
+  controller_ = mcdata.value("controller", "");
+  if (role_ == "participating" && controller_.empty())
+    throw std::runtime_error("a participating MCData server needs mcdata.controller");
+  if (!controller_.empty() && (!peers_.contains(controller_) || !peers_.at(controller_).controlling))
+    throw std::runtime_error("mcdata.controller is not a configured controlling server");
+  status_ = {{"sip_transport", disable_tls ? "tcp" : "tls"},
+             {"instance_id", random_id()},
+             {"role", "mcdata-server"},
+             {"function", role_}};
   // Lab-only reactions (lab_hooks.hpp): off unless the configuration of a conformance lab enables them.
-  lab_ = LabHooks(cfg_.at("mcdata").value("lab_hooks", false));
+  lab_ = LabHooks(mcdata.value("lab_hooks", false));
   if (lab_.enabled()) event("mcdata_lab_hooks_enabled");
 }
 
@@ -327,6 +352,14 @@ void DataServer::run() {
           event("mcdata_release_unknown", {{"id", id}});
         } else if (!intent) {
           release_communication(key, reason, "releases_server");
+        }
+      }
+      // TS 24.545 clause 6.2.6.1.1: an operator subscribes to users' location at the location management server.
+      else if (command.starts_with("seal-")) {
+        try {
+          seal_command(command);
+        } catch (const std::exception &error) {
+          event("seal_command_failed", {{"command", command}, {"reason", error.what()}});
         }
       }
       // Lab-only reactions and actions (lab_hooks.hpp): refused unless mcdata.lab_hooks is set.

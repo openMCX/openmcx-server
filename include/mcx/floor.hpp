@@ -602,6 +602,10 @@ public:
   std::vector<FloorNotice> release(std::string_view participant, std::uint64_t now_ms) override;
   QueuedRequestsCancellation cancel_queued(const std::optional<std::vector<std::string>> &users) override;
   std::vector<FloorNotice> revoke(std::string_view participant, std::uint64_t now_ms, std::uint16_t cause) override;
+  void initialise() override;
+  void cache_constituent_request(const ConstituentFloorRequest &request) override;
+  std::vector<FloorNotice> initialised(const std::optional<InitiatorFloorRequest> &initiator,
+                                       std::uint64_t now_ms) override;
   // Adds authorization without changing ownership, queue ordering, or timers.
   std::vector<FloorNotice> add(std::string_view participant) override;
   std::vector<FloorNotice> remove(std::string_view participant, std::uint64_t now_ms) override;
@@ -635,6 +639,10 @@ private:
   std::uint64_t last_grant_ms_{};
   std::optional<std::uint64_t> idle_sent_ms_;
   unsigned idle_transmissions_{};
+
+  // TS 24.380 clause 6.3.4.8: 'G: Initialising', and the floor requests of the constituent MCPTT groups cached in it.
+  bool initialising_{false};
+  std::vector<ConstituentFloorRequest> constituent_requests_;
 
   std::vector<std::string> authorized_;
   std::optional<std::string> owner_;

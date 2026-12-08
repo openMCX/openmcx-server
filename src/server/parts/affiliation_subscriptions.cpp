@@ -44,6 +44,20 @@ int affiliation_subscribe_status(std::string_view served, std::string_view origi
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clause 9.2.2.2.3 step 4.
+int affiliation_publish_status(std::string_view served, std::string_view originating, bool authorised) {
+  if (served.empty() || originating.empty()) return 403;
+  return served == originating || authorised ? 200 : 403;
+}
+
+//------------------------------------------------------------------------------
+// RFC 3903 section 6 with the local choice of affiliation_subscriptions.hpp for another user's PUBLISH.
+std::string affiliation_entity_tag(bool own, bool removing, const std::string &current, const std::string &fresh) {
+  if (own) return removing ? std::string{} : fresh;
+  return current.empty() && !removing ? fresh : current;
+}
+
+//------------------------------------------------------------------------------
 // RFC 6665 section 4.2.1.1: the notifier may shorten the duration, not lengthen it.
 std::optional<std::uint64_t> affiliation_subscription_expires(std::optional<std::string_view> header) {
   if (!header) return affiliation_subscription_max_s;

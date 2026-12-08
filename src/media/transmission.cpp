@@ -545,4 +545,277 @@ void ParticipantTimers::release() {
   reception_ = ReceptionState::CallReleasing;
 }
 
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 9.2.31, 9.2.3.12, 9.2.3.18 and 9.2.3.10: the Transmission control ack of a message.
+Packet transmission_ack(Type acknowledged, std::uint16_t source) {
+  const auto &code = code_of(acknowledged);
+  const auto &name = name_of(code.name);
+  return {Type::Ack,
+          false,
+          0,
+          {source_field(source),
+           {static_cast<std::uint8_t>(Field::MessageName), {name[0], name[1], name[2], name[3], 0, 0}},
+           {static_cast<std::uint8_t>(Field::MessageType), {code.subtype, 0}}}};
+}
+
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 9.2.3.18 and 9.2.3.10: the message the ack's Message Name and Message Type fields name.
+std::optional<Type> acknowledged_type(const Packet &ack) {
+  const auto *type = find(ack, Field::MessageType);
+  if (!type || type->value.empty()) return std::nullopt;
+  const std::uint8_t subtype = type->value[0] & 0x0f;
+  const auto *name = find(ack, Field::MessageName);
+  const auto named = [&](int table) -> std::optional<Type> {
+    for (const auto &code : codes)
+      if (code.name == table && code.subtype == subtype) return code.type;
+    return std::nullopt;
+  };
+  if (name && name->value.size() >= 4) {
+    for (int table = 0; table < 3; table++)
+      if (std::equal(name_of(table).begin(), name_of(table).end(), name->value.begin())) return named(table);
+    return std::nullopt;
+  }
+  for (const int table : {1, 2, 0})
+    if (const auto found = named(table)) return found;
+  return std::nullopt;
+}
+
+namespace {
+
+//------------------------------------------------------------------------------
+// Helper: the field of the given ID in the packet, or nullptr.
+FloorField *field_of(Packet &packet, Field id) {
+  for (auto &field : packet.fields)
+    if (field.id == static_cast<std::uint8_t>(id)) return &field;
+  return nullptr;
+}
+
+//------------------------------------------------------------------------------
+// Helper: sets (replacing any) the field of its ID in the packet.
+void put_field(Packet &packet, FloorField field) {
+  for (auto &existing : packet.fields)
+    if (existing.id == field.id) {
+      existing = std::move(field);
+      return;
+    }
+  packet.fields.push_back(std::move(field));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 6.5.5.3.2 to 6.5.5.3.7 and 6.5.5.4.5 to 6.5.5.4.7: the messages the transmission participant
+// interface records as expecting a Transmission control ack.
+bool acknowledgeable(Type type) {
+  switch (type) {
+  case Type::Granted:
+  case Type::MediaTransmissionNotification:
+  case Type::Rejected:
+  case Type::Idle:
+  case Type::Revoked:
+  case Type::QueuePositionInfo: return true;
+  default: return false;
+  }
+}
+
+} // namespace
+
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 6.5.4.2 step 1 to 6.5.4.5 step 1: the message towards the controlling MCVideo function: the
+// client's fields, its temporary identifier at the end of its Track Info field (a new Track Info field with the
+// negotiated queueing, the participant type and the identifier when it had none), and (clause 6.5.4.2 step 1d) the
+// User ID of the requester unless it asked for privacy. The acknowledgement the client asked for is given here
+// (clause 6.5.5.3.10 step 1a i, local policy), so none is asked upstream.
+Packet NonControllingTransmission::upstream_copy(const std::string &client, const Participant &participant,
+                                                 Packet packet) const {
+  if (auto *track = field_of(packet, Field::TrackInfo)) {
+    auto info = read_track_info(*track);
+    info.references.push_back(participant.reference);
+    *track = track_info_field(info);
+  } else
+    packet.fields.push_back(
+        track_info_field({participant.queueing ? std::uint8_t{1} : std::uint8_t{0}, participant.participant_type,
+                          {participant.reference}}));
+  if (packet.type == Type::Request && !participant.privacy && !field_of(packet, Field::UserId))
+    packet.fields.push_back(user_id_field(client));
+  packet.ack_required = false;
+  packet.ssrc = 0;
+  return packet;
+}
+
+//------------------------------------------------------------------------------
+// Helper: a message to a client through its transmission participant interface: a Transmission Idle or Media
+// Transmission Notification carries the next local Message Sequence Number (clauses 6.5.4.8 and 6.5.4.9, kept per
+// client so that a client that came from the controlling mode keeps its sequence), the notification Reception Mode
+// '0' (see the class), the expected Transmission control ack is recorded (clause 6.5.5.3.2 step 2 and the like) and
+// the state follows the message (clauses 6.5.5.3.5 step 3, 6.5.5.4.5 step 3 and 6.5.5.4.6 step 3).
+void NonControllingTransmission::deliver(Output &out, const std::string &client, Participant &participant,
+                                         Packet packet) {
+  if (participant.state == State::Releasing) return; // clause 6.5.5.5.3 step 1
+  if (packet.type == Type::Idle || packet.type == Type::MediaTransmissionNotification)
+    put_field(packet, message_sequence_field(++participant.sequence));
+  if (packet.type == Type::MediaTransmissionNotification) put_field(packet, reception_mode_field(true));
+  if (packet.ack_required && acknowledgeable(packet.type))
+    participant.expected_acks.insert(static_cast<int>(packet.type));
+  if (packet.type == Type::Granted) participant.state = State::HasPermission;
+  if (packet.type == Type::Idle || packet.type == Type::MediaTransmissionNotification)
+    participant.state = State::NoPermission;
+  packet.ssrc = 0;
+  out.downstream.emplace_back(client, std::move(packet));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 6.5.4.8 step 2c and 6.5.4.9 step 3: the Transmission control ack towards the controlling
+// MCVideo function for a Transmission Idle or Media Transmission Notification that asked for one, with Source '3'
+// (the non-controlling MCVideo function).
+void NonControllingTransmission::acknowledge(Output &out, const Packet &received) {
+  if (received.ack_required) out.upstream.push_back(transmission_ack(received.type, 3));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 6.5.5.3.4, 6.5.5.3.8, 6.5.5.3.10, 6.5.5.4.3 and 6.5.5.5.2 with the transmission control server
+// interface clauses 6.5.4.2 to 6.5.4.5: a Transmission Request, Queue Position Request, Transmission Release or
+// Transmission control ack of a client, and its Transmission End Request (see the class). Other messages have no
+// procedure in the transmission participant interface and are discarded (clause 6.5.5.1).
+NonControllingTransmission::Output NonControllingTransmission::from_client(const std::string &client,
+                                                                           const Packet &packet) {
+  Output out;
+  const auto found = participants_.find(client);
+  if (found == participants_.end() || found->second.state == State::Releasing) return out;
+  auto &participant = found->second;
+  switch (packet.type) {
+  case Type::Request:
+    out.upstream.push_back(upstream_copy(client, participant, packet));
+    // Clause 6.5.4.2 step 2: a client that supports queueing waits in the passive transmission request queue.
+    if (participant.queueing && std::find(passive_queue_.begin(), passive_queue_.end(), client) == passive_queue_.end())
+      passive_queue_.push_back(client);
+    break;
+  case Type::QueuePositionRequest: out.upstream.push_back(upstream_copy(client, participant, packet)); break;
+  case Type::Release:
+  case Type::EndRequest: {
+    // Clause 6.5.5.3.10 step 1a i (local policy) and step 2a i: the Transmission control ack to the client; the
+    // Source is not named by the clause: the controlling function's ('2'), as the client sees the transmission
+    // control server.
+    if (packet.ack_required) out.downstream.emplace_back(client, transmission_ack(packet.type, 2));
+    // Clause 6.5.5.3.10 step 2: the release that a Transmission Revoked for unpermitted media asked for ends here; a
+    // Transmission End Request is answered as the transmission control server answers it (clause 6.3.5.3.6).
+    if (participant.state == State::NoPermission && std::exchange(participant.release_expected, false)) {
+      if (packet.type == Type::EndRequest) out.downstream.emplace_back(client, Packet{Type::EndResponse, false, 0, {}});
+      break;
+    }
+    out.upstream.push_back(upstream_copy(client, participant, packet));
+    std::erase(passive_queue_, client); // clause 6.5.4.3 step 2
+    break;
+  }
+  case Type::Ack: {
+    // Clause 6.5.5.5.2: a Transmission control ack the participant interface expects goes on to the controlling
+    // function.
+    const auto acknowledged = acknowledged_type(packet);
+    if (acknowledged && participant.expected_acks.erase(static_cast<int>(*acknowledged)))
+      out.upstream.push_back(upstream_copy(client, participant, packet));
+    break;
+  }
+  default: break;
+  }
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 6.5.4.6 to 6.5.4.11: a transmission control message from the controlling MCVideo function.
+NonControllingTransmission::Output NonControllingTransmission::from_controlling(const Packet &received) {
+  Output out;
+  auto packet = received;
+  if (auto *track_field = field_of(packet, Field::TrackInfo)) {
+    // The client is named by the last <Participant Reference> value, removed from the message (or the whole field
+    // when it was the only one).
+    auto track = read_track_info(*track_field);
+    const auto reference = track.references.back();
+    track.references.pop_back();
+    if (track.references.empty())
+      std::erase_if(packet.fields,
+                    [](const FloorField &field) { return field.id == static_cast<std::uint8_t>(Field::TrackInfo); });
+    else
+      *track_field = track_info_field(track);
+    std::string client;
+    auto *participant = by_reference(reference, client);
+    if (!participant) return out;
+    switch (packet.type) {
+    case Type::Granted: {
+      // Clause 6.5.4.6: Transmission Granted to the client, a Media Transmission Notification to every other client:
+      // the granted user (unless it asked for privacy) and its audio and video SSRCs (step 2 i and ii), Permission
+      // to Request the Transmission '0' in a broadcast group call (bit B of the grant's Transmission Indicator), '1'
+      // otherwise (steps 2 iv and v), the grant's Transmission Indicator (step 2 e), no acknowledgement (step 2 vi).
+      deliver(out, client, *participant, packet);
+      std::erase(passive_queue_, client);
+      Packet notification{Type::MediaTransmissionNotification, false, 0, {}};
+      if (!participant->privacy) notification.fields.push_back(transmitting_user_field(client));
+      if (const auto *ssrc = field_of(packet, Field::AudioSsrc)) notification.fields.push_back(*ssrc);
+      if (const auto *ssrc = field_of(packet, Field::VideoSsrc)) notification.fields.push_back(*ssrc);
+      const auto *indicator = field_of(packet, Field::Indicator);
+      const bool broadcast = indicator && (read_floor_indicator(*indicator) & 0x4000);
+      notification.fields.push_back(permission_to_request_field(!broadcast));
+      if (indicator) notification.fields.push_back(*indicator);
+      for (auto &[other, state] : participants_)
+        if (other != client) deliver(out, other, state, notification);
+      last_state_ = notification;
+      break;
+    }
+    case Type::Rejected:
+      deliver(out, client, *participant, packet);
+      std::erase(passive_queue_, client); // clause 6.5.4.7 step 4
+      break;
+    case Type::Ack:
+      // Clause 6.5.5.5.2: a Transmission control ack from the transmission control server interface goes to the
+      // client.
+      if (participant->state != State::Releasing) out.downstream.emplace_back(client, packet);
+      break;
+    case Type::Idle:
+    case Type::MediaTransmissionNotification:
+    case Type::Revoked:
+    case Type::QueuePositionInfo:
+    case Type::EndResponse: deliver(out, client, *participant, packet); break;
+    default: break;
+    }
+    return out;
+  }
+  switch (packet.type) {
+  case Type::Idle:
+    // Clause 6.5.4.8 step 2: to every client, without acknowledgement; the passive queue is emptied (step 3).
+    packet.ack_required = false;
+    for (auto &[client, participant] : participants_) deliver(out, client, participant, packet);
+    acknowledge(out, received);
+    passive_queue_.clear();
+    last_state_ = packet;
+    break;
+  case Type::MediaTransmissionNotification:
+    // Clause 6.5.4.9 step 2: to every client, without acknowledgement.
+    packet.ack_required = false;
+    for (auto &[client, participant] : participants_) deliver(out, client, participant, packet);
+    acknowledge(out, received);
+    last_state_ = packet;
+    break;
+  default: break; // no procedure without a Track Info field
+  }
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.581 clause 6.5.5.2.2: the last transmission state given to every client, for a client that joined since.
+NonControllingTransmission::Output NonControllingTransmission::state_to(const std::string &client) {
+  Output out;
+  const auto found = participants_.find(client);
+  if (!last_state_ || found == participants_.end() || found->second.state == State::HasPermission) return out;
+  deliver(out, client, found->second, *last_state_);
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.581 clause 6.5.5.3.9: media from a client in 'P: has no permission': a Transmission Revoked with cause #3,
+// and a Transmission Release is expected (sent once until that release).
+std::optional<Packet> NonControllingTransmission::unpermitted_media(const std::string &client) {
+  const auto found = participants_.find(client);
+  if (found == participants_.end() || found->second.state != State::NoPermission ||
+      std::exchange(found->second.release_expected, true))
+    return std::nullopt;
+  return Packet{Type::Revoked, false, 0, {reject_cause_field(3)}};
+}
+
 } // namespace mcx::transmission

@@ -43,8 +43,8 @@ void McpttServer::check_service_media(const MediaDescription &media, bool uncont
 //------------------------------------------------------------------------------
 // TS 24.379 clause 6.4 with TS 24.380 clauses 14.3.5 and 14.3.6: the answer to the initial INVITE of a client
 // that initiates the call (initiates) accepts its implicit floor request and returns the SSRC of its speech in
-// "mc_ssrc" (initial_answer_media). TS 24.380 clause 14.3.4: "mc_granted" is optional for the controlling function
-// and is not used; the floor is granted with Floor Granted (initial_service_state).
+// "mc_ssrc" (initial_answer_media). The floor is granted with Floor Granted once the leg is active
+// (initial_service_state), or by "mc_granted" in the 200 (OK) when configured (grant_implicit_in_answer).
 void McpttServer::accept_implicit_floor_request(Leg &leg, const MediaDescription &remote, bool initiates) {
   leg.implicit_floor =
       implicit_floor_accepted(remote.implicit_request, initiates, leg.local.control == MediaControl::floor);
@@ -77,6 +77,40 @@ bool McpttServer::initial_service_state(const std::shared_ptr<Leg> &leg, const s
   constexpr std::uint8_t negotiated_maximum = 255;
   floor_request(*leg, session, arbitrator, outcome == ImplicitFloorOutcome::queue ? negotiated_maximum : 0, true);
   return true;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 14.3.4 (local policy, mcptt.implicit_grant_in_answer; implicit_grant_in_answer): the 200 (OK) to the
+// initial INVITE whose offer has "mc_granted" grants the accepted implicit floor request when the floor is free. The
+// request is processed now, as if a Floor Request was received (clauses 6.3.4.2.2 step 3b and 6.3.5.2.2 item 1:
+// 'G: Floor Taken' and 'U: permitted'; the other participants get Floor Taken, T1 starts, clause 6.3.4.4.2), with no
+// Floor Granted message (the "mc_granted" of the answer is the grant, the T1 row of clause 12: "Transmission of either
+// a SIP message that includes an optional "mc_granted" fmtp attribute, or a Floor Granted message"). The answer's
+// "mc_ssrc" is the Audio SSRC the grant assigns (clause 14.3.6: the server's own value when the offer had none). A
+// request the floor control server does not grant at once (a receive-only participant) is left to be processed
+// once the leg is active, as without the option, and the answer has no "mc_granted" (clause 14.3.4: "shall not
+// include").
+void McpttServer::grant_implicit_in_answer(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session,
+                                           SipResponse &response) {
+  if (!response.local_media || !leg->remote || session->no_media_control || !session->arbitrator) return;
+  auto &arbitrator = *session->arbitrator;
+  const bool floor_free = !arbitrator.owner() && arbitrator.state() != FloorState::Initialising;
+  if (!implicit_grant_in_answer(cfg_.at(svc_.name).value("implicit_grant_in_answer", false), leg->implicit_floor,
+                                leg->remote->granted, session->temporary_group || session->floor_initialising,
+                                !session->ambient.empty(), !leg->pre_session.empty(), floor_free))
+    return;
+  leg->implicit_floor = false;
+  leg->granted_by_answer = true;
+  floor_request(*leg, session, arbitrator, 0, true);
+  if (arbitrator.owner() != leg->user) {
+    leg->granted_by_answer = false;
+    leg->implicit_floor = true;
+    return;
+  }
+  response.local_media->granted = true;
+  response.local_media->granted_audio_ssrc = leg->audio_ssrc;
+  event("floor_granted_in_answer",
+        {{"user_id", leg->user}, {"session_uri", session->uri}, {"audio_ssrc", leg->audio_ssrc}});
 }
 
 //------------------------------------------------------------------------------

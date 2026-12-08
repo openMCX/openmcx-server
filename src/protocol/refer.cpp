@@ -380,6 +380,15 @@ ReplacesValue parse_replaces_header_value(std::string_view value) {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 annex F.1.3 ad): "callid;from-tag;to-tag", the delimiter the semicolon.
+std::string replaces_header_value(const ReplacesValue &replaces) {
+  check_call_id(replaces.call_id);
+  check_tag(replaces.to_tag);
+  check_tag(replaces.from_tag);
+  return replaces.call_id + ";" + replaces.from_tag + ";" + replaces.to_tag;
+}
+
+//------------------------------------------------------------------------------
 // RFC 3891 section 3: the to-tag is the recipient's tag, the from-tag the sender's.
 ReplacesValue replaces_for(const DialogIdentifiers &own_dialog, bool early_only) {
   return {own_dialog.call_id, own_dialog.remote_tag, own_dialog.local_tag, early_only};

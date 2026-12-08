@@ -77,4 +77,24 @@ std::vector<std::pair<std::string, std::string>> AliasRegistry::commit(Change ch
   return std::move(change.taken);
 }
 
+//------------------------------------------------------------------------------
+// TS 24.379 clause 9A.2.2.2.7: listed, an activating entry becomes "activated" (step 1); not listed, an activated or
+// deactivating entry becomes "deactivated" (step 2), and so does an activating one when the NOTIFY carries its current
+// p-id-fa (step 3). Clause 9A.2.2.2.5 step 2c names the handled p-id-fa only for the NOTIFY of clause 9A.2.2.2.3,
+// sent while the entry still says "activating" or "deactivating"; the NOTIFY with the outcome of that PUBLISH carries
+// its p-id-fa again, the one the entry keeps (clause 9A.2.2.2.2 item 4), so that the client learns which request it
+// answers (clause 9A.2.1.3). A change of an activated alias by the owning server alone (a take-over) carries none.
+ServedAliasOutcome served_alias_owner_status(const std::string &status, bool listed, const std::string &notify_pid,
+                                             const std::string &onward_pid, const std::string &publish_pid) {
+  ServedAliasOutcome outcome;
+  if (listed && status == "activating") {
+    outcome.changed = true;
+  } else if (!listed && (status == "activated" || status == "deactivating" ||
+                         (status == "activating" && notify_pid == onward_pid))) {
+    outcome.changed = outcome.removed = true;
+  }
+  if (outcome.changed && status != "activated") outcome.handled = publish_pid;
+  return outcome;
+}
+
 } // namespace mcx

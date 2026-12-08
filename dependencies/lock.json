@@ -29,11 +29,11 @@
       "use": "host"
     },
     {
-      "file": "resiprocate-openmcx-1.14.0-1.tar.gz",
-      "url": "https://github.com/openMCX/resiprocate/archive/refs/tags/openmcx-1.14.0-1.tar.gz",
-      "sha256": "a04a018a1e6be6321f979b0aa9f3abb9c30daddf7936b5caa853db650a7dc1e8",
-      "bytes": 30795612,
-      "commit": "2843a5771 (tag openmcx-1.14.0-1: resiprocate-1.14.0 with OpenMCX's patches)",
+      "file": "resiprocate-6e114d3cb1cfad67c9136033ac2ed52e111c204e.tar.gz",
+      "url": "https://github.com/openMCX/resiprocate/archive/6e114d3cb1cfad67c9136033ac2ed52e111c204e.tar.gz",
+      "sha256": "6541a3950c0b5b9727580b927ff31fb90d2f0c4ea789c4dea0083998e717f2ef",
+      "bytes": 30795904,
+      "commit": "6e114d3cb (branch openmcx-1.14: tag openmcx-1.14.0-1 + the hosts-file fallback)",
       "use": "image"
     },
     {

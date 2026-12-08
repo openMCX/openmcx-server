@@ -69,7 +69,8 @@ def sign_in():
         dict(response_type='code', client_id=oauth['client_id'], redirect_uri=oauth['redirect_uri'], scope='openid',
              state='s1', nonce='n1', acr_values='3gpp:acr:password', code_challenge=challenge,
              code_challenge_method='S256'))
-    status, _, body = request('GET', f'{IDMS}/authorize?{query}')
+    # Accept: application/json asks for the IdMS's request ID, not its sign-in form (TS 24.482 clause 6.3.1 item 2 gives the form by default).
+    status, _, body = request('GET', f'{IDMS}/authorize?{query}', headers={'Accept': 'application/json'})
     assert status == 200, f'authorize: {status}'
     urlencoded = {'Content-Type': 'application/x-www-form-urlencoded'}
     status, headers, _ = request(

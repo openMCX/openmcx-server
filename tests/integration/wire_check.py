@@ -17,7 +17,8 @@ start captures in the network namespace of the scenario's server (the participat
 single-server lab, or the MCData server) and returns once tcpdump listens; finish stops the capture, runs the
 verifier and prints one JSON line {"scenario": "S/wire", "passed": ..., "error": ...}; its exit status is that of the
 verifier. A scenario without a verifier, a lab with SIP over TLS (the SIP is not readable) and a split lab (the
-verifiers read a single server's capture) are skipped: finish prints "skipped" and exits 0.
+verifiers read a single server's capture; a split MCData lab has verify_mcdata_split.py only, the pre-established-split
+lab verify_pre_established_split.py at mcptt-part-1) are skipped: finish prints "skipped" and exits 0.
 
 The capture and the verifier's report are kept as integration/<scenario>-wire.pcap and -wire.json.
 """
@@ -71,7 +72,9 @@ def verifiers(scenario, flags):
     server = found[0] if found else SIGNED_SCENARIO_SERVERS.get(scenario)
     if not server:
         return found
-    return server, (found[1] if found else []) + [['verify_xml_signatures.py']]
+    # At the controlling server of split MCData servers no client authorises: the servers' own signed bodies only.
+    signatures = ['verify_xml_signatures.py'] + (['--users', '0'] if scenario == 'mcdata_split_scenario' else [])
+    return server, (found[1] if found else []) + [signatures]
 
 
 # The servers whose client requests verify_http_proxy.py requires through the proxy, per scenario (gms,cms otherwise).
@@ -106,6 +109,9 @@ def scenario_verifiers(scenario, flags):
     """The server to capture at and the scenario's own verifier command lines in a lab with flags; None when the
     scenario has no wire verifier."""
     protected = '--protected' in flags
+    # TS 24.379 clause 8 with separate servers: the session at mcptt-part-1 and the calls it relays over it.
+    if scenario == 'pre_established_scenario':
+        return ('mcptt-part-1', [['verify_pre_established_split.py']]) if '--split' in flags else None
     if scenario == 'prearranged_scenario':
         if '--mcvideo' in flags or '--admin' in flags:
             return None
@@ -118,22 +124,46 @@ def scenario_verifiers(scenario, flags):
             'mcptt-server',
             [['verify_private_call.py', '--service', MCPTT], ['verify_media_feature_tags.py', '--service', MCPTT]],
         ),
+        # TS 24.379 clause 11.1.8.2.3 step 3: the announced transfer by re-INVITE, its <replaces-header-value> and the
+        # Replaces of the transferred user's call.
+        'private_services_scenario': ('mcptt-server', [['verify_private_transfer.py', '--results', '{results}']]),
         'broadcast_call_scenario': ('mcptt-server', [['verify_broadcast_call.py', '--service', MCPTT]]),
+        # TS 33.180 clauses 7.3.4 and 7.3.5: the broadcast hierarchy calls' SRTP and SRTCP, the GMKs in GKTP NOTIFYs.
+        'protected_broadcast_scenario': ('mcptt-server', [['verify_protected.py']]),
         'chat_call_scenario': (
             'mcptt-server',
             [['verify_chat_call.py', '--service', MCPTT, '--chat-group', 'sip:operations-chat@mcx.test']],
         ),
         'adhoc_call_scenario': (
             'mcptt-server',
-            [['verify_adhoc_call.py', '--service', MCPTT] + (['--protected'] if protected else [])],
+            [
+                ['verify_adhoc_call.py', '--service', MCPTT]
+                + (['--protected'] if protected else [])
+                + (['--auto-commencement'] if '--adhoc-auto-commencement' in flags else [])
+            ],
         ),
         'multicast_scenario': ('mcptt-server', [['verify_multicast.py', '{results}']]),
+        # RFC 4961 (media.latching): where the server's packets to a client at an unreachable SDP address went.
+        'media_latching_scenario': ('mcptt-server', [['verify_media_latching.py', '{results}']]),
         'remote_group_call_scenario': (
             'mcptt-server',
             [['verify_remote_group_call.py', '--service', MCPTT, '--group', 'sip:operations@mcx.test']],
         ),
         'ambient_listening_scenario': ('mcptt-server', [['verify_ambient_listening.py', '--service', MCPTT]]),
-        'implicit_floor_scenario': ('mcptt-server', [['verify_implicit_floor.py', '--service', MCPTT]]),
+        # TS 24.379 clause 6.3.3.3: warnings 111 and 112, the SIP INFO request with the <non-acknowledged-user> list,
+        # the BYE and CANCEL of an abandoned call, and timer TNG1 between the INVITE and its answer.
+        'acknowledged_call_scenario': (
+            'mcptt-server',
+            [['verify_acknowledged_call.py', '--service', MCPTT, '--results', '{results}']],
+        ),
+        # With --grant-in-answer the server grants by "mc_granted" in the 200 (OK) (TS 24.380 clause 14.3.4).
+        'implicit_floor_scenario': (
+            'mcptt-server',
+            [
+                ['verify_implicit_floor.py', '--service', MCPTT]
+                + (['--granted'] if '--grant-in-answer' in flags else [])
+            ],
+        ),
         'xml_key_scenario': (
             'mcptt-server',
             [
@@ -145,6 +175,16 @@ def scenario_verifiers(scenario, flags):
         ),
         'reinvite_ssrc_scenario': ('mcptt-server', [['verify_reinvite_ssrc.py']]),
         'held_rekey_scenario': ('mcptt-server', [['verify_held_rekey.py']]),
+        # TS 24.379 clause 7.2.2 step 3: every service authorisation, the renewals with a new CSK included, carries
+        # the CSK, and no protected content goes out clear or unsigned.
+        'csk_renewal_scenario': (
+            'mcptt-server',
+            [
+                ['verify_xml_keys.py', '--users', '4']
+                + (['--confidentiality'] if '--xml-protection' in flags else [])
+                + (['--integrity'] if '--integrity-protection' in flags else [])
+            ],
+        ),
         'first_to_answer_emergency_scenario': (
             'mcptt-server',
             [['verify_first_to_answer_emergency.py', '--service', MCPTT, '--emergency-priority', 'mcpttp.15']],
@@ -165,6 +205,55 @@ def scenario_verifiers(scenario, flags):
         ),
         'functional_alias_scenario': ('mcptt-server', [['verify_functional_alias.py', '--service', MCPTT]]),
         'regroup_scenario': ('mcptt-server', [['verify_regroup.py', '--service', MCPTT]]),
+        # TS 24.380 clause 6.3.4.8: 'G: Initialising' of the call on the temporary group of TG-05.
+        'temporary_group_scenario': (
+            'mcptt-server',
+            [['verify_temporary_group_floor.py', '--service', MCPTT, '--group', 'sip:operations-temp-1@mcx.test']],
+        ),
+        # TS 24.379 clauses 10.1.1.4.1.2 and 6.3.4.1.3, TS 24.380 clause 6.5: the INVITEs to the non-controlling
+        # function of south, its SIP INFO floor request and the Track Info of the relayed floor control.
+        'temporary_group_merge_scenario': (
+            'mcptt-server',
+            [
+                [
+                    'verify_temporary_group_merge.py',
+                    '--service',
+                    MCPTT,
+                    '--south',
+                    'sip:operations-south@mcx.test',
+                    '--new',
+                    'sip:operations-temp-new@mcx.test',
+                    '--merge',
+                    'sip:operations-temp-merge@mcx.test',
+                    '--carol',
+                    'sip:client-c.mcptt@mcx.test',
+                    '--south-members',
+                    'sip:client-c.mcptt@mcx.test,sip:client-d.mcptt@mcx.test',
+                ]
+            ],
+        ),
+        # TS 24.281 clauses 9.2.1.4.1.2 and 6.3.4.1.3, TS 24.581 clause 6.5: the INVITEs to the non-controlling MCVideo
+        # function of south, its SIP INFO transmission request and the Track Info of the relayed transmission control.
+        'mcvideo_temporary_group_merge_scenario': (
+            'mcvideo-server',
+            [
+                [
+                    'verify_mcvideo_temporary_group_merge.py',
+                    '--service',
+                    MCVIDEO,
+                    '--south',
+                    'sip:operations-south@mcx.test',
+                    '--new',
+                    'sip:operations-temp-new@mcx.test',
+                    '--merge',
+                    'sip:operations-temp-merge@mcx.test',
+                    '--carol',
+                    'sip:client-c.mcvideo@mcx.test',
+                    '--south-members',
+                    'sip:client-c.mcvideo@mcx.test,sip:client-d.mcvideo@mcx.test',
+                ]
+            ],
+        ),
         'location_scenario': ('mcptt-server', [['verify_location.py', '--service', MCPTT]]),
         'protected_private_scenario': ('mcptt-server', [['verify_protected_private.py']]),
         'register_authorisation_scenario': (
@@ -177,7 +266,19 @@ def scenario_verifiers(scenario, flags):
         ),
         'mcdata_location_scenario': (
             'mcdata-server',
-            [['verify_location.py', '--service', MCDATA, '--mcdata'] + (['--protected'] if protected else [])],
+            [
+                ['verify_location.py', '--service', MCDATA, '--mcdata'] + (['--protected'] if protected else []),
+                # TS 24.545 clauses 6.2.6.1.1 and 6.2.7: the MCData server's location subscription at the SLM-S over
+                # SIP, the MCPTT server being the SIP front of the location management server.
+                ['verify_seal_subscription.py', '--service', MCPTT, '--server', MCDATA, '--notifications', '2'],
+            ],
+        ),
+        # TS 24.484 clauses 6.3.13.2.3 and 6.3.13.3.2.4: the MCVideo and MCData servers' subscriptions to their service
+        # configuration documents at the MCPTT server, the SIP front of the CMS; each document changed once.
+        'service_config_scenario': (
+            'mcptt-server',
+            [['verify_service_config_subscription.py', '--service', MCPTT, '--server', MCVIDEO, '--server', MCDATA,
+              '--changes', '1']],
         ),
         'mcdata_sds_scenario': (
             'mcdata-server',
@@ -194,7 +295,21 @@ def scenario_verifiers(scenario, flags):
             [['verify_mcdata_pre_established.py', '--service', MCDATA]],
         ),
         'mcdata_protected_scenario': ('mcdata-server', [['verify_mcdata_protected.py', '--results', '{results}']]),
+        # TS 24.282 clauses 8.3.2.6, 9.2.2.3.1 and 9.2.2.4.1.1: the requests between split MCData servers, at the
+        # controlling one.
+        'mcdata_split_scenario': (
+            'mcdata-server',
+            [
+                ['verify_mcdata_split.py', '--service', MCDATA]
+                + (['--protected'] if protected else [])
+                + (['--adhoc-security', 'sip:adhoc-security@mcx.test'] if '--mcdata-adhoc-security' in flags else [])
+            ],
+        ),
     }
+    # TS 24.282 clause 8.3.2: the affiliation of other MCData users (the MCPTT part of the scenario runs in a split
+    # lab, which is not captured).
+    if scenario == 'affiliation_other_scenario' and '--mcdata' in flags and not protected:
+        return 'mcdata-server', [['verify_mcdata_affiliation_other.py', '--service', MCDATA, '--results', '{results}']]
     # The MCVideo scenarios: verify_mcvideo.py checks what the MCVideo server sends in each, and that the scenario
     # produced the signalling it is about.
     expected = {
@@ -230,7 +345,10 @@ def applicable(args, cli):
     found = verifiers(args.scenario, args.lab_flags.split())
     if not found:
         return None, 'no wire verifier'
-    if '--split' in args.lab_flags.split():
+    if '--split' in args.lab_flags.split() and args.scenario != 'pre_established_scenario':
+        return None, 'split lab'
+    # A split MCData lab is checked at its controlling server by its own verifier only.
+    if '--split-mcdata' in args.lab_flags.split() and args.scenario != 'mcdata_split_scenario':
         return None, 'split lab'
     # The MCData verifiers decode the clause 15 binary bodies, which protected signalling encrypts (TS 33.180 clause
     # 9.5); a protected lab is checked by verify_mcdata_protected.py and verify_location.py --protected instead.
@@ -280,7 +398,7 @@ def start(args, cli):
     with open(pcap, 'wb') as out, open(log, 'wb') as err:
         subprocess.Popen(
             ['docker', 'run', '--rm', '--name', name, '--network', f'container:{server}', '--cap-drop', 'ALL']
-            + ['--cap-add', 'NET_RAW', 'openmcx-dev:0.5', 'tcpdump', '-Z', 'root', '-i', 'eth0', '-U']
+            + ['--cap-add', 'NET_RAW', 'openmcx-dev:0.6', 'tcpdump', '-Z', 'root', '-i', 'eth0', '-U']
             + ['--immediate-mode', '-s', '0', '-w', '-', 'tcp or (udp and not port 53)'],
             stdout=out,
             stderr=err,

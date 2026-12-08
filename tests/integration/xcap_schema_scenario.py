@@ -49,7 +49,10 @@ query = urllib.parse.urlencode({"response_type": "code", "client_id": oauth["cli
     "scope": "openid 3gpp:mc:ptt_service 3gpp:mc:ptt_config_management_service 3gpp:mc:ptt_group_management_service",
     "state": state, "nonce": secrets.token_hex(8), "code_challenge": challenge,
     "acr_values": "3gpp:acr:password", "code_challenge_method": "S256"})
-request_id = json.loads(call("GET", oauth["issuer"] + "/authorize?" + query)[4])["request_id"]
+# Accept: application/json asks for the IdMS's request ID, not its sign-in form (TS 24.482 clause 6.3.1 item 2 gives the form by default).
+request_id = json.loads(call("GET", oauth["issuer"] + "/authorize?" + query, headers={"Accept": "application/json"})[4])[
+    "request_id"
+]
 form = {"Content-Type": "application/x-www-form-urlencoded"}
 location = call("POST", oauth["issuer"] + "/login", urllib.parse.urlencode({"request_id": request_id,
     "username": oauth["username"], "password": oauth["password"]}), form)[2]

@@ -99,6 +99,7 @@ group document subscription in the `group-management-mcdata` lab of the regressi
 ```bash
 tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =group-management
 tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =group-management-mcdata
+tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =service-config
 ```
 
 `--group-management` gives these rights:
@@ -144,6 +145,27 @@ The Go test `TestCMSProfileUpdateByAdministrator` covers the refusals (another u
 document that is not a user profile), the new entity tag, and the update surviving a restart of the CMS. The MCPTT
 server backs off from a common service that does not answer for 10 s, so the document subscriptions do not stall it
 while that service restarts. CFG-03 and CFG-04 revoke a right by setting its `<cp:actions>` element to false.
+
+### Service configuration (SC-01 to SC-05)
+
+The `service-config` lab (`--private-call --mcdata --mcvideo --group-management`) runs `service_config_scenario.py`:
+the servers follow their service configuration documents (TS 24.484 V19.6.0 §6.3.13.2.3, §6.3.3.2.3) while client-a,
+the administrator, replaces them (§6.3.4.3).
+
+| ID | What is checked |
+|---|---|
+| SC-01 | The MCPTT, MCVideo and MCData servers read their documents; the MCVideo and MCData servers hold a subscription at the CMS PSI (the MCPTT PSI), which the MCPTT server accepted (§6.3.13.3.2.4) |
+| SC-02 | client-a replaces the three documents with XCAP PUT (200): another `<normal-resource-priority>`, and for MCVideo `<allow-transmission-control-protection>` turned over |
+| SC-03 | The MCVideo and MCData servers are notified (an `xcap-diff` NOTIFY naming their document), and the three running servers apply the new documents |
+| SC-04 | Each server's `service_config_changed` event carries the new normal Resource-Priority value; the MCVideo server's the new transmission control protection |
+| SC-05 | The original documents are put back and applied again |
+
+Over clear SIP, `verify_service_config_subscription.py` checks the capture at the MCPTT server: for the MCVideo and
+MCData servers, an initial SUBSCRIBE to `sip:mcptt@mcx.test;auid=org.3gpp.<service>.service-config` with the server's
+PSI asserted, the MCPTT ICSI in P-Asserted-Service and in the Contact's g.3gpp.icsi-ref (§6.3.13.2.3), answered 200,
+and NOTIFYs naming the document with two entity tags (the full state and the change), answered 200. The Go tests
+`TestServiceConfigurationReplaced` and `TestServiceConfigurationDocuments` cover the replacement's refusals,
+persistence and the servers' retrieval; `tests/test_service_config_client.cpp` the values the servers read.
 
 ### Schema validation
 

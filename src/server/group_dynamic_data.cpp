@@ -360,8 +360,8 @@ SipResponse McServer::relay_gdd_subscribe(const SipMessage &message, const User 
 // other signalling elements of the request; its final response, NOTIFYs and their responses are relayed (gdd_relays_).
 SipResponse McServer::relay_presence_subscribe(const SipMessage &message, const std::string &originator,
                                                const std::string &target, const std::string &owner,
-                                               std::optional<std::uint64_t> default_expires,
-                                               const char *relayed_event) {
+                                               std::optional<std::uint64_t> default_expires, const char *relayed_event,
+                                               const std::map<std::string, std::string> &service) {
   SipResponse response;
   auto expires_value = expires_of(message);
   const auto default_value = default_expires ? std::to_string(*default_expires) : std::string{};
@@ -381,6 +381,7 @@ SipResponse McServer::relay_presence_subscribe(const SipMessage &message, const 
   McpttInfo info;
   info.request_uri = target;
   info.calling_user = originator;
+  info.service = service;
   std::vector<BodyPart> parts{{svc_.info_mime, service_info_xml_(info)}};
   for (const auto &part : parts_of(message))
     if (part.content_type != svc_.info_mime) parts.push_back(part);

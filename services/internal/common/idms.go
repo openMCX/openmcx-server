@@ -200,9 +200,13 @@ func (svc *service) issuerPath() string {
 }
 
 // ------------------------------------------------------------------------------
-// Helper: wantsHTML: the request comes from a browser navigation or a client that reads the HTML form.
+// Helper: wantsHTML: TS 24.482 clause 6.3.1 item 2, the Authentication Request is answered with "HTTP 200 (OK) ...
+// including form data to prompt the MC user for their username and password": the HTML form, unless the request
+// asks for JSON and not HTML (the OpenMCX request ID of POST {issuer}/login, for scripts and tests), so that a client
+// sending no Accept or "*/*" gets the form.
 func wantsHTML(request *http.Request) bool {
-	return strings.Contains(request.Header.Get("Accept"), "text/html")
+	accept := strings.ToLower(request.Header.Get("Accept"))
+	return strings.Contains(accept, "text/html") || !strings.Contains(accept, "application/json")
 }
 
 // ------------------------------------------------------------------------------

@@ -3,8 +3,7 @@
 //
 
 // The decisions of the MCData server features of TS 24.282 step 6 package D (src/mcdata/server_features.hpp): the user
-// profile rights they read, the answers to the subscription to another user's affiliation status and to the
-// negotiated-mode affiliation request, the deferred list, the ad hoc group emergency alert's recipients and the regroup
+// profile rights they read, the deferred list, the ad hoc group emergency alert's recipients and the regroup
 // creation's answer.
 //
 // Specifications: TS 24.282 V19.7.0 (Rel-19), TS 24.484 V19.6.0 (Rel-19).
@@ -29,12 +28,6 @@ static void RightsFromTheRecord() {
   assert(!profile_right(Json{{"regroup", true}, {"mcdata", {{"regroup", false}}}}, "regroup"));
   assert(profile_right(Json{{"regroup", false}, {"mcdata", {{"regroup", true}}}}, "regroup"));
   assert(may_regroup(Json{{"regroup", true}}));
-  assert(may_affiliate_others(Json{{"affiliate_others", true}}));
-  assert(!may_affiliate_others(Json{{"request_affiliated_groups", true}}));
-  // clause 8.3.2.4 step 4: either right lets the user learn another user's affiliation status
-  assert(may_watch_affiliation(Json{{"request_affiliated_groups", true}}));
-  assert(may_watch_affiliation(Json{{"affiliate_others", true}}));
-  assert(!may_watch_affiliation(Json{{"regroup", true}}));
 }
 
 //------------------------------------------------------------------------------
@@ -47,20 +40,6 @@ static void AdhocAlertRights() {
   assert(!may_activate_adhoc_alert(Json{{"adhoc_call", {{"alert", true}}}, {"mcdata", {{"adhoc_alert", false}}}}));
   assert(may_cancel_adhoc_alert(Json{{"mcdata", {{"adhoc_alert_cancel", true}}}}));
   assert(!may_activate_adhoc_alert(Json{{"adhoc_call", true}}));
-}
-
-//------------------------------------------------------------------------------
-// TS 24.282 clause 8.3.2.4 steps 1 to 5 and clause 8.3.2.8 steps 1 to 3.
-static void AffiliationAnswers() {
-  assert(affiliation_watch_status("a", "a", true, false) == 200); // the user's own status needs no right
-  assert(affiliation_watch_status("b", "a", false, true) == 404);
-  assert(affiliation_watch_status("b", "a", true, false) == 403);
-  assert(affiliation_watch_status("b", "a", true, true) == 200);
-  assert(negotiated_affiliation_status("", "a", true, true) == 403);
-  assert(negotiated_affiliation_status("b", "a", true, false) == 403);
-  assert(negotiated_affiliation_status("b", "a", false, false) == 403); // step 3 before the target is looked for
-  assert(negotiated_affiliation_status("b", "a", false, true) == 404);
-  assert(negotiated_affiliation_status("b", "a", true, true) == 0);
 }
 
 //------------------------------------------------------------------------------
@@ -153,7 +132,6 @@ static void AdhocModificationPlan() {
 int main() {
   RightsFromTheRecord();
   AdhocAlertRights();
-  AffiliationAnswers();
   DeferredList();
   AdhocAlertRecipients();
   RegroupCreation();

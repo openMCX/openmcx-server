@@ -19,7 +19,10 @@ With protected floor control (--protected), the scenario checks that
   - RS-04 the same with the server's own SSRC offered (a colliding SSRC);
   - RS-05 in a protected private call, a hold and a resume re-INVITE (RFC 5359 section 2.1) are answered 200 and floor
     control goes on;
-  - RS-06 a hold re-INVITE with a new floor SSRC is answered 488 and the call goes on unchanged, also floor control.
+  - RS-06 in another protected private call, a hold re-INVITE with a new floor SSRC is answered 488 and the call goes
+    on unchanged, also floor control.
+Each private call is its own, well inside the lab's private call timer (maximum_duration_ms, 30 s, TS 24.379 clause
+6.3.8.1), which would otherwise end a call kept through both steps.
 The wire verifier (verify_reinvite_ssrc.py) checks the ACK of each 488, that no BYE ends the dialog while it is
 checked, and that the floor control SRTCP keeps its SSRCs and its index in both directions.
 
@@ -242,8 +245,18 @@ def main():
         refresh('client-a', 'resume', 200, 'RS-05 resume')
         unchanged(pair, private, 'RS-05')
         floor_works('client-a', ['client-b'], 'RS-05 resumed', 'bravo.wav')
+        command('client-a', 'hangup')
+        wait('RS-05 private call released', idle, 30)
 
-        # RS-06 a hold with a new floor SSRC.
+        # RS-06 a hold with a new floor SSRC, in a private call of its own.
+        command('client-a', f"private {ids['client-b']} auto")
+        wait('RS-06 protected private call', in_call(pair))
+        wait(
+            'RS-06 floor SSRCs negotiated at client-a',
+            lambda: media('client-a')['floor_ssrc'] and media('client-a')['remote_floor_ssrc'],
+        )
+        private = {role: media(role) for role in pair}
+        observations['private_call_hold_refused'] = private
         refresh('client-a', 'hold floor-ssrc changed', 488, 'RS-06')
         unchanged(pair, private, 'RS-06')
         floor_works('client-a', ['client-b'], 'RS-06')

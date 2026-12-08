@@ -8,7 +8,7 @@ procedure working in the lab, not complete conformance to the specification.
 
 ## One MCData server beside the MCPTT server
 
-`mcdata-server` (`openmcx-mcdata-server`) is a separate container and SIP application server with its own public service identity (`sip:mcdata@DOMAIN`). It combines the participating and controlling MCData functions. The MCData client is a module of `mcx-client` and shares the UE's single SIP registration with the MCPTT client (TS 24.282 §7.1). The MCData labs of the regression (`smoke-mcdata`, `mcdata`, `mcdata-ipconn`, `mcdata-protected`, …; `tools/regress.py --list`) are **test fixtures only**: they run the same binaries as the MCPTT labs and differ in generated configuration (`--mcdata`). Architecture: [reference points](../docs/architecture/mcdata-reference-points.md), [standards and acceptance](../docs/architecture/mcdata-standards-and-acceptance.md).
+`mcdata-server` (`openmcx-mcdata-server`) is a separate container and SIP application server with its own public service identity (`sip:mcdata@DOMAIN`). It combines the participating and controlling MCData functions; the lab `mcdata-split` (`--split-mcdata`) runs them apart instead, `mcdata-server` controlling and `mcdata-part-1` (client-a, client-c) and `mcdata-part-2` (client-b, client-d) participating (`tests/integration/mcdata_split_scenario.py`, SP-01 to SP-13, with the media plane, release and status scenarios; `verify_mcdata_split.py` over TCP); `mcdata-split-protected` runs it with protected MCData and the protection between the servers under their SPKs (`verify_mcdata_split.py --protected`). The MCData client is a module of `mcx-client` and shares the UE's single SIP registration with the MCPTT client (TS 24.282 §7.1). The MCData labs of the regression (`smoke-mcdata`, `mcdata`, `mcdata-ipconn`, `mcdata-protected`, …; `tools/regress.py --list`) are **test fixtures only**: they run the same binaries as the MCPTT labs and differ in generated configuration (`--mcdata`). Architecture: [reference points](../docs/architecture/mcdata-reference-points.md), [standards and acceptance](../docs/architecture/mcdata-standards-and-acceptance.md).
 
 ## MCData services
 
@@ -41,7 +41,7 @@ Short data messages sent in SIP MESSAGE requests through `mcdata-server`, one-to
 | [Standalone SDS tests and call flow](mcdata/MCDATA_SDS_TEST.md) | Service authorisation, affiliation, one-to-one and group SDS, disposition notifications, threading, application IDs, priority and the SDS rejections. Holds the shared four-client fixture, the client status fields and the coverage gaps |
 | [Ad hoc group SDS tests](mcdata/MCDATA_ADHOC_SDS_TEST.md) | Participant lists, criteria and follow-ups to a generated ad hoc group, with the ad hoc authorisation and participation checks |
 | [Functional alias tests](mcdata/MCDATA_FUNCTIONAL_ALIAS_TEST.md) | Activation, limit and take-over, SDS to an alias with the 300 redirect, aliases in ad hoc lists, presentation of the sender's alias |
-| [Affiliation status tests](mcdata/MCDATA_AFFILIATION_TEST.md) | Subscription, NOTIFY of every change with the echoed p-id, fetch and de-subscription, and implicit affiliation to configured groups |
+| [Affiliation status tests](mcdata/MCDATA_AFFILIATION_TEST.md) | Subscription, NOTIFY of every change with the echoed p-id, fetch and de-subscription, implicit affiliation to configured groups, and the affiliation of other users (mandatory and negotiated mode) |
 | [Disposition handling tests](mcdata/MCDATA_DISPOSITION_TEST.md) | UNDELIVERED storage and re-delivery with timer TDP1, and aggregation of a group's notifications with timer TDC1 |
 | [Group emergency alert tests](mcdata/MCDATA_EMERGENCY_ALERT_TEST.md) | Alerts with location, notification of the members, receipts, late alerts and cancellation, with their call flow |
 | [Message store tests](mcdata/MCDATA_MESSAGE_STORE_TEST.md) | Storage control, deposits, the message store client operations, notifications through the notification server, and upload by reference |
@@ -55,6 +55,7 @@ Short data messages sent in SIP MESSAGE requests through `mcdata-server`, one-to
 | AD-01–AD-07 | [Ad hoc group SDS](mcdata/MCDATA_ADHOC_SDS_TEST.md): participant lists, criteria, follow-ups and the ad hoc rejections |
 | FA-01–FA-06 | [Functional aliases](mcdata/MCDATA_FUNCTIONAL_ALIAS_TEST.md): activation, take-over, SDS to an alias and its presentation |
 | AF-01–AF-05 | [Affiliation status](mcdata/MCDATA_AFFILIATION_TEST.md): subscription and NOTIFY, fetch, de-subscription, p-id echo and implicit affiliation |
+| MD-01–MD-06 | [Affiliation of other users](mcdata/MCDATA_AFFILIATION_TEST.md): another user's status, mandatory and negotiated mode, the 403, 404 and 412 refusals (lab `affiliation-other-mcdata`) |
 | RD-01–RD-03, AG-01–AG-02 | [Disposition handling](mcdata/MCDATA_DISPOSITION_TEST.md): re-delivery of undelivered SDS with TDP1, and aggregation with TDC1 |
 | EA-01–EA-06 | [Group emergency alerts](mcdata/MCDATA_EMERGENCY_ALERT_TEST.md): alert, receipts, late alert, cancellation and the alert rejections |
 | SD-14 | SIP wire checks (64) with clause 15 bodies decoded independently of the C++ codec |

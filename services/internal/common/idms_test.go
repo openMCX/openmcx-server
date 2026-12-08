@@ -94,7 +94,7 @@ func beginAuthorization(test *testing.T, handler http.Handler, state string) (re
 		"code_challenge": {challenge}, "code_challenge_method": {"S256"},
 	}
 	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/authorize?"+query.Encode(), nil))
+	handler.ServeHTTP(rr, jsonAuthorize("/authorize?"+query.Encode()))
 	if rr.Code != http.StatusOK {
 		test.Fatalf("authorize status=%d body=%s", rr.Code, rr.Body.String())
 	}
@@ -279,7 +279,7 @@ func TestTokenRejectsVerifierOutsidePKCELength(test *testing.T) {
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])}, "code_challenge_method": {"S256"},
 	}
 	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/authorize?"+query.Encode(), nil))
+	handler.ServeHTTP(rr, jsonAuthorize("/authorize?"+query.Encode()))
 	if rr.Code != http.StatusOK {
 		test.Fatalf("authorize status=%d body=%s", rr.Code, rr.Body.String())
 	}
@@ -428,6 +428,42 @@ func TestAuthorizationStateBoundedAndExpired(test *testing.T) {
 }
 
 // ------------------------------------------------------------------------------
+// Helper: an Authentication Request by GET that asks for the OpenMCX request ID (JSON) instead of the form.
+func jsonAuthorize(target string) *http.Request {
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	request.Header.Set("Accept", "application/json")
+	return request
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.482 clause 6.3.1 item 2: the Authentication Request is answered with the form "to prompt the MC user for
+// their username and password", also without Accept or with "*/*"; JSON only when asked for without HTML.
+func TestAuthorizationFormByDefault(test *testing.T) {
+	handler := newTestHandler(test, RoleIDMS, testConfig(), testKey(test))
+	digest := sha256.Sum256([]byte("correct-horse-battery-staple-verifier-1234567890"))
+	for accept, html := range map[string]bool{
+		"": true, "*/*": true, "text/html": true, "text/html, application/json;q=0.5": true,
+		"application/json": false, "application/json, */*;q=0.1": false,
+	} {
+		query := url.Values{
+			"response_type": {"code"}, "client_id": {"mcx-client"}, "redirect_uri": {"http://127.0.0.1:19000/callback"},
+			"scope": {"openid"}, "state": {"s"}, "nonce": {"n"}, "acr_values": {"3gpp:acr:password"},
+			"code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])}, "code_challenge_method": {"S256"},
+		}
+		request := httptest.NewRequest(http.MethodGet, "/authorize?"+query.Encode(), nil)
+		if accept != "" {
+			request.Header.Set("Accept", accept)
+		}
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, request)
+		gotHTML := strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html")
+		if rr.Code != http.StatusOK || gotHTML != html {
+			test.Fatalf("Accept %q: status %d, %s: %s", accept, rr.Code, rr.Header().Get("Content-Type"), rr.Body.String())
+		}
+	}
+}
+
+// ------------------------------------------------------------------------------
 // Helper: the HTML form of an Authentication Request by GET or POST from a client accepting text/html; returns
 // the page.
 func signInFormPage(test *testing.T, handler http.Handler, method string, state string) string {
@@ -539,7 +575,7 @@ func TestTable_B_4_2_2_1_AcrValuesWithoutNonce(test *testing.T) {
 			"redirect_uri": {redirectURI}, "state": {"abc123"}, "acr_values": {acr},
 			"code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])}, "code_challenge_method": {"S256"}}
 		rr := httptest.NewRecorder()
-		handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/authorize?"+query.Encode(), nil))
+		handler.ServeHTTP(rr, jsonAuthorize("/authorize?"+query.Encode()))
 		if rr.Code != http.StatusOK {
 			test.Fatalf("acr_values %q: authorize status=%d body=%s", acr, rr.Code, rr.Body.String())
 		}

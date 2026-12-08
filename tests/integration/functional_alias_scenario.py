@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # ------------------------------------------------------------------------------
 def main():
-    """Run the functional alias checks FA-01 to FA-17 and write integration/functional-alias-results.json."""
+    """Run the functional alias checks FA-01 to FA-19 and write integration/functional-alias-results.json."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compose', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
@@ -443,6 +443,122 @@ def main():
         wait(
             'FA-15 an alias listed again keeps its activation order',
             lambda: active_aliases().get(patrol_car) == [ids['client-d'], ids['client-c']],
+        )
+
+        # FA-18 the functional alias call policy (TS 24.379 clauses 11.1.1.3.1.1 step 13 and 11.1.1.3.2 step 10),
+        # checked at the caller's server: duty-officer may call patrol-car-12 only (<ListOfAllowedFAsToCall>), and
+        # patrol-car-12 may be called from duty-officer only (<ListOfAllowedFAsToBeCalledFrom>); incident-commander
+        # has no list. client-b (whose <PrivateCall> list lets it reach client-d) calls with duty-officer, client-a
+        # with incident-commander.
+        command('client-b', f'fa activate {duty_officer}')
+        command('client-a', f'fa activate {incident_commander}')
+        wait(
+            'FA-18 client-b holds duty-officer and client-a incident-commander',
+            lambda: (
+                active_aliases().get(duty_officer) == [ids['client-b']]
+                and active_aliases().get(incident_commander) == [ids['client-a']]
+            ),
+        )
+        command('client-b', f'fa use {duty_officer}')
+        command('client-b', f'private-fa {patrol_car} auto')
+        wait(
+            'FA-18 a call allowed by both lists (duty-officer to patrol-car-12) goes on',
+            lambda: (
+                private_active('client-b', 'client-d')
+                and status('client-d').get('calling_functional_alias') == duty_officer
+                and status('client-d').get('called_functional_alias') == patrol_car
+            ),
+            20,
+        )
+        command('client-b', 'hangup')
+        wait('FA-18 released', idle)
+        command('client-b', f'private-fa {incident_commander} auto')
+        wait(
+            "FA-18 a called alias outside the calling alias's <ListOfAllowedFAsToCall>: 403 with warning 171",
+            rejected('client-b', 403, '171 functional alias not allowed to call this particular functional alias'),
+        )
+        command('client-a', f'fa use {incident_commander}')
+        command('client-a', f'private-fa {patrol_car} auto')
+        wait(
+            "FA-18 a calling alias outside the called alias's <ListOfAllowedFAsToBeCalledFrom>: 403 with warning 172",
+            rejected('client-a', 403, '172 functional alias not allowed to be called from this functional alias'),
+        )
+        # incident-commander has no list: its call to itself goes on to the resolution, which finds no other user.
+        command('client-a', f'private-fa {incident_commander} auto')
+        wait(
+            'FA-18 aliases without lists restrict nothing: the call reaches the resolution (403 with warning 145)',
+            rejected('client-a', 403, '145 unable to determine called party'),
+        )
+        command('client-a', f'first-to-answer-fa {patrol_car}')
+        wait(
+            'FA-18 a first-to-answer call outside <ListOfAllowedFAsToBeCalledFrom>: 403 with warning 172, nobody rings',
+            lambda: (
+                rejected('client-a', 403, '172 functional alias not allowed to be called from this functional alias')()
+                and idle()
+            ),
+        )
+        for role, alias in [('client-a', incident_commander), ('client-b', duty_officer)]:
+            command(role, 'fa use none')
+            command(role, f'fa deactivate {alias}')
+        wait(
+            'FA-18 both aliases given up',
+            lambda: duty_officer not in active_aliases() and incident_commander not in active_aliases(),
+        )
+
+        # FA-19 the subscription to the users of an alias (TS 24.379 clause 9A.2.1.3 step 2a): client-b, which may
+        # activate duty-officer and has <allow-query-functional-alias-other-user> (clause 9A.2.2.2.10 step 1),
+        # follows it and is notified of each change (clause 9A.2.2.3.5); on split servers its serving server passes
+        # the SUBSCRIBE on to mcptt-server, which owns the aliases (clause 9A.2.2.2.10), and relays the NOTIFYs.
+        # client-c has the right but may not activate duty-officer (local policy of clause 9A.2.2.3.4 step 5);
+        # client-d may activate patrol-car-12 but lacks the right.
+
+        # ------------------------------------------------------------------------------
+        def follow_result(role, alias, code):
+            """A predicate: the role's last subscription to the users of the alias was answered with the code."""
+            return lambda: status(role).get('alias_follow_result') == {'alias': alias, 'status': code}
+
+        # ------------------------------------------------------------------------------
+        def alias_users(role, alias):
+            """The users of the alias as the role's last per-functional alias NOTIFY listed them, or None."""
+            return (status(role).get('alias_users') or {}).get(alias)
+
+        command('client-b', f'fa follow {duty_officer}')
+        wait(
+            'FA-19 client-b\'s subscription to the users of duty-officer is accepted (200)',
+            follow_result('client-b', duty_officer, 200),
+        )
+        wait(
+            'FA-19 the first NOTIFY lists no user of duty-officer', lambda: alias_users('client-b', duty_officer) == []
+        )
+        command('client-a', f'fa activate {duty_officer}')
+        wait(
+            'FA-19 client-a activates duty-officer and client-b is notified of it',
+            lambda: alias_users('client-b', duty_officer) == [ids['client-a']],
+        )
+        command('client-a', f'fa deactivate {duty_officer}')
+        wait(
+            'FA-19 client-a gives duty-officer up and client-b is notified that nobody holds it',
+            lambda: duty_officer not in active_aliases() and alias_users('client-b', duty_officer) == [],
+        )
+        command('client-b', f'fa unfollow {duty_officer}')
+        wait('FA-19 client-b ends the subscription (200)', follow_result('client-b', duty_officer, 200))
+        command('client-c', f'fa follow {duty_officer}')
+        wait(
+            'FA-19 client-c, not among the users of duty-officer, is refused with 403',
+            follow_result('client-c', duty_officer, 403),
+        )
+        command('client-d', f'fa follow {patrol_car}')
+        wait(
+            'FA-19 client-d, without <allow-query-functional-alias-other-user>, is refused with 403',
+            follow_result('client-d', patrol_car, 403),
+        )
+        command('client-c', f'fa follow {patrol_car} fetch')
+        wait(
+            'FA-19 client-c fetches the users of patrol-car-12 once (Expires 0)',
+            lambda: (
+                follow_result('client-c', patrol_car, 200)()
+                and sorted(alias_users('client-c', patrol_car) or []) == sorted([ids['client-d'], ids['client-c']])
+            ),
         )
 
         # FA-16 and FA-17: TS 24.379 clause 9.2.2.3.3 step 10 a0, a de-affiliation refused while the group document

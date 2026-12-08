@@ -404,7 +404,8 @@ def main():
         def http(method, url, data=None):
             """An HTTPS request trusting the configured CA: the status and body, also for an HTTP error."""
             encoded = urllib.parse.urlencode(data).encode() if data else None
-            request = urllib.request.Request(url, data=encoded, method=method)
+            # Accept: application/json: the IdMS's request ID, not its sign-in form (TS 24.482 clause 6.3.1 item 2).
+            request = urllib.request.Request(url, data=encoded, method=method, headers={"Accept": "application/json"})
             try:
                 with urllib.request.urlopen(request, context=context, timeout=10) as response:
                     return response.status, response.read()

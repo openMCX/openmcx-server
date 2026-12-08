@@ -135,6 +135,10 @@ ReplacesValue parse_replaces(std::string_view value);
 // to-tag"; the RFC 3891 form "callid;to-tag=...;from-tag=..." is accepted as well. The to-tag is the target's (the
 // recipient of the INVITE with Replaces, RFC 3891 section 3). Throws when the value is neither.
 ReplacesValue parse_replaces_header_value(std::string_view value);
+//------------------------------------------------------------------------------
+// TS 24.379 annex F.1.3 ad): the <replaces-header-value> of a dialog, "callid;from-tag;to-tag", the to-tag the one of
+// the recipient of the INVITE with Replaces (as parse_replaces_header_value reads it).
+std::string replaces_header_value(const ReplacesValue &replaces);
 
 //------------------------------------------------------------------------------
 // RFC 3891 section 3: the Replaces of an INVITE naming one of the sender's own dialogs with the recipient: the

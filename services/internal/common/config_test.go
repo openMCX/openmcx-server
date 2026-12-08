@@ -47,6 +47,49 @@ func TestLoadConfigRequiresExplicitFalseSecurityPolicy(test *testing.T) {
 }
 
 // ------------------------------------------------------------------------------
+// A site file with the forwarding keys the profile settings replaced (TS 24.484 clause 8.3.2.7) is refused, naming
+// the user, the key and its replacement, instead of the keys being ignored.
+func TestLoadConfigRefusesRemovedForwardingKeys(test *testing.T) {
+	cfg := testConfig()
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		test.Fatal(err)
+	}
+	var site map[string]any
+	if err := json.Unmarshal(raw, &site); err != nil {
+		test.Fatal(err)
+	}
+	user := site["users"].([]any)[0].(map[string]any)
+	path := filepath.Join(test.TempDir(), "config.json")
+	for _, key := range []string{"forward_immediate", "forward_no_answer"} {
+		user["private_call"] = map[string]any{key: user["mcptt_id"]}
+		raw, err := json.Marshal(site)
+		if err != nil {
+			test.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			test.Fatal(err)
+		}
+		_, err = LoadConfig(path)
+		if err == nil || !strings.Contains(err.Error(), "private_call."+key+" is no longer read") ||
+			!strings.Contains(err.Error(), "forwarding_target") || !strings.Contains(err.Error(), user["mcptt_id"].(string)) {
+			test.Fatalf("%s: error=%v", key, err)
+		}
+	}
+	delete(user, "private_call")
+	raw, err = json.Marshal(site)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		test.Fatal(err)
+	}
+	if _, err := LoadConfig(path); err != nil {
+		test.Fatalf("without the keys: %v", err)
+	}
+}
+
+// ------------------------------------------------------------------------------
 // The signing key and the verification key load from their PEM files; the verification loader refuses private
 // key material.
 func TestKeyLoadersSeparateSigningAndVerificationMaterial(test *testing.T) {

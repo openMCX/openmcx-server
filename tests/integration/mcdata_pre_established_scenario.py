@@ -535,13 +535,17 @@ def main():
         wait('MDPE-07 client-a has no session', lambda: status('client-a').get('mcdata_pre_session') is None)
         wait('MDPE-07 the participating function releases it', lambda: not server_pre('client-a'))
         refers = server_count('mcdata_pre_refer', user_id=ids['client-a'])
+        previous = media('client-a').get('message_id')
         text = f'demand-{secrets.token_hex(3)}'
         command('client-a', f'sds-media {ids["client-c"]} {text}')
         wait('MDPE-07 without a session the SDS reaches client-c on demand', lambda: received('client-c', text))
-        check(
+        # client-a's result of the on-demand SDS can follow client-c's receipt; a REFER sent stays counted.
+        wait(
             'MDPE-07 and no REFER was sent',
-            server_count('mcdata_pre_refer', user_id=ids['client-a']) == refers
+            lambda: server_count('mcdata_pre_refer', user_id=ids['client-a']) == refers
+            and media('client-a').get('message_id') not in (None, previous)
             and media('client-a').get('pre_established') is not True,
+            timeout=10,
         )
 
         # MDPE-08 the participating function's release.

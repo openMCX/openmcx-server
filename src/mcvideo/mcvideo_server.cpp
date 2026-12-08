@@ -54,8 +54,11 @@ bool McvideoServer::initial_service_state(const std::shared_ptr<Leg> &leg, const
   }
   const auto owner = session->arbitrator->owner();
   leg->implicit_floor = false; // the answer's part of the implicit request (accept_implicit_floor_request) is done
-  // Granted before the SIP 200 (OK) (lab-only tc-early, early_grant): already told.
-  if (owner == leg->user) return true;
+  // The leg was sent the Transmission Granted of its own transmission already: the implicit request of a temporary
+  // group session's initiator, granted when the session was initialised (initiator_floor_request) before this task
+  // ran, or a grant before the SIP 200 (OK) (lab-only tc-early, early_grant). A Media Transmission Notification of its
+  // own transmission would take the permission from the client.
+  if (owner && *owner == leg->user && leg->floor_granted) return true;
   // The originator's implicit request (TS 24.281 clause 6.4), or the pulled callee's in
   // its answer (TS 24.281 clause 12.2.2.2): the one whose video the call carries.
   const bool implicit =

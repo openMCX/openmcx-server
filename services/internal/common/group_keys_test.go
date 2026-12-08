@@ -166,6 +166,36 @@ func TestGroupKeyForMCVideoMember(test *testing.T) {
 }
 
 // ------------------------------------------------------------------------------
+// TS 33.180 clause 7.3.5: "the group-broadcast group ID is predefined and assigned a GMK", given by the GMS to the
+// members of the group (clause 7.3.1): those of its subordinate groups (TS 23.379 clause 10.6.2.5.2.1), whom its
+// calls reach, as well as its own; a user of neither is refused.
+func TestGroupKeyForGroupBroadcastSubordinateMember(test *testing.T) {
+	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	kms := testKeyServer(test, nil)
+	defer kms.Close()
+	svc := &service{dataDir: test.TempDir(), now: func() time.Time { return now }, cfg: Config{ServerClientID: "server", ServerSecret: "secret", Issuer: kms.URL, KeyClients: []KeyClient{testGMSKeyClient}, Endpoints: Endpoints{KMS: kms.URL, GMS: "https://gms.example.org"},
+		Users: []User{{MCPTTID: "sip:alice@example.org"}, {MCPTTID: "sip:bob@example.org"}, {MCPTTID: "sip:carol@example.org"}, {MCPTTID: "sip:dave@example.org"}},
+		Groups: []Group{
+			{ID: "sip:first@example.org", Members: []string{"sip:alice@example.org", "sip:bob@example.org"}, ProtectMedia: true},
+			{ID: "sip:second@example.org", Members: []string{"sip:carol@example.org"}, ProtectMedia: true},
+			{ID: "sip:all@example.org", Type: "group-broadcast", SubordinateGroups: []string{"sip:first@example.org", "sip:second@example.org"}, Members: []string{"sip:alice@example.org"}, ProtectMedia: true},
+		}}}
+	svc.keyTool = func(in map[string]any) (json.RawMessage, error) {
+		return json.RawMessage(`{"document":"<group>encrypted-recipient-payload</group>"}`), nil
+	}
+	handler := newGroupKeyHandler(svc, kms.Client(), time.Hour)
+	for user, want := range map[string]int{"sip:alice@example.org": 200, "sip:bob@example.org": 200, "sip:carol@example.org": 200, "sip:dave@example.org": 403} {
+		request := httptest.NewRequest("GET", "/internal/gktp?group_id=sip%3Aall%40example.org&user_id="+url.QueryEscape(user), nil)
+		request.SetBasicAuth("server", "secret")
+		recorder := httptest.NewRecorder()
+		handler(recorder, request)
+		if recorder.Code != want {
+			test.Fatalf("%s = %d want %d", user, recorder.Code, want)
+		}
+	}
+}
+
+// ------------------------------------------------------------------------------
 // TS 33.180 clause 5.7 with TS 24.481 clause 6.3.14: a temporary group is keyed for the members of its constituent
 // groups in each service: an MCVideo server asking for its user's MCVideo ID gets the GMK when that ID is an MCVideo
 // member of a constituent group, and a non-member is refused.

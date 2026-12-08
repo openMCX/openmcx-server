@@ -648,6 +648,91 @@ McDataTxRxLimits parse_mcdata_tx_limits(std::string_view xml) {
 }
 
 //------------------------------------------------------------------------------
+// Helper: an xs:duration of a service configuration document (XML Schema Part 2 section 3.2.6) in milliseconds: the
+// time part only ("PT" then hours, minutes and seconds, the seconds with up to three decimals), as its timers use it.
+static std::uint64_t duration_ms(const std::string &value) {
+  if (!value.starts_with("PT") || value.size() < 4) invalid("invalid xs:duration");
+  std::uint64_t total = 0;
+  std::size_t at = 2;
+  char last_unit = 0;
+  while (at < value.size()) {
+    const auto start = at;
+    while (at < value.size() && (std::isdigit(static_cast<unsigned char>(value[at])) || value[at] == '.')) ++at;
+    if (at == start || at == value.size()) invalid("invalid xs:duration");
+    const auto amount = value.substr(start, at - start);
+    const char unit = value[at++];
+    // H, M and S, each once and in that order; only the seconds may have a fraction.
+    if ((unit != 'H' && unit != 'M' && unit != 'S') || (last_unit && unit <= last_unit && unit != 'S') ||
+        last_unit == 'S' || (unit != 'S' && amount.find('.') != std::string::npos))
+      invalid("invalid xs:duration");
+    last_unit = unit;
+    const auto dot = amount.find('.');
+    const auto whole = number(amount.substr(0, dot), 0xFFFFFFFFu);
+    std::uint64_t fraction_ms = 0;
+    if (dot != std::string::npos) {
+      auto fraction = amount.substr(dot + 1);
+      if (fraction.empty() || fraction.size() > 3 || fraction.find('.') != std::string::npos)
+        invalid("invalid xs:duration");
+      fraction.resize(3, '0');
+      fraction_ms = number(fraction, 999);
+    }
+    total += whole * (unit == 'H' ? 3600000ull : unit == 'M' ? 60000ull : 1000ull) + fraction_ms;
+  }
+  return total;
+}
+
+//------------------------------------------------------------------------------
+ServiceFloorControl parse_service_floor_control(std::string_view xml) {
+  auto doc = document(xml);
+  const auto [on, ns] = service_on_network(doc.get());
+  if (ns != service_config_namespaces[0]) invalid("not an MCPTT service configuration document");
+  ServiceFloorControl out;
+  if (auto transmit = unique_child(on, "transmit-time", ns, false))
+    if (auto limit = unique_child(transmit, "time-limit", ns, false)) out.time_limit_ms = duration_ms(scalar(limit));
+  if (auto queue = unique_child(on, "floor-control-queue", ns, false)) {
+    out.queue = true;
+    if (auto depth = unique_child(queue, "depth", ns, false)) out.queue_depth = number(scalar(depth), 65535);
+  }
+  // Clause 8.4.2.3 fc-timers-countersType: the timers are xs:duration, the counters xs:positiveInteger.
+  static const std::pair<const char *, const char *> timers[] = {
+      {"T1-end-of-rtp-media", "t1"},      {"T3-stop-talking-grace", "t3"},   {"T7-floor-idle", "t7"},
+      {"T8-floor-revoke", "t8"},          {"T11-end-of-RTP-dual", "t11"},    {"T12-stop-talking-dual", "t12"},
+      {"T15-conversation", "t15"},        {"T16-map-group-to-bearer", "t16"}, {"T17-unmap-group-to-bearer", "t17"},
+      {"T20-floor-granted", "t20"},       {"T55-connect", "t55"},            {"T56-disconnect", "t56"}};
+  static const std::pair<const char *, const char *> counters[] = {{"C7-floor-idle", "c7"},
+                                                                   {"C17-unmap-group-to-bearer", "c17"},
+                                                                   {"C20-floor-granted", "c20"},
+                                                                   {"C55-connect", "c55"},
+                                                                   {"C56-disconnect", "c56"}};
+  auto fc = unique_child(on, "fc-timers-counters", ns);
+  for (const auto &[element, name] : timers)
+    if (auto timer = unique_child(fc, element, ns, false)) out.timers_counters[name] = duration_ms(scalar(timer));
+  for (const auto &[element, name] : counters)
+    if (auto counter = unique_child(fc, element, ns, false)) out.timers_counters[name] = number(scalar(counter), 65535);
+  for (auto ext = on->children; ext; ext = ext->next) {
+    if (!is(ext, "anyExt", ns)) continue;
+    if (auto max = unique_child(ext, "max-immediate-forwardings", ns, false)) {
+      out.max_immediate_forwardings = number(scalar(max), 0xFFFFFFFFu);
+      if (!out.max_immediate_forwardings) invalid("max-immediate-forwardings is a positive integer");
+    }
+  }
+  return out;
+}
+
+//------------------------------------------------------------------------------
+McDataFileAvailability parse_mcdata_file_availability(std::string_view xml) {
+  auto doc = document(xml);
+  const auto [on, ns] = service_on_network(doc.get());
+  if (ns != service_config_namespaces[2]) invalid("not an MCData service configuration document");
+  auto availability = unique_child(on, "file-availability", ns);
+  McDataFileAvailability out;
+  out.default_s = number(scalar(unique_child(availability, "default-file-availability", ns)), 0xFFFFFFFFu);
+  if (auto max = unique_child(availability, "max-file-availability", ns, false))
+    out.max_s = number(scalar(max), 0xFFFFFFFFu);
+  return out;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.484 clause 7.2.2.1 item 4: <mcptt-UE-initial-configuration> (clause 7.2.2.2 namespace) / <on-network> /
 // <GMS-URI>, mandatory.
 std::string parse_initial_gms_uri(std::string_view xml) {

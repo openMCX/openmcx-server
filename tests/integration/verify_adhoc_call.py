@@ -19,8 +19,18 @@ With an ad hoc group emergency alert in the capture, the alert follows the membe
 its leg gets an alert MESSAGE with <adhoc-alert-ind> "false" after the 200 (OK) to that BYE; a member rejoining the
 call gets one with "true" after the 200 (OK) to the rejoin INVITE; a member joining it gets one with "true" before
 the 200 (OK) to the join INVITE (the first INVITE naming the alert's ad hoc group sets the call up and is no join).
+The participant lists of the alert (clause 12.1A.3.3, "Upon receipt of SIP 2xx responses", with clause 6.3.3.1.24) are
+sent after a 2xx to an alert, once per user and alert, to the user named in <mcptt-request-uri>, with the controlling
+function's identity, the MCPTT feature tags, every listed user alerted before and the not-acknowledged users among them
+(the lab grants <allow-to-recv-adhoc-group-emergency-alert-participants-info> to one user, so a lab with an alert must
+show them).
 
-Usage: verify_adhoc_call.py capture.pcap --service sip:mcptt@DOMAIN --output result.json
+The Answer-Mode of each INVITE to an invitee (TS 24.379 clause 17.3.2.1.2 steps 7 and 8, RFC 5373): Auto or Manual,
+the invitee's own Answer-Mode Indication (the scenario's AH-08 makes one invitee manual); with --auto-commencement (a
+lab prepared with --adhoc-auto-commencement, the local policy of step 7 ii) every one is Auto. The Linux client
+still rings under its own manual setting (step 9 b): it "allows" no automatic answer then.
+
+Usage: verify_adhoc_call.py capture.pcap --service sip:mcptt@DOMAIN [--auto-commencement] --output result.json
 
 Self-contained (no tshark); reuses the SIP reassembly of verify_private_call.py and the floor decoder of
 verify_broadcast_call.py.
@@ -57,6 +67,11 @@ def main():
         '--protected',
         action='store_true',
         help='a protected lab: the ad hoc calls are end-to-end protected (TS 24.379 clause 17.4.2.2 step 11)',
+    )
+    parser.add_argument(
+        '--auto-commencement',
+        action='store_true',
+        help='the server commences ad hoc group calls automatically by local policy (clause 17.3.2.1.2 step 7 ii)',
     )
     args = parser.parse_args()
     messages, seen = [], set()
@@ -129,6 +144,16 @@ def main():
     check(
         'Priv-Answer-Mode is never forwarded to invitees (17.3.2.1.1 step 12)',
         not any(header(message, 'priv-answer-mode') for message in terminating),
+    )
+    answer_modes = collections.Counter(header(message, 'answer-mode').strip() for message in terminating)
+    check(
+        'every INVITE to an invitee carries Answer-Mode Auto or Manual (17.3.2.1.2 steps 7 and 8)',
+        bool(terminating) and set(answer_modes) <= {'Auto', 'Manual'},
+    )
+    check(
+        'Answer-Mode Auto by local policy for every invitee with --auto-commencement (17.3.2.1.2 step 7 ii), else '
+        'Manual for the manual invitee',
+        set(answer_modes) == {'Auto'} if args.auto_commencement else answer_modes['Manual'] >= 1,
     )
     outcomes = [
         (response['status'], header(response, 'warning'), response)
@@ -354,6 +379,7 @@ def main():
             sip_messages=len(messages),
             originating_invites=len(originating),
             terminating_invites=len(terminating),
+            answer_modes=dict(answer_modes),
             rejoin_invites=len(rejoins),
             adhoc_group_identities=len(identities),
             conference_notifies=len(notifies),
@@ -367,9 +393,10 @@ def main():
         ),
     )
     alert_checks, alert_failures = alert_transitions(args.capture, args.service)
-    result['checks'] += alert_checks
-    result['failures'] += alert_failures
-    result['passed'] = result['passed'] and not alert_failures
+    list_checks, list_failures = alert_participant_lists(args.capture, args.service)
+    result['checks'] += alert_checks + list_checks
+    result['failures'] += alert_failures + list_failures
+    result['passed'] = result['passed'] and not alert_failures and not list_failures
     args.output.write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
     return 0 if result['passed'] else 1
@@ -454,6 +481,127 @@ def alert_transitions(capture, service):
         answer = final_ok(message)
         check_label = f'leave of {member}: "false" alert after the 200 (OK) to its BYE (17.4.3.2 step 2A)'
         (checks if answer and alert_to(member, group, False, after=answer['time']) else failures).append(check_label)
+    return checks, failures
+
+
+# ------------------------------------------------------------------------------
+def alert_participant_lists(capture, service):
+    """The checks of the SIP MESSAGEs with the participant lists of an ad hoc group emergency alert (TS 24.379 clause
+    6.3.3.1.24, sent per clause 12.1A.3.3 "Upon receipt of SIP 2xx responses"): (passed labels, failed labels)."""
+    messages, seen = [], set()
+    for message in timed_messages(capture):
+        key = (message['call_id'], header(message, 'cseq'), message['line'])
+        if key not in seen:
+            seen.add(key)
+            messages.append(message)
+    checks, failures = [], []
+
+    def check(label, condition):
+        (checks if condition else failures).append(label)
+
+    def id_list(body, name):
+        match = re.search(rf'<(?:[\w.-]+:)?{name}>(.*?)</(?:[\w.-]+:)?{name}>', body, re.S)
+        if not match:
+            return None
+        return re.findall(r'<(?:[\w.-]+:)?uri-entry>\s*([^<]*?)\s*</(?:[\w.-]+:)?uri-entry>', match.group(1))
+
+    alerts = [
+        message
+        for message in messages
+        if message['request']
+        and message['method'] == 'MESSAGE'
+        and message['info'].get('adhoc-alert-ind') == 'true'
+        and 'adhoc-alert-ind-rcvd' not in message['info']
+    ]
+    if not alerts:
+        return checks, failures
+    acks = [
+        (alert, answer)
+        for alert in alerts
+        for answer in messages
+        if not answer['request']
+        and 200 <= answer['status'] < 300
+        and answer['call_id'] == alert['call_id']
+        and header(answer, 'cseq') == header(alert, 'cseq')
+    ]
+    lists = [
+        message
+        for message in messages
+        if message['request']
+        and message['method'] == 'MESSAGE'
+        and id_list(message['body'], 'adhoc-alert-participant-list') is not None
+    ]
+    check('ad hoc group emergency alert participant lists sent to the user granted the right (6.3.3.1.24)', bool(lists))
+    if not lists:
+        return checks, failures
+    service = service.replace('sips:', 'sip:')
+    check(
+        'participant lists: to the user of <mcptt-request-uri> (as its alerts), P-Asserted-Identity the controlling function, '
+        'Accept-Contact +g.3gpp.mcptt and the MCPTT ICSI (6.3.3.1.24 steps 2 to 6)',
+        all(
+            any(
+                alert['target'] == message['target']
+                and alert['info'].get('mcptt-request-uri') == message['info'].get('mcptt-request-uri')
+                for alert in alerts
+            )
+            and service in header(message, 'p-asserted-identity').replace('sips:', 'sip:')
+            and any('+g.3gpp.mcptt' in value and 'require' in value for value in message['headers']['accept-contact'])
+            and any('icsi-ref' in value and 'require' in value for value in message['headers']['accept-contact'])
+            for message in lists
+        ),
+    )
+    sent = collections.Counter(
+        (message['info'].get('mcptt-request-uri'), message['info'].get('mcptt-calling-group-id')) for message in lists
+    )
+    check('participant lists: sent once per user and alert', all(count == 1 for count in sent.values()))
+    same = ['mcptt-calling-group-id', 'call-participants-criterias']
+    check(
+        'participant lists: <mcptt-calling-group-id> the alert\'s ad hoc group, with its <call-participants-criterias>',
+        all(
+            message['info'].get('call-participants-criterias')
+            and any(
+                all(alert['info'].get(name) == message['info'].get(name) for name in same)
+                for alert in alerts
+            )
+            for message in lists
+        ),
+    )
+    check(
+        'participant lists: sent after a 2xx to an alert of the group (12.1A.3.3)',
+        all(
+            any(
+                alert['info'].get('mcptt-calling-group-id') == message['info'].get('mcptt-calling-group-id')
+                and answer['time'] <= message['time']
+                for alert, answer in acks
+            )
+            for message in lists
+        ),
+    )
+    check(
+        'participant lists: every listed user was alerted, the not-acknowledged users are among them and exclude a '
+        'user that acknowledged before',
+        all(
+            (listed := id_list(message['body'], 'adhoc-alert-participant-list'))
+            and set(id_list(message['body'], 'adhoc-alert-participant-not-ack-list') or []) < set(listed)
+            and all(
+                any(
+                    alert['info'].get('mcptt-request-uri') == member
+                    and alert['info'].get('mcptt-calling-group-id') == message['info'].get('mcptt-calling-group-id')
+                    and alert['time'] <= message['time']
+                    for alert in alerts
+                )
+                for member in listed
+            )
+            and any(
+                alert['info'].get('mcptt-request-uri') in set(listed)
+                - set(id_list(message['body'], 'adhoc-alert-participant-not-ack-list') or [])
+                and alert['info'].get('mcptt-calling-group-id') == message['info'].get('mcptt-calling-group-id')
+                and answer['time'] <= message['time']
+                for alert, answer in acks
+            )
+            for message in lists
+        ),
+    )
     return checks, failures
 
 

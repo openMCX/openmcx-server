@@ -57,6 +57,13 @@ type SealLMConfig struct {
 	HistoryLimit int `json:"history_limit,omitempty"`
 	// The longest subscription accepted, in seconds (TS 24.545 clause 6.2.6.2.2 step b).
 	MaxExpiry int `json:"max_expiry,omitempty"`
+	// The other triggers of the clients' <triggering-criteria> (seal_location_triggers.go).
+	SealTriggers
+	// How long a stored position is valid, in seconds: an older one is asked of the client again before an on-demand
+	// answer (TS 24.545 clauses 6.2.4.2 b) and 6.2.3.2). 0: a stored position stays valid.
+	ReportValidity int `json:"report_validity,omitempty"`
+	// How long an on-demand answer waits for the client's report, in seconds (5 when absent).
+	OnDemandWait int `json:"on_demand_wait,omitempty"`
 	// The MC service servers of this system, implicitly trusted (TS 23.280 clause 10.9.3.5 NOTE 2).
 	VALServers []string `json:"val_servers"`
 }
@@ -76,7 +83,7 @@ func (config *SealLMConfig) validate(cfg Config) error {
 			return fmt.Errorf("seal_lm VAL server %q is not a SIP identity", id)
 		}
 	}
-	return nil
+	return config.SealTriggers.validate()
 }
 
 // ---- location-info documents (TS 24.545 clauses 7.3 and 7.4) ----
@@ -151,10 +158,20 @@ type sealAnyExt struct {
 	ReportURI     string             `xml:"urn:openmcx:ns:sealLocation:1.0 report-uri,omitempty"`
 	HistoryURI    string             `xml:"urn:openmcx:ns:sealLocation:1.0 history-uri,omitempty"`
 	HistoryResult *sealHistoryResult `xml:"urn:3gpp:ns:sealLocationInfo:1.0 history-loc-result-report"`
+	// OpenMCX: where the client polls for the SLM-S's requests (seal_location_demand.go).
+	RequestURI string `xml:"urn:openmcx:ns:sealLocation:1.0 request-uri,omitempty"`
+	// TS 24.545 clause 6.2.5.3: the user whose triggers a VAL server cancels, in <anyExt> (see sealCancelTarget).
+	VALUserID *sealContent `xml:"urn:3gpp:ns:sealLocationInfo:1.0 VAL-user-id"`
+}
+
+// tLocationType: a cell identity (<Ncgi>).
+type sealLocationValue struct {
+	NCGI string `xml:"Ncgi"`
 }
 
 type sealCurrentLocation struct {
-	Coordinate *sealPoint `xml:"current-geographical-coordinate"`
+	ServingNCGI *sealLocationValue `xml:"current-serving-NCGI"`
+	Coordinate  *sealPoint         `xml:"current-geographical-coordinate"`
 }
 
 type sealReport struct {
@@ -165,7 +182,8 @@ type sealReport struct {
 }
 
 type sealLatestLocation struct {
-	Coordinate *sealPoint `xml:"latest-coordinate"`
+	ServingNCGI *sealLocationValue `xml:"latest-serving-NCGI"`
+	Coordinate  *sealPoint         `xml:"latest-coordinate"`
 }
 
 type sealLocInfoReport struct {
@@ -198,12 +216,9 @@ type sealTrigger struct {
 	Value     int    `xml:",chardata"`
 }
 
-type sealTriggering struct {
-	Periodic *sealTrigger `xml:"periodic-report"`
-}
-
 type sealRequestedLocation struct {
-	Coordinate *struct{} `xml:"current-geographical-coordinate"`
+	ServingNCGI *struct{} `xml:"current-serving-NCGI"`
+	Coordinate  *struct{} `xml:"current-geographical-coordinate"`
 }
 
 type sealConfiguration struct {
@@ -218,12 +233,19 @@ type sealHistoryResult struct {
 }
 
 type sealLocationInfo struct {
-	XMLName       xml.Name           `xml:"urn:3gpp:ns:sealLocationInfo:1.0 location-info"`
-	Identity      *sealIdentity      `xml:"identity"`
-	Configuration *sealConfiguration `xml:"configuration"`
-	Report        *sealReport        `xml:"report"`
-	Notification  *sealNotification  `xml:"notification"`
-	Subscription  *sealSubscription  `xml:"subscription"`
+	XMLName           xml.Name           `xml:"urn:3gpp:ns:sealLocationInfo:1.0 location-info"`
+	Identity          *sealIdentity      `xml:"identity"`
+	Configuration     *sealConfiguration `xml:"configuration"`
+	Report            *sealReport        `xml:"report"`
+	LocationQuery     *sealAreaQuery     `xml:"location-based-query"`
+	LocationResponse  *sealAreaResponse  `xml:"location-based-response"`
+	Notification      *sealNotification  `xml:"notification"`
+	Request           *sealRequest       `xml:"request"`
+	RequestedIdentity *sealIdentity      `xml:"requested-identity"`
+	Subscription      *sealSubscription  `xml:"subscription"`
+	ReportRequest     *sealReportRequest `xml:"report-request"`
+	// TS 24.545 clause 6.2.5.3 puts the user whose triggers are cancelled in a <VAL-user-id> of <location-info>.
+	VALUserID *sealContent `xml:"VAL-user-id"`
 	// The on-demand request and answer (TS 24.545 clause 6.2.8), and the answer and
 	// deletion of a subscription (TS 24.545 clause 6.2.6.2.2), carry these directly in <location-info>.
 	IdentitiesList         *sealIDList        `xml:"identities-list"`
@@ -309,6 +331,8 @@ type sealFix struct {
 	Received  string   `json:"received"`
 	Triggers  []string `json:"triggers,omitempty"`
 	History   bool     `json:"history,omitempty"` // reported in a history location result report
+	NCGI      string   `json:"ncgi,omitempty"`    // the serving cell, when reported
+	ReportID  string   `json:"report_id,omitempty"`
 }
 
 type sealUserState struct {
@@ -330,8 +354,10 @@ type sealState struct {
 	mu            sync.Mutex
 	users         map[string]*sealUserState
 	subscriptions map[string]*sealSubscriptionState
-	queues        map[string][][]byte      // notifications waiting for a VAL server's channel
-	wake          map[string]chan struct{} // closed when a VAL server's queue grows
+	queues        map[string][][]byte      // notifications waiting for a VAL server's channel, requests for a client's
+	wake          map[string]chan struct{} // closed when a channel's queue grows
+	polled        map[string]time.Time     // when each channel was last polled
+	waiters       map[string]*sealWaiter   // on-demand requests by request-id (seal_location_demand.go)
 	next          int
 	ticker        sync.Once
 }
@@ -343,7 +369,8 @@ func (svc *service) seal() *sealState {
 	defer svc.mu.Unlock()
 	if svc.sealLM == nil {
 		svc.sealLM = &sealState{users: map[string]*sealUserState{}, subscriptions: map[string]*sealSubscriptionState{},
-			queues: map[string][][]byte{}, wake: map[string]chan struct{}{}}
+			queues: map[string][][]byte{}, wake: map[string]chan struct{}{}, polled: map[string]time.Time{},
+			waiters: map[string]*sealWaiter{}}
 	}
 	return svc.sealLM
 }
@@ -402,6 +429,9 @@ func (svc *service) routesSealLM(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+sealBase+"/users/{user}/history", svc.sealHistory)
 	mux.HandleFunc("POST "+sealBase+"/subscriptions", svc.sealSubscribe)
 	mux.HandleFunc("POST "+sealBase+"/location-requests", svc.sealLocationRequest)
+	mux.HandleFunc("POST "+sealBase+"/users/{user}/requests", svc.sealClientChannel)
+	mux.HandleFunc("POST "+sealBase+"/location-queries", svc.sealAreaQuery)
+	mux.HandleFunc("POST "+sealBase+"/configurations", svc.sealCancel)
 	mux.HandleFunc("POST "+sealBase+"/notifications", svc.sealNotificationChannel)
 	mux.HandleFunc("GET "+sealBase+"/status", svc.sealStatus)
 	st := svc.seal()
@@ -430,10 +460,7 @@ func (svc *service) sealConfiguration(writer http.ResponseWriter, request *http.
 		return
 	}
 	cfg := svc.cfg.SealLM
-	periodic, minimum := cfg.PeriodicSeconds, cfg.MinimumInterval
-	if periodic <= 0 {
-		periodic = 5
-	}
+	minimum := cfg.MinimumInterval
 	if minimum <= 0 {
 		minimum = 1
 	}
@@ -444,12 +471,16 @@ func (svc *service) sealConfiguration(writer http.ResponseWriter, request *http.
 		origin = "https://" + host + request.Header.Get("X-Forwarded-Prefix")
 	}
 	base := origin + sealBase + "/users/" + url.PathEscape(user)
+	requested := &sealRequestedLocation{Coordinate: &struct{}{}}
+	if cfg.CellChange != nil {
+		requested.ServingNCGI = &struct{}{}
+	}
 	writeSeal(writer, http.StatusOK, sealLocationInfo{Identity: &sealIdentity{VALUserID: sealURI(user)},
-		Configuration: &sealConfiguration{LocationInformation: &sealRequestedLocation{Coordinate: &struct{}{}},
-			Triggering:      &sealTriggering{Periodic: &sealTrigger{TriggerID: "periodic", Value: periodic}},
+		Configuration: &sealConfiguration{LocationInformation: requested, Triggering: cfg.criteria(cfg.PeriodicSeconds),
 			MinimumInterval: minimum},
-		// Where the reports and the history location result reports go (TS 24.545 clauses 6.2.2.2.2 a) and 6.2.20.2 a)).
-		AnyExt: &sealAnyExt{ReportURI: base + "/reports", HistoryURI: base + "/history"}})
+		// Where the reports and the history location result reports go (TS 24.545 clauses 6.2.2.2.2 a) and 6.2.20.2 a)),
+		// and where the client polls for the requests of TS 24.545 clauses 6.2.3.2 and 6.2.5.2.
+		AnyExt: &sealAnyExt{ReportURI: base + "/reports", HistoryURI: base + "/history", RequestURI: base + "/requests"}})
 }
 
 // ------------------------------------------------------------------------------
@@ -464,7 +495,10 @@ func sealFixFrom(report sealReport, history bool, now time.Time) (sealFix, error
 		return sealFix{}, errors.New("a coordinate out of range")
 	}
 	fix := sealFix{Latitude: point.Latitude.Value, Longitude: point.Longitude.Value, Triggers: report.Triggers,
-		Received: now.UTC().Format(time.RFC3339), History: history}
+		Received: now.UTC().Format(time.RFC3339), History: history, ReportID: report.ReportID}
+	if report.Current.ServingNCGI != nil {
+		fix.NCGI = report.Current.ServingNCGI.NCGI
+	}
 	if report.AnyExt != nil && report.AnyExt.Timestamp != "" {
 		if _, err := time.Parse(time.RFC3339, report.AnyExt.Timestamp); err != nil {
 			return sealFix{}, errors.New("an invalid timestamp")
@@ -488,8 +522,17 @@ func (svc *service) sealReport(writer http.ResponseWriter, request *http.Request
 	if !ok {
 		return
 	}
-	if document.Report == nil || (document.sender() != "" && document.sender() != user) {
+	if document.sender() != "" && document.sender() != user {
 		writeJSON(writer, http.StatusForbidden, map[string]string{"error": "report_of_another_user"})
+		return
+	}
+	// TS 24.545 clause 6.2.4.2: the same URI takes an authorised user's request for another user's location.
+	if document.ReportRequest != nil {
+		svc.sealUserRequest(writer, user, document)
+		return
+	}
+	if document.Report == nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "no_report"})
 		return
 	}
 	fix, err := sealFixFrom(*document.Report, false, svc.now())
@@ -498,7 +541,10 @@ func (svc *service) sealReport(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	svc.sealStore(user, []sealFix{fix})
-	svc.logEvent("seal_location_report", map[string]any{"user": user, "triggers": fix.Triggers})
+	svc.logEvent("seal_location_report", map[string]any{"user": user, "triggers": fix.Triggers, "ncgi": fix.NCGI,
+		"report_id": fix.ReportID})
+	// TS 24.545 clause 6.2.3.1 c): the answer to an on-demand request names it.
+	svc.sealAnswered(user, fix.ReportID)
 	writer.WriteHeader(http.StatusOK)
 }
 
@@ -613,21 +659,31 @@ func (svc *service) sealNotify(sub sealSubscriptionState, fixes map[string][]sea
 		users = append(users, user)
 	}
 	slices.Sort(users)
-	notification := &sealNotification{TriggerID: "periodic", IdentitiesList: sealIDs(users), SubscriptionIdentifier: sub.ID}
+	notification := &sealNotification{IdentitiesList: sealIDs(users), SubscriptionIdentifier: sub.ID}
 	history := false
+	var triggers []string
 	for _, user := range users {
 		for _, fix := range fixes[user] {
-			ext := &sealAnyExt{Timestamp: fix.Timestamp}
 			if fix.History {
-				ext.History, history = &struct{}{}, true
+				history = true
 			}
-			notification.Reports.Reports = append(notification.Reports.Reports, sealLocInfoReport{VALUserID: sealURI(user),
-				Latest: sealLatestLocation{Coordinate: &sealPoint{Longitude: sealThreeBytes{fix.Longitude}, Latitude: sealThreeBytes{fix.Latitude}}},
-				AnyExt: ext})
+			for _, id := range fix.Triggers {
+				if !slices.Contains(triggers, id) {
+					triggers = append(triggers, id)
+				}
+			}
+			notification.Reports.Reports = append(notification.Reports.Reports, sealLocInfoReportOf(user, fix))
 		}
 	}
-	if history {
+	// TS 24.545 clause 6.2.7.2 a) 2) ii): the trigger IDs of the reports. The schema has one trigger-id attribute
+	// where the procedure has "each" value: they are listed in it, separated by spaces (an xs:string).
+	slices.Sort(triggers)
+	notification.TriggerID = strings.Join(triggers, " ")
+	switch {
+	case history:
 		notification.TriggerID = "history"
+	case notification.TriggerID == "":
+		notification.TriggerID = "report"
 	}
 	svc.sealDeliver(sub, sealLocationInfo{Identity: &sealIdentity{VALUserID: sealURI(sub.VAL)}, Notification: notification})
 	svc.logEvent("seal_location_notified", map[string]any{"subscription": sub.ID, "subscriber": sub.VAL, "users": users,
@@ -798,27 +854,35 @@ func (svc *service) sealNotificationChannel(writer http.ResponseWriter, request 
 	if !ok {
 		return
 	}
+	svc.sealDrain(writer, request, val, "notifications")
+}
+
+// ------------------------------------------------------------------------------
+// Helper: answers a long poll of a channel with the documents queued under key, as the JSON list `field`, waiting at
+// most the request's "wait" seconds (0 to 10) for one.
+func (svc *service) sealDrain(writer http.ResponseWriter, request *http.Request, key, field string) {
 	wait, _ := strconv.Atoi(request.URL.Query().Get("wait"))
 	wait = min(max(wait, 0), 10)
 	st := svc.seal()
 	deadline := time.After(time.Duration(wait) * time.Second)
 	for {
 		st.mu.Lock()
-		queue := st.queues[val]
+		st.polled[key] = svc.now()
+		queue := st.queues[key]
 		if len(queue) > 0 || wait == 0 {
-			delete(st.queues, val)
+			delete(st.queues, key)
 			st.mu.Unlock()
 			out := make([]string, 0, len(queue))
 			for _, doc := range queue {
 				out = append(out, string(doc))
 			}
-			writeJSON(writer, http.StatusOK, map[string]any{"notifications": out})
+			writeJSON(writer, http.StatusOK, map[string]any{field: out})
 			return
 		}
-		ch, ok := st.wake[val]
+		ch, ok := st.wake[key]
 		if !ok {
 			ch = make(chan struct{})
-			st.wake[val] = ch
+			st.wake[key] = ch
 		}
 		st.mu.Unlock()
 		select {
@@ -845,10 +909,29 @@ func (svc *service) sealLocationRequest(writer http.ResponseWriter, request *htt
 	}
 	requested := document.IdentitiesList.values()
 	history := document.AnyExt != nil && document.AnyExt.History != nil
+	// TS 24.545 clause 6.2.3.2: the clients of users without a valid stored position are asked to report.
+	asked := svc.sealOnDemand(requested)
 	reports := svc.sealReportsFor(requested, history)
-	svc.logEvent("seal_location_request", map[string]any{"requester": val, "users": requested, "reports": len(reports), "history": history})
+	svc.logEvent("seal_location_request", map[string]any{"requester": val, "users": requested, "reports": len(reports),
+		"history": history, "asked": asked})
 	writeSeal(writer, http.StatusOK, sealLocationInfo{Identity: &sealIdentity{VALUserID: sealURI(val)}, IdentitiesList: sealIDs(requested),
 		Reports: &sealReports{Reports: reports}})
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.545 clauses 6.2.7.2 a) 2) iii) and 6.2.8.2 c) 2) iii): a <loc-info-report> of a user's position, with its
+// serving cell when reported and its timestamp.
+func sealLocInfoReportOf(user string, fix sealFix) sealLocInfoReport {
+	ext := &sealAnyExt{Timestamp: fix.Timestamp}
+	if fix.History {
+		ext.History = &struct{}{}
+	}
+	report := sealLocInfoReport{VALUserID: sealURI(user), AnyExt: ext,
+		Latest: sealLatestLocation{Coordinate: &sealPoint{Longitude: sealThreeBytes{fix.Longitude}, Latitude: sealThreeBytes{fix.Latitude}}}}
+	if fix.NCGI != "" {
+		report.Latest.ServingNCGI = &sealLocationValue{NCGI: fix.NCGI}
+	}
+	return report
 }
 
 // ------------------------------------------------------------------------------
@@ -858,15 +941,7 @@ func (svc *service) sealReportsFor(users []string, history bool) []sealLocInfoRe
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	var out []sealLocInfoReport
-	add := func(user string, fix sealFix) {
-		ext := &sealAnyExt{Timestamp: fix.Timestamp}
-		if fix.History {
-			ext.History = &struct{}{}
-		}
-		out = append(out, sealLocInfoReport{VALUserID: sealURI(user),
-			Latest: sealLatestLocation{Coordinate: &sealPoint{Longitude: sealThreeBytes{fix.Longitude}, Latitude: sealThreeBytes{fix.Latitude}}},
-			AnyExt: ext})
-	}
+	add := func(user string, fix sealFix) { out = append(out, sealLocInfoReportOf(user, fix)) }
 	for _, user := range users {
 		_, known := svc.siteUser("mcptt_id", user)
 		state := st.users[user]

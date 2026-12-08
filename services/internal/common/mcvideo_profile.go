@@ -173,6 +173,8 @@ type mcvideoRights struct {
 	// <allow-request-affiliated-groups> and <allow-request-to-affiliate-other-users> (TS 24.484 clause 9.3.2.7).
 	RequestAffiliatedGroups bool `json:"request_affiliated_groups,omitempty"`
 	AffiliateOthers         bool `json:"affiliate_others,omitempty"`
+	// <allow-query-functional-alias-other-user> (TS 24.281 clause 20.2.2.2.10 step 1).
+	FunctionalAliasQuery bool `json:"functional_alias_query,omitempty"`
 	// The affiliation rules of the user's MCVideo groups, by group ID, in the form of the MCPTT and MCData ones
 	// (TS 24.484 clause 9.3.2.1 item 9 b vi; TS 24.281 clause 8.2.1.7.2; affiliation_rules.go).
 	AffiliationRules map[string]*GroupAffiliationRules `json:"affiliation_rules,omitempty"`
@@ -251,12 +253,14 @@ func mcvideoProfileRights(rights mcvideoRights) []profileRight {
 		video(adhoc.Modify, "allow-to-modify-adhoc-group-call-participants-info")
 		video(adhoc.Alert, "allow-activate-adhoc-group-emergency-alert")
 		video(adhoc.AlertCancel, "allow-cancel-adhoc-group-emergency-alert")
+		video(adhoc.AlertParticipants, "allow-to-recv-adhoc-group-emergency-alert-participants-info")
 	}
 	video(rights.Regroup, "allow-regroup")
 	video(rights.RequestAffiliatedGroups, "allow-request-affiliated-groups")
 	video(rights.AffiliateOthers, "allow-request-to-affiliate-other-users")
 	video(rights.AllowRevokeTransmit, "allow-revoke-transmit")
 	video(rights.FunctionalAliasTakeover, "allow-takeover-functional-alias-other-user")
+	video(rights.FunctionalAliasQuery, "allow-query-functional-alias-other-user")
 	video(rights.FunctionalAliasBinding, "allow-functional-alias-binding-with-group")
 	own(rights.AllowRemoteTransmit, "allow-remote-transmit")
 	own(rights.AllowVideoPushToServer, "allow-video-push-to-server")
@@ -380,28 +384,30 @@ func (doc mcvideoProfileXML) rights() mcvideoRights {
 		return rights.AdhocCall
 	}
 	setters := map[string]func(){
-		"allow-private-call":                                 func() { private().Allow = true },
-		"allow-automatic-commencement":                       func() { private().AutomaticCommencement = true },
-		"allow-manual-commencement":                          func() { private().ManualCommencement = true },
-		"allow-force-auto-answer":                            func() { private().ForceAutoAnswer = true },
-		"allow-private-call-to-any-user":                     func() { private().AnyTarget = true },
-		"allow-emergency-private-call":                       func() { private().Emergency = true },
-		"allow-cancel-private-emergency-call":                func() { private().EmergencyCancel = true },
-		"allow-to-receive-private-call-from-any-user":        func() { private().IncomingAny = true },
-		"allow-request-remote-initiated-ambient-viewing":     func() { private().AmbientRemote = true },
-		"allow-request-locally-initiated-ambient-viewing":    func() { private().AmbientLocal = true },
-		"allow-adhoc-group-call":                             func() { adhoc().Allow = true },
-		"allow-emergency-adhoc-group-call":                   func() { adhoc().Emergency = true },
-		"allow-imminent-peril-adhoc-group-call":              func() { adhoc().Imminent = true },
-		"allow-to-modify-adhoc-group-call-participants-info": func() { adhoc().Modify = true },
-		"allow-activate-adhoc-group-emergency-alert":         func() { adhoc().Alert = true },
-		"allow-cancel-adhoc-group-emergency-alert":           func() { adhoc().AlertCancel = true },
-		"allow-regroup":                                      func() { rights.Regroup = true },
-		"allow-revoke-transmit":                              func() { rights.AllowRevokeTransmit = true },
-		"allow-takeover-functional-alias-other-user":         func() { rights.FunctionalAliasTakeover = true },
-		"allow-functional-alias-binding-with-group":          func() { rights.FunctionalAliasBinding = true },
-		"allow-request-affiliated-groups":                    func() { rights.RequestAffiliatedGroups = true },
-		"allow-request-to-affiliate-other-users":             func() { rights.AffiliateOthers = true },
+		"allow-private-call":                                          func() { private().Allow = true },
+		"allow-automatic-commencement":                                func() { private().AutomaticCommencement = true },
+		"allow-manual-commencement":                                   func() { private().ManualCommencement = true },
+		"allow-force-auto-answer":                                     func() { private().ForceAutoAnswer = true },
+		"allow-private-call-to-any-user":                              func() { private().AnyTarget = true },
+		"allow-emergency-private-call":                                func() { private().Emergency = true },
+		"allow-cancel-private-emergency-call":                         func() { private().EmergencyCancel = true },
+		"allow-to-receive-private-call-from-any-user":                 func() { private().IncomingAny = true },
+		"allow-request-remote-initiated-ambient-viewing":              func() { private().AmbientRemote = true },
+		"allow-request-locally-initiated-ambient-viewing":             func() { private().AmbientLocal = true },
+		"allow-adhoc-group-call":                                      func() { adhoc().Allow = true },
+		"allow-emergency-adhoc-group-call":                            func() { adhoc().Emergency = true },
+		"allow-imminent-peril-adhoc-group-call":                       func() { adhoc().Imminent = true },
+		"allow-to-modify-adhoc-group-call-participants-info":          func() { adhoc().Modify = true },
+		"allow-activate-adhoc-group-emergency-alert":                  func() { adhoc().Alert = true },
+		"allow-cancel-adhoc-group-emergency-alert":                    func() { adhoc().AlertCancel = true },
+		"allow-to-recv-adhoc-group-emergency-alert-participants-info": func() { adhoc().AlertParticipants = true },
+		"allow-regroup":                                               func() { rights.Regroup = true },
+		"allow-revoke-transmit":                                       func() { rights.AllowRevokeTransmit = true },
+		"allow-takeover-functional-alias-other-user":                  func() { rights.FunctionalAliasTakeover = true },
+		"allow-functional-alias-binding-with-group":                   func() { rights.FunctionalAliasBinding = true },
+		"allow-query-functional-alias-other-user":                     func() { rights.FunctionalAliasQuery = true },
+		"allow-request-affiliated-groups":                             func() { rights.RequestAffiliatedGroups = true },
+		"allow-request-to-affiliate-other-users":                      func() { rights.AffiliateOthers = true },
 	}
 	own := map[string]func(){
 		"allow-remote-transmit":        func() { rights.AllowRemoteTransmit = true },

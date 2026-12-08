@@ -3,19 +3,15 @@
 //
 
 // The decisions of the MCData server features of TS 24.282 step 6 package D, kept apart from the SIP engine so that
-// they can be tested on their own (tests/test_mcdata_features.cpp): the rights of the user profile they read, the
-// affiliation status subscriptions to another user (clause 8.3.2.4), ad hoc group determination (clause 24.4.7.2),
+// they can be tested on their own (tests/test_mcdata_features.cpp): the rights of the user profile they read,
 // the deferred list (clause 11.3), the ad hoc group emergency alert (clauses 16.2A.3, 6.3.7.2.8 and 6.3.7.2.9) and the regroup using
 // a preconfigured group (clauses 23.2.3 and 23.3.3).
 //
 // Where the specification leaves a point open, this coding takes:
 //   - the rights: the CMS serves one user record per user (services/internal/common/config.go User). The MCData user
-//     profile elements <allow-request-affiliated-groups>, <allow-request-to-affiliate-other-users> and <allow-regroup>
-//     (TS 24.484 clause 10.3.2.1) are read from its "mcdata" object when there, else from the record's own
-//     "request_affiliated_groups", "affiliate_others" and "regroup" (the same elements of the MCPTT profile the record
-//     also carries);
-//   - the ad hoc group identity of a determination (clause 24.4.7.2 step 3) and the regroup: a URI of the server's
-//     domain with a random user part; the ad hoc group lives as long as an ad hoc group of a data communication;
+//     profile element <allow-regroup> (TS 24.484 clause 10.3.2.1) is read from its "mcdata" object when there, else
+//     from the record's own "regroup" (the same element of the MCPTT profile the record also carries);
+//   - the identity of the regroup: a URI of the server's domain with a random user part;
 //   - an ad hoc group emergency alert's cancellation (clause 16.2A.3.2 step 4 d)) is told to the members and the
 //     alert's originator, except its sender (answered by the receipt).
 //
@@ -41,8 +37,6 @@ namespace mcx::features {
 using Json = nlohmann::json;
 
 //------------------------------------------------------------------------------
-// TS 24.282 annex D.3: the MIME type of the (de-)affiliation request of negotiated mode (clauses 8.2.4, 8.3.2.8).
-inline constexpr const char *affiliation_command_mime = "application/vnd.3gpp.mcdata-affiliation-command+xml";
 // TS 24.282 annex D.6: the regroup request (clauses 23.2.1.1, 23.3.1.1, 23.2.1.2).
 inline constexpr const char *regroup_mime = "application/vnd.3gpp.mcdata-regroup+xml";
 
@@ -55,18 +49,6 @@ inline bool profile_right(const Json &profile, const char *key) {
   const auto right = profile.find(key);
   return right != profile.end() && right->is_boolean() && right->get<bool>();
 }
-
-//------------------------------------------------------------------------------
-// TS 24.282 clause 8.3.2.4 step 4: the originating user may learn another user's affiliation status
-// (<allow-request-affiliated-groups>, or the right to change it, <allow-request-to-affiliate-other-users>).
-inline bool may_watch_affiliation(const Json &profile) {
-  return profile_right(profile, "request_affiliated_groups") || profile_right(profile, "affiliate_others");
-}
-
-//------------------------------------------------------------------------------
-// TS 24.282 clause 8.3.2.3 step 4 (mandatory mode) and clause 8.3.2.8 step 3 (negotiated mode): the originating user
-// may change another user's affiliation status (<allow-request-to-affiliate-other-users>).
-inline bool may_affiliate_others(const Json &profile) { return profile_right(profile, "affiliate_others"); }
 
 //------------------------------------------------------------------------------
 // TS 24.282 clauses 23.2.3.1 step 3 and 23.3.3.1 step 3: the user may create (and remove) a regroup (<allow-regroup>).
@@ -235,31 +217,6 @@ inline std::vector<std::string> pre_refer_targets(const std::vector<std::string>
     if (!target.empty() && std::find(out.begin(), out.end(), target) == out.end()) out.push_back(target);
   }
   return out;
-}
-
-//------------------------------------------------------------------------------
-// TS 24.282 clause 8.3.2.4 steps 1 to 5 at the combined originating and terminating participating function: the
-// answer to an initial SUBSCRIBE for the affiliation status of `served` from `originating`: 200 for the user's own;
-// 404 for a user not served here (clause 8.3.2.10 would forward it; no other server is known); 403 for an originating
-// user without the right (step 4); else 200.
-inline int affiliation_watch_status(std::string_view served, std::string_view originating, bool served_here,
-                                    bool authorised) {
-  if (served == originating) return 200;
-  if (!served_here) return 404;
-  return authorised ? 200 : 403;
-}
-
-//------------------------------------------------------------------------------
-// TS 24.282 clause 8.3.2.8 steps 1 to 3: the answer of the terminating participating function to an affiliation
-// status change request in negotiated mode: 0 (forward it, steps 4 and 5) for an authorised originating user and a
-// target served here; 403 for a request without a target or an unauthorised originating user (step 3); 404 for a
-// target not served here (or not service authorised).
-inline int negotiated_affiliation_status(std::string_view target, std::string_view originating, bool served_here,
-                                         bool authorised) {
-  if (target.empty() || originating.empty()) return 403;
-  if (!authorised) return 403;
-  if (!served_here) return 404;
-  return 0;
 }
 
 //------------------------------------------------------------------------------

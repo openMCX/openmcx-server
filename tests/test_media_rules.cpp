@@ -101,6 +101,25 @@ static void Clause_9_2_3_4_4_CalledAliasReachesTheSelectedUser() {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.282 clauses 21.2.5A.1 and 21.3.1 for a file sent over the media plane (clause 10.2.5): its copy is deposited
+// under the media type of its file-selector (RFC 5547 section 6) and with its name in the Content-Disposition of its
+// payload part (OMA NMS clause 6.1.5); the controlling function hands a copy over to a participating function up to
+// max_store_copy_bytes.
+static void Clause_21_3_1_MediaPlaneFileCopy() {
+  assert(file_selector_type("name:\"plan.txt\" type:text/plain size:42 hash:sha-256:AB:CD") == "text/plain");
+  assert(file_selector_type("name:\"type:x/y\" size:42") == "application/octet-stream");
+  assert(file_selector_type("type:image/png;q=1 size:1") == "image/png");
+  assert(file_selector_type("size:42") == "application/octet-stream");
+  assert(file_selector_type("type:bad size:42") == "application/octet-stream");
+  assert(file_selector_type("") == "application/octet-stream");
+  assert(attachment_disposition("") == "form-data; name=\"attachments\"");
+  assert(attachment_disposition("plan.txt") == "form-data; name=\"attachments\"; filename=\"plan.txt\"");
+  assert(attachment_disposition("a\"b\\c\r\nd") == "form-data; name=\"attachments\"; filename=\"abcd\"");
+  assert(store_copy_fits(0) && store_copy_fits(max_store_copy_bytes) && !store_copy_fits(max_store_copy_bytes + 1));
+  assert(std::string_view(store_copy_mime) != "application/vnd.3gpp.mcdata-info+xml");
+}
+
+//------------------------------------------------------------------------------
 // TS 24.282 clause 6.3.7.1.1: the re-INVITE to the other participants passes the emergency alert of a group upgrade on
 // (3) c): <alert-ind> "true" when authorised, else "false"), marks the upgrade from imminent peril (3) d)), and on an
 // authorised cancellation of the alert copies <alert-ind> "false" and <originated-by> (4) b) ii)).
@@ -130,6 +149,7 @@ static void Rfc_4028_RefreshReinviteIsNotAPriorityChange() {
 }
 
 int main() {
+  Clause_21_3_1_MediaPlaneFileCopy();
   Rfc_4028_RefreshReinviteIsNotAPriorityChange();
   Clause_6_3_7_1_1_GroupUpgradeRelaysTheAlert();
   Clause_9_2_3_4_4_CalledAliasReachesTheSelectedUser();

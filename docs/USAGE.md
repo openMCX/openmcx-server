@@ -55,6 +55,19 @@ tools/mcx compose exec -T client-a mcx-client --config /config/client-a.json --c
 tools/mcx compose exec -T client-b mcx-client --config /config/client-b.json --status
 ```
 
+### Certificate revocation
+
+Every OpenMCX program checks the certificates of its TLS peers against the CRL of the distribution point they name
+(TS 33.310 clauses 6.3.1, 7.1 and 7.6): an `http://` URI in the certificate's CRL distribution points extension, whose
+CRL is fetched over plain HTTP, cached until its nextUpdate (refreshed after an hour) and refused when it lists the
+certificate. No key turns it on: the certificates decide. A certificate without a distribution point is not checked,
+except by the Linux client's HTTPS client with `tls.crl_file` (a PEM file of CRLs that every certificate of the
+server's chain needs one of). A distribution point that cannot be reached makes the handshake fail, so serve it where
+the programs reach it. The limits (5 s per fetch, 1 MiB per CRL, 32 cached distribution points) are fixed; the
+programs report each fetch as a `crl_fetched` or `crl_fetch_failed` event. The SIP core reads the Credential Service's
+CRL file instead. `tools/prepare-prearranged-test.py --crl-distribution-point` builds a lab whose certificates name
+`http://crl:8080/lab.crl` (regression lab `crl-distribution-point`).
+
 ## 3. MCPTT commands
 
 | Command | What it does | Tests |
@@ -74,6 +87,14 @@ tools/mcx compose exec -T client-b mcx-client --config /config/client-b.json --s
 
 Rights come from the users' rulesets in `config/lab.json` (for example `private_call`); private calls need no
 affiliation, and a chat or ad hoc call affiliates implicitly.
+
+Two local-policy options of the MCPTT server, both off by default, are set in `config/generated/mcptt-server.json`
+(restart the server after a change; `tools/prepare-prearranged-test.py` sets them with the flags named):
+
+| Key | What it does | Lab flag |
+|---|---|---|
+| `mcptt.implicit_grant_in_answer` | An implicit floor request (`call implicit=<wav>` and the like) whose offer carries `mc_granted` is granted by `mc_granted` in the 200 (OK) when the floor is free, instead of by a Floor Granted message (TS 24.380 §14.3.4). The Linux client offers `mc_granted` with its `mcptt.offer_granted` (client 45e7bc9 or later takes the grant; earlier ones fail the call's floor) | `--grant-in-answer` (sets both) |
+| `mcptt.adhoc_call.auto_commencement` | Ad hoc group calls commence automatically: every invitee's INVITE carries `Answer-Mode: Auto`, whatever its Answer-Mode Indication (TS 24.379 §17.3.2.1.2 step 7 ii). A Linux client set to manual answer still rings (§17.2.2.1.2 step 9 b leaves it to the client) | `--adhoc-auto-commencement` |
 
 ## 4. MCData commands
 
@@ -136,7 +157,7 @@ python3 tools/prepare-prearranged-test.py --directory <lab> --project kc --priva
   --images <tag> --client-image openmcx-client:<tag> --keycloak quay.io/keycloak/keycloak:26.3.3
 C=".cache/deps/docker-compose-linux-x86_64 -p kc -f <lab>/compose.json"
 $C up -d --wait idms
-docker run --rm -u "$(id -u):$(id -g)" --network kc_mcx -v <lab>:<lab> -v "$PWD/tools:/tools:ro" openmcx-dev:0.5 \
+docker run --rm -u "$(id -u):$(id -g)" --network kc_mcx -v <lab>:<lab> -v "$PWD/tools:/tools:ro" openmcx-dev:0.6 \
   python3 /tools/keycloak-sign-in.py <lab>
 $C up -d --wait
 ```

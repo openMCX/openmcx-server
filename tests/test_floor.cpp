@@ -1352,6 +1352,110 @@ void test_floor_ssrc_without_multiplexing() {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 6.3.4.8 ('G: Initialising' of a temporary group session): clause 6.3.4.8.2 entry (no Floor Idle,
+// no timer), clause 6.3.4.1 (a Floor Request or Floor Release in it is discarded), clause 6.3.4.8.3 (the floor
+// requests of the constituent groups are cached) and clause 6.3.4.8.4 (all final SIP responses: step 1 the highest
+// priority among the cached "general" requests and the initiator's implicit request is granted, the others get
+// Floor Revoke cause #4; step 2 "dual" requests are not acted on; step 3a the initiator's implicit request alone is
+// granted; step 3b without one the floor goes idle).
+void test_initialising() {
+  mcx::FloorArbitratorOptions options;
+  options.max_talk_ms = 1000;
+  options.idle_retry_ms = 100;
+  // Step 3b: no cached request and no implicit floor request: 'G: Floor Idle', Floor Idle to all, T7 started.
+  {
+    mcx::FloorArbitrator floor({"alice", "bob"}, options);
+    floor.initialise();
+    assert(floor.state() == mcx::FloorState::Initialising);
+    assert(floor.request("bob", 10).empty());
+    assert(floor.release("bob", 20).empty());
+    assert(floor.add("carol").empty());
+    floor.start_idle(30);
+    assert(floor.tick(10000).empty()); // no timers run (clause 6.3.4.8.1)
+    assert(!floor.owner().has_value());
+    const auto idle = floor.initialised(std::nullopt, 10000);
+    assert(idle.size() == 3);
+    assert_notice(idle[0], mcx::FloorNoticeKind::Idle, "alice", "");
+    assert_notice(idle[2], mcx::FloorNoticeKind::Idle, "carol", "");
+    assert(floor.state() == mcx::FloorState::Idle);
+    assert(floor.tick(10100).size() == 3);                  // T7 runs from the Floor Idle
+    assert(floor.initialised(std::nullopt, 10200).empty()); // left once only
+    const auto grant = floor.request("bob", 10300);
+    assert_notice(grant[0], mcx::FloorNoticeKind::Granted, "bob", "bob");
+  }
+  // Step 3a: the initiator's implicit floor request is granted once all final responses are in.
+  {
+    std::unique_ptr<mcx::MediaPlaneController> floor =
+        std::make_unique<mcx::FloorArbitrator>(std::vector<std::string>{"alice", "bob"}, options);
+    floor->initialise();
+    const auto grant = floor->initialised(mcx::InitiatorFloorRequest{"alice", 5, 0}, 100);
+    assert(grant.size() == 2);
+    assert_notice(grant[0], mcx::FloorNoticeKind::Granted, "alice", "alice");
+    assert(grant[0].priority == 5 && grant[0].duration_ms == 1000);
+    assert_notice(grant[1], mcx::FloorNoticeKind::Taken, "bob", "alice");
+    assert(floor->state() == mcx::FloorState::Taken);
+  }
+  // Step 1: a cached constituent request of a higher floor priority wins over the initiator, which gets Floor Taken;
+  // the other cached request gets Floor Revoke with cause #4. A request cached outside the state is discarded.
+  {
+    mcx::FloorArbitrator floor({"alice", "bob"}, options);
+    floor.cache_constituent_request({"dave", false, 9, 0});
+    floor.initialise();
+    floor.cache_constituent_request({"carol", false, 7, 0});
+    floor.cache_constituent_request({"erin", false, 3, 0});
+    floor.cache_constituent_request({"erin", false, 8, 0});   // a later body for the same user replaces the first
+    floor.cache_constituent_request({"frank", true, 200, 3}); // dual: not acted on
+    const auto notices = floor.initialised(mcx::InitiatorFloorRequest{"alice", 5, 0}, 100);
+    assert(notices.size() == 4);
+    assert_notice(notices[0], mcx::FloorNoticeKind::Revoke, "carol", "carol", 4);
+    assert(notices[0].priority == 7);
+    assert_notice(notices[1], mcx::FloorNoticeKind::Granted, "erin", "erin");
+    assert(notices[1].priority == 8);
+    assert_notice(notices[2], mcx::FloorNoticeKind::Taken, "alice", "erin");
+    assert_notice(notices[3], mcx::FloorNoticeKind::Taken, "bob", "erin");
+    assert(floor.owner() == std::optional<std::string>{"erin"} && floor.is_authorized("erin"));
+    assert(!floor.is_authorized("frank") && !floor.is_authorized("dave"));
+  }
+  // Step 1a ii: pre-emption first (clause 4.1.1.4): the initiator of an emergency call (level 3) wins over a
+  // constituent group's imminent peril talker (level 2) of a higher floor priority, and the talker is revoked; on equal
+  // priorities the initiator is granted; without an implicit floor request it is not a candidate.
+  {
+    mcx::FloorArbitrator floor({"alice", "bob"}, options);
+    floor.initialise();
+    floor.cache_constituent_request({"carol", false, 15, 2});
+    const auto notices = floor.initialised(mcx::InitiatorFloorRequest{"alice", 1, 3}, 100);
+    assert_notice(notices[0], mcx::FloorNoticeKind::Revoke, "carol", "carol", 4);
+    assert_notice(notices[1], mcx::FloorNoticeKind::Granted, "alice", "alice");
+  }
+  {
+    mcx::FloorArbitrator floor({"alice", "bob"}, options);
+    floor.initialise();
+    floor.cache_constituent_request({"carol", false, 5, 0});
+    const auto tie = floor.initialised(mcx::InitiatorFloorRequest{"alice", 5, 0}, 100);
+    assert_notice(tie[0], mcx::FloorNoticeKind::Revoke, "carol", "carol", 4);
+    assert_notice(tie[1], mcx::FloorNoticeKind::Granted, "alice", "alice");
+  }
+  {
+    mcx::FloorArbitrator floor({"alice", "bob"}, options);
+    floor.initialise();
+    floor.cache_constituent_request({"carol", false, 0, 0});
+    const auto notices = floor.initialised(std::nullopt, 100);
+    assert(notices.size() == 3);
+    assert_notice(notices[0], mcx::FloorNoticeKind::Granted, "carol", "carol");
+    assert_notice(notices[1], mcx::FloorNoticeKind::Taken, "alice", "carol");
+  }
+  // Only "dual" requests cached: as without a cached request (step 3).
+  {
+    mcx::FloorArbitrator floor({"alice", "bob"}, options);
+    floor.initialise();
+    floor.cache_constituent_request({"carol", true, 0, 0});
+    const auto notices = floor.initialised(mcx::InitiatorFloorRequest{"alice", 0, 0}, 100);
+    assert(notices.size() == 2);
+    assert_notice(notices[0], mcx::FloorNoticeKind::Granted, "alice", "alice");
+  }
+}
+
+//------------------------------------------------------------------------------
 // Runs every floor control test.
 int main() {
   test_preemptive_floor_request();
@@ -1382,5 +1486,6 @@ int main() {
   test_floor_revoke_request();
   test_broadcast_fields();
   test_floor_ssrc_without_multiplexing();
+  test_initialising();
   std::cout << "floor tests passed\n";
 }

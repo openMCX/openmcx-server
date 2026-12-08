@@ -152,9 +152,9 @@ std::optional<EmergencyLocation> McServer::message_location(const SipMessage &me
 std::vector<BodyPart> McServer::priority_parts(const McpttInfo &request, const PriorityState *state) const {
   auto info = request;
   // TS 24.379 clause 6.3.3.1.12 steps 2 and 3: an emergency alert carries the <mc-org> of its originator, the
-  // <MissionCriticalOrganization> of the user profile, which is the system's (service configuration).
+  // <MissionCriticalOrganization> of the user profile.
   if (info.alert == true && info.organization.empty())
-    info.organization = service_config_.value("organization", std::string{});
+    info.organization = user_organization(info.originated_by.empty() ? info.calling_user : info.originated_by);
   auto parts = service_parts(info);
   if (info.alert == true) {
     if (!state) {
@@ -190,6 +190,9 @@ void McServer::priority_message(User &target, McpttInfo info, bool receipt) {
 // a participant in a SIP re-INVITE; a failed one is retried. A participant whose call is over its pre-established
 // session gets it in the session's dialog, the only one with its client (priority_reinvite_dialog), with "the media
 // parameters as currently established" there: the session's (clause 6.3.2.1.1.2), with the leg's floor priority.
+// The re-INVITE is the participating function's towards the terminating client (TS 24.379 clauses 10.1.1.3.6 step
+// 2, 10.1.2.3.1.4 step 3, 10.1.2.3.2.2 step 1 and 11.1.1.3.3 step 4; TS 24.281 the same clauses), so clause
+// 6.3.2.2.10 step 1 (TS 24.281 clause 6.3.2.2.10 step 1): the option tag "tdialog" in a Supported header field.
 void McServer::send_priority_notification(const std::shared_ptr<Leg> &leg) {
   if (!leg->active || leg->priority_notification_pending || leg->priority_notifications.empty() ||
       monotonic_ms() < leg->priority_notification_retry)
@@ -206,6 +209,8 @@ void McServer::send_priority_notification(const std::shared_ptr<Leg> &leg) {
     offer.floor_priority = leg->local.floor_priority;
   }
   leg->priority_notification_pending = true;
+  auto headers = notification.headers;
+  headers.push_back({"Supported", "tdialog"});
   try {
     sip_.reinvite(
         priority_reinvite_dialog(leg->dialog, pre_session_dialog), offer, priority_parts(notification.info, &state),
@@ -223,7 +228,7 @@ void McServer::send_priority_notification(const std::shared_ptr<Leg> &leg) {
             event("priority_notification_retry", {{"user_id", leg->user}, {"status", response.status_code}});
           }
         },
-        notification.headers);
+        headers);
   } catch (const std::exception &error) {
     leg->priority_notification_pending = false;
     leg->priority_notification_retry = monotonic_ms() + 500;
@@ -243,7 +248,7 @@ void McServer::send_priority_notification(const std::shared_ptr<Leg> &leg) {
 // member); it is never re-INVITEd (clause 12.1.3.2 1) b) iii) and 2) d) iii): "the other affiliated and joined
 // members").
 void McServer::priority_fanout(const std::string &group, const std::string &sender, McpttInfo change, bool alert_only,
-                               EmergencyChange emergency, bool tell_sender) {
+                               EmergencyChange emergency, bool tell_sender, bool was_imminent) {
   change.calling_group = group;
   change.calling_user = sender;
   change.broadcast.reset(); // state notifications describe priority, not the call type
@@ -280,15 +285,26 @@ void McServer::priority_fanout(const std::string &group, const std::string &send
         info.request_uri = target.id;
         // Each notification describes the authoritative call state, so an unsent
         // transition can be superseded without building an unbounded queue.
+        // TS 24.379 clause 6.3.3.1.15 step 5) b) (TS 24.281 clause 6.3.3.1.14): an ended imminent peril state is told
+        // with <emergency-ind> and <imminentperil-ind> both "false"; clause 6.3.3.1.6 step 4) (TS 24.281 clause
+        // 6.3.3.1.5): an ended emergency state with <emergency-ind> "false". Clause 6.3.3.1.6 step 3) d) (TS 24.281
+        // clause 6.3.3.1.5): an emergency state that follows an imminent peril state (the upgrade of its NOTE) adds
+        // <imminentperil-ind> "false".
         if (!state.emergency && !state.imminent) {
           info.emergency = false;
-          info.imminent_peril.reset();
+          if (change.imminent_peril == false)
+            info.imminent_peril = false;
+          else
+            info.imminent_peril.reset();
         } else if (state.imminent) {
           info.emergency.reset();
           info.imminent_peril = true;
         } else {
           info.emergency = true;
-          info.imminent_peril.reset();
+          if (was_imminent)
+            info.imminent_peril = false;
+          else
+            info.imminent_peril.reset();
         }
         const auto keep = leg->priority_notification_pending ? 1u : 0u;
         while (leg->priority_notifications.size() > keep) leg->priority_notifications.pop_back();

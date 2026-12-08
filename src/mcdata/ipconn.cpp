@@ -183,13 +183,15 @@ void DataServer::ipcon_invite_target(const std::shared_ptr<IpconSession> &tunnel
     // TS 33.180 annex E.6.10: the recipient's CSK may no longer be used: this message is not sent (never in the clear).
     return csk_expired_not_sent(info.request_uri, "ipconn", error);
   }
+  // TS 24.282 clause 20.4.1 step 8: towards the terminating participating function serving the user (split.cpp).
+  const auto *recipient = by_id(info.request_uri);
   const auto dialog = sip_.invite_sdp(
-      sip, tunnel->target_sdp, sealed,
+      recipient ? request_target(*recipient) : sip, tunnel->target_sdp, sealed,
       [this, tunnel](const SipResponse &response) {
         if (response.status_code >= 200)
           pending_.push_back([this, tunnel, response] { ipcon_target_answered(tunnel, response); });
       },
-      headers);
+      recipient ? request_headers(*recipient, std::move(headers)) : headers);
   tunnel->target_dialog = dialog;
   ipcons_[dialog] = tunnel;
 }

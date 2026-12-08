@@ -69,14 +69,14 @@ Values not assigned by the specifications:
 ## Run a separate lab
 
 ```bash
-docker build -t openmcx-dev:0.5 -f docker/Dockerfile.dev .
+docker build -t openmcx-dev:0.6 -f docker/Dockerfile.dev .
 docker build -t openmcx:<tag> -f docker/Dockerfile .
 python3 tools/prepare-prearranged-test.py --directory artifacts/dpp-lab --project openmcx-dpp \
   --debug-sip --private-call --mcdata --protected --key-parameters-iei 0x79 --image openmcx:<tag>
 C=".cache/deps/docker-compose-linux-x86_64 -p openmcx-dpp -f artifacts/dpp-lab/compose.json"
 $C up -d --wait mcdata-server
 docker run -d --rm --name openmcx-dpp-capture --network "container:$($C ps -q mcdata-server)" \
-  --cap-drop ALL --cap-add NET_RAW openmcx-dev:0.5 tcpdump -Z root -i eth0 -U --immediate-mode -s 0 -w /tmp/c.pcap tcp   # SIP and MSRP
+  --cap-drop ALL --cap-add NET_RAW openmcx-dev:0.6 tcpdump -Z root -i eth0 -U --immediate-mode -s 0 -w /tmp/c.pcap tcp   # SIP and MSRP
 $C up -d --wait
 python3 tests/integration/mcdata_protected_scenario.py \
   --compose artifacts/dpp-lab/compose.json --artifacts artifacts/dpp-lab/artifacts --project openmcx-dpp
@@ -87,6 +87,8 @@ python3 tests/integration/verify_mcdata_protected.py artifacts/dpp-lab/artifacts
   --output artifacts/dpp-lab/artifacts/integration/mcdata-protected-wire.json
 $C down -v
 ```
+
+`--mcdata-adhoc-security` (with `--mcdata --protected`) adds the group `sip:adhoc-security@<domain>` (preconfigured use only, protected, every lab user an MCData member) and names it in `mcdata.adhoc.security_groups` of the MCData servers and in `mcdata.adhoc_security_groups` of the clients. The client status then has `mcdata_adhoc_security` (ad hoc group to preconfigured group) and `mcdata_adhoc_key_ids` (the GMK-ID held of each such group), the sent and received entries a `key_group`, and the server status `adhoc_security_groups`. The lab `mcdata-split-adhoc-protected` runs the [split scenario](../integration/mcdata_split_scenario.py) with it and with protected payloads (checks SP-07A, 7 of them; `verify_mcdata_split.py --adhoc-security`, 3 checks): the determination and the ad hoc group SDS through two participating servers, over the signalling plane only.
 
 `--mcdata --protected` sets `mcdata.protect_payload` on every client (and `mcdata.authenticate_payload` with `--sign-payloads`), and `mcdata.protect_signalling` and `mcdata.confidentiality_protection` on every client and the MCData server. The MCData server also gets a `security` block. The `tamper-key` word in `sds tamper-key <MCData ID> <text>` is a test aid. It sends an altered I_MESSAGE with a new PCK, which the sender then forgets.
 
@@ -111,10 +113,21 @@ The protection unit tests and the Go tests pass. The regression runs the scenari
 | DP-10 | An SDS session reuses the pair's PCK; both parties' messages are decrypted | 6 |
 | DP-11 | A file over the media plane: protected with the pair's PCK; the recipient stores a file whose SHA-256 matches the original | 4 |
 | DP-12 | Files over HTTP: a one-to-one file names the PCK and is decrypted to the original; a group file travels in clear | 4 |
+| DH-01 | With `--mcdata-adhoc-security`: every client holds the GMK of the preconfigured group of the ad hoc groups, another key than the prearranged group's | 1 |
+| DH-02 | An ad hoc group determination (§24.2.7.2) is answered 200 with an ad hoc group identity and the preconfigured group; the server keeps the pair | 2 |
+| DH-03 | An ad hoc group SDS to the determined group is protected with the GMK-ID of the preconfigured group; the two invited users are told the group and decrypt; a user outside gets nothing | 5 |
+| DH-04 | A participant's reply to the ad hoc group is under the same GMK; the others decrypt it | 4 |
+| DH-05 | An ad hoc SDS to a list of users: the client determines a new ad hoc group first and protects the payload; both users decrypt | 4 |
+| DH-06 | A standalone SDS over the media plane to an ad hoc list: the 200 (OK) names the ad hoc group and the preconfigured group; the MSRP payload is under its GMK and both users decrypt | 6 |
+| DH-07 | An ad hoc SDS session: every participant opens it; messages of the initiator and of a participant are decrypted by the others | 7 |
+| DH-08 | A file over the media plane to an ad hoc list is protected with the GMK of the preconfigured group; both users store the original | 5 |
+| DH-09 | No payload of the ad hoc groups failed to open | 1 |
 | DS-02 | The server opened and sealed signalling bodies and refused none; the senders sealed, every client opened, none refused | 2 |
 | DX-01 | Every client and the server encrypted and decrypted XML content; the server refused none | 1 |
 | DA-01 | With `--sign-payloads`: every received message carried a verified signature; the senders signed, the recipients verified, nothing failed | 2 |
 | DA-02 | A message whose signature was altered (`tamper-sig` test aid) is refused by the recipient and never rendered | 3 |
+
+With `--mcdata-adhoc-security` the scenario makes 35 more checks (DH-01 to DH-09) and the verifier the checks W-16 to W-19: the `mcdata-protected` lab, which has both options, made 92 scenario checks and 195 wire checks over TCP (2 determinations, 9 ad hoc group SDS requests sent and delivered, 9 ad hoc INVITEs and 21 ad hoc MSRP payloads and file chunks under the GMK-ID of the preconfigured group), and 92 scenario checks over TLS. The counts that follow are those of the lab without the option.
 
 The scenario makes 52 checks, including readiness, and 57 with `--sign-payloads`, where the verifier makes 145 checks over the signed SIP payloads and checks that every MSRP payload is signed. The [wire verifier](../integration/verify_mcdata_protected.py) decodes the capture of SIP and MSRP at the MCData server independently. It passed 118 checks over:
 
@@ -140,6 +153,10 @@ The capture contains no MCData ID and no access token anywhere. The capture of t
 | W-13 | No access token (the JWT prefix `eyJhbGci`) anywhere in the capture |
 | W-14 | Every signalling body inside an MSRP SEND is protected (bit 7) |
 | W-15 | With signing: every DATA PAYLOAD, in SIP and in MSRP, is an Authenticated Payload (0xc3) with an ECCSI Signature element of 129 octets |
+| W-16 | With `--mcdata-adhoc-security`: the ad hoc group determinations carry no payload and no `<preconfigured-group-id>`, and each is answered 200 with the `<preconfigured-group-id>` of the preconfigured group (§24.4.7.2) |
+| W-17 | Every ad hoc group SDS, sent and delivered, names the preconfigured group; its payload is under the GMK-ID of that group, and no other request type uses that GMK-ID |
+| W-18 | The initiator's ad hoc INVITEs carry `<end-to-end-security>`; every invitation names the `<preconfigured-group-id>` and carries no `<end-to-end-security>` (§24.4.2.1.1 step 7 d)); the 200 (OK) to the initiator names it (§24.4.2.2) |
+| W-19 | The ad hoc payloads and file in MSRP are under the GMK-ID of the preconfigured group |
 
 The [standalone SDS scenario](MCDATA_SDS_TEST.md) was run again on the protected fixture: 163 checks, every one-to-one and group payload protected, and 69 signalling bodies opened and 60 sealed by the server, none refused. The six SD-10 checks that send to groups other than the protected group check that the client refuses to send without a GMK for them. On a clear fixture they check the server's rejections as before.
 
@@ -166,7 +183,8 @@ A service authorisation PUBLISH carrying the access token, the CSK I_MESSAGE and
 
 | Area | Gap |
 |---|---|
-| Other MCData messages | Ad hoc group SDS, sessions and files (clause 24) stay clear: they need the GMK of a preconfigured group. Group files over HTTP are clear (see above). A multi-message file series is covered by unit tests only, because the lab's FD limit is 4000 octets. |
+| Ad hoc groups | Not exercised: a participant that is not a member of the preconfigured group (left out; unit tests only), the 403 refusals (a request that asks for another protection than the ad hoc group's, a payload in the clear to a protected ad hoc group; unit tests only), ad hoc groups by criteria with end-to-end security, files over HTTP to an ad hoc group, the emergency alert of an ad hoc group, the media plane on split servers, and the Android client (not built). |
+| Other MCData messages | Group files over HTTP are clear (see above). A multi-message file series is covered by unit tests only, because the lab's FD limit is 4000 octets. |
 | Signalling protection | The CSK is uploaded once, not renewed by key download (24.282 §7.2.5), and has no MuSiK. |
 | Signed payloads | Files are not signed; TS 33.180 §8.5 lists only the Authenticated Data Payload. Signatures are checked against the sender's MCData ID from its own KMS, and there is no cross-KMS verification. |
 | XML protection | XML integrity protection (xmlsig HMAC, `application/vnd.3gpp.mcptt-signed+xml`, warning 139) is not implemented. Confidentiality covers mcdata-info, resource-lists and the affiliation and functional-alias PIDF bodies. The location-info, conference-info and regroup bodies are not covered. MCPTT XML confidentiality and integrity are in the [MCPTT XML protection tests](../mcptt/XML_PROTECTION_TEST.md). |
