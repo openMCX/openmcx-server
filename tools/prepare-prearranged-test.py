@@ -291,6 +291,9 @@ def square(lat, lon, half):
 LOCATION_ZONE = square(48.01, 2.0, 0.002)
 LOCATION_HAZARD = square(48.05, 2.05, 0.003)
 LOCATION_GROUP_AREA = square(48.02, 2.02, 0.003)
+# The area whose entry and exit trigger a report to the SEAL location management server (TS 24.545 clause 7.4,
+# <geographical-area-change>), away from the others.
+SEAL_ZONE = square(48.3, 2.3, 0.01)
 
 
 # ------------------------------------------------------------------------------
@@ -420,6 +423,13 @@ def add_seal_location(fixture):
         identity=f"sip:lms@{site['domain']}",
         periodic_seconds=2,
         minimum_interval=1,
+        # The other triggers of the clients' <triggering-criteria> (TS 24.545 clause 6.2.2.3.1 c) 2) ii) B)).
+        travelled_distance=500,
+        cell_change=dict(any=True),
+        area_change=dict(enter=dict(polygon=SEAL_ZONE), exit=dict(polygon=SEAL_ZONE)),
+        events=['location-configuration-received'],
+        # A stored position older than this is asked of the client again (TS 24.545 clause 6.2.4.2 b) and c)).
+        report_validity=3,
         val_servers=[service, service.replace('sip:mcptt@', 'sip:mcdata@')],
     )
     site_file.write_text(json.dumps(site, indent=2) + '\n')
@@ -427,6 +437,10 @@ def add_seal_location(fixture):
         cfg = json.loads(path.read_text())
         if path.stem.startswith(('mcptt-server', 'mcptt-part', 'mcdata-server', 'mcdata-part')) and 'common' in cfg:
             cfg['common']['lms'] = 'https://lms:8443'
+            # TS 24.545 clause 6.2.6.1.1.1 a): the MCData server subscribes over SIP, at the PSI of the SLM-S: the
+            # MCPTT server is the SIP front of the location management server.
+            if 'mcdata' in cfg:
+                cfg['mcdata']['seal_lm_psi'] = service
         elif path.stem.startswith('client-') and 'endpoints' in cfg:
             # endpoints.cms is the CMS XCAP root URI (TS 24.484), .../cms/xcap-root behind the HTTP proxy.
             cfg['endpoints']['lms'] = cfg['endpoints']['cms'].removesuffix('/xcap-root').rsplit('/', 1)[0] + '/lms'
@@ -2489,6 +2503,24 @@ def main():
         '(clause 14.3.8) and send floor control with their own SSRC',
     )
     parser.add_argument(
+        '--media-latching',
+        action='store_true',
+        help='the MCPTT server latches to the source of its clients\' media and floor control (media.latching, RFC '
+        '4961), for clients behind a NAT',
+    )
+    parser.add_argument(
+        '--unreachable-client',
+        action='store_true',
+        help='client-b offers and answers with a media address it cannot be reached at (media.advertise 192.0.2.10, '
+        'RFC 5737), as behind a NAT, and sends keepalives (media.nat_keepalive_s, RFC 6263)',
+    )
+    parser.add_argument(
+        '--media-netem',
+        action='store_true',
+        help='for media_netem_scenario.py: client-c does not reorder received speech nor conceal its losses '
+        '(media.reorder_ms 0), as the reference beside client-b, which does',
+    )
+    parser.add_argument(
         '--multicast',
         action='store_true',
         help='MBMS delivery of group call media over a pre-activated bearer (TS 24.380 clause 10): client-d outside',
@@ -3030,6 +3062,13 @@ def main():
             cfg['mcptt']['offer_floor_ssrc'] = False
         if args.grant_in_answer:
             cfg['mcptt']['implicit_grant_in_answer' if role in servers else 'offer_granted'] = True
+        if args.media_latching and role in servers:
+            cfg['media']['latching'] = True
+        if args.unreachable_client and role == 'client-b':
+            # RFC 5737: 192.0.2.0/24 is for documentation, routed nowhere.
+            cfg['media'].update(advertise='192.0.2.10', nat_keepalive_s=5)
+        if args.media_netem and role == 'client-c':
+            cfg['media']['reorder_ms'] = 0
         path.write_text(json.dumps(cfg, indent=2) + '\n')
     if args.multicast or args.mbs:
         add_multicast(fixture, args.protected, args.mbs)

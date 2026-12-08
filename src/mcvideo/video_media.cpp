@@ -59,16 +59,23 @@ void McvideoServer::service_media_packets(Leg &leg) {
 void McvideoServer::video_packet(Leg &leg, const Datagram &datagram) {
   const auto session = leg.session;
   const bool open = session->no_media_control;
-  if (!eligible(leg) || !leg.remote->video ||
-      !UdpSocket::matches(datagram.source, leg.remote->address, leg.remote->video->port)) {
+  // RFC 4961 (media.latching): as for speech (McServer::audio_packet); protected video latches only from the address
+  // the transmission control channel latched to.
+  const auto source = eligible(leg) && leg.remote->video
+                          ? latch_check(leg, LatchStream::video, datagram, leg.local.protected_media)
+                          : LatchVerdict::refused;
+  if (source == LatchVerdict::refused) {
     status_["media_dropped"] = status_.value("media_dropped", 0u) + 1;
     return;
   }
+  if (leg.latch.enabled && media_keepalive(leg, LatchStream::video, datagram, leg.remote->video->payload_type,
+                                           open ? leg.remote->video->ssrc : 0))
+    return;
 
   // TS 24.581 clauses 6.3.5.3.8 and 6.3.5.4.6: video from a participant without permission is not forwarded.
   if (!open && session->arbitrator->owner() != leg.user) {
     status_["media_dropped"] = status_.value("media_dropped", 0u) + 1;
-    if (datagram.bytes.size() > 12) unpermitted_media(leg); // RTP media with payload
+    if (datagram.bytes.size() > 12 && source == LatchVerdict::peer) unpermitted_media(leg); // RTP media with payload
     return;
   }
   auto packet = decode_rtp(datagram.bytes);
@@ -77,6 +84,7 @@ void McvideoServer::video_packet(Leg &leg, const Datagram &datagram) {
   const auto expected = open ? leg.remote->video->ssrc : leg.video_ssrc;
   if (packet.ssrc != expected || packet.payload_type != leg.remote->video->payload_type)
     throw std::runtime_error("video RTP negotiation mismatch");
+  latch_source(leg, LatchStream::video, datagram);
   session->last_media = monotonic_ms();
   if (!open) session->arbitrator->media_received(leg.user, session->last_media);
   if (leg.local.protected_media) {
@@ -100,8 +108,8 @@ void McvideoServer::video_packet(Leg &leg, const Datagram &datagram) {
         if (!std::exchange(multicast_sent, true)) send_subchannel(datagram.bytes, *session, true);
         continue;
       }
-      dst->video->send(datagram.bytes, dst->remote->address, dst->remote->video->port);
-      status_["video_forwarded"] = status_.value("video_forwarded", 0u) + 1;
+      if (send_to_peer(*dst, LatchStream::video, datagram.bytes))
+        status_["video_forwarded"] = status_.value("video_forwarded", 0u) + 1;
     }
     return;
   }
@@ -131,8 +139,8 @@ void McvideoServer::video_packet(Leg &leg, const Datagram &datagram) {
     }
     packet.payload_type = dst->remote->video->payload_type;
     packet.payload = relay_payload(payload, RtpCodec::h264, false, false);
-    dst->video->send(encode_rtp(packet), dst->remote->address, dst->remote->video->port);
-    status_["video_forwarded"] = status_.value("video_forwarded", 0u) + 1;
+    if (send_to_peer(*dst, LatchStream::video, encode_rtp(packet)))
+      status_["video_forwarded"] = status_.value("video_forwarded", 0u) + 1;
   }
 }
 

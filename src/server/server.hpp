@@ -26,6 +26,7 @@
 #include "mcx/ice.hpp"
 #include "mcx/key_client.hpp"
 #include "mcx/key_documents.hpp"
+#include "mcx/latching.hpp"
 #include "mcx/location.hpp"
 #include "mcx/mbms.hpp"
 #include "mcx/mbms_usage.hpp"
@@ -347,6 +348,9 @@ protected:
     // clause 6.3.5.3.8.
     bool sends_without_permission = false, released_floor = false;
     std::uint64_t unpermitted_revoke_ms = 0, unpermitted_media_ms = 0;
+    // RFC 4961 (media.latching, include/mcx/latching.hpp): the addresses the client's media, media plane control and
+    // video latched to; set from each negotiated SDP by set_leg_remote. Off (the SDP addresses) unless configured.
+    MediaLatch latch;
   };
 
   //------------------------------------------------------------------------------
@@ -1181,7 +1185,9 @@ protected:
 
   // ---- Group calls (group_call.cpp): TS 24.379 clause 10.1 ----
 
-  void validate_remote(const std::string &user, const MediaDescription &media, bool uncontrolled_allowed = false);
+  // latches: the media is that of a leg of this server, whose streams latch with media.latching (not a relay's).
+  void validate_remote(const std::string &user, const MediaDescription &media, bool uncontrolled_allowed = false,
+                       bool latches = true);
 
   [[nodiscard]] MediaDescription initial_answer_media(const Leg &leg) const;
 
@@ -1560,7 +1566,8 @@ protected:
   // ---- Location from the SEAL location management server (seal_location.cpp): TS 24.545 ----
   // This server is a VAL server of TS 24.545 (V19.4.0): it subscribes to users'
   // location at its system's location management server (clause 6.2.6.1.2), is notified
-  // of it (clause 6.2.7) and asks for it on demand (clause 6.2.8.1). Having no HTTP listener, it receives the
+  // of it (clause 6.2.7), asks for it on demand (clause 6.2.8.1), asks which users are in an area (clause 6.2.9.1)
+  // and cancels a client's reporting triggers (clause 6.2.5.3). Having no HTTP listener, it receives the
   // notifications on a long-poll channel at the location management server, read
   // by a thread of its own.
   //------------------------------------------------------------------------------
@@ -1572,6 +1579,8 @@ protected:
   };
 
   std::shared_ptr<SealChannel> seal_channel_;
+
+  std::shared_ptr<SealChannel> seal_open_channel(const std::string &val);
 
   void seal_stop_channel();
   std::string seal_subscription_;
@@ -1592,9 +1601,36 @@ protected:
 
   void seal_locate(const std::string &users, bool history);
 
+  // TS 24.545 clause 6.2.9.1: the users in an area.
+  void seal_query(const std::string &area);
+
+  // TS 24.545 clause 6.2.5.3: cancels a user's location reporting triggers.
+  void seal_cancel(const std::string &user);
+
   void seal_command(const std::string &command);
 
   void seal_tick();
+
+  // The SIP front of the location management server (TS 24.545 clauses 6.2.6.2.1 and 6.2.7.2): the subscriptions the
+  // other MC service servers of this system made over SIP, by server, and the channel their notifications are
+  // fetched on.
+  struct SealFront {
+    std::set<std::string> subscriptions;
+    std::shared_ptr<SealChannel> channel;
+    unsigned sent = 0; // notifications and subscription ends sent on
+  };
+
+  std::map<std::string, SealFront> seal_front_;
+
+  bool seal_front_request(const SipMessage &message, SipResponse &response);
+
+  void seal_front_forward(const std::string &server, const std::string &document);
+
+  void seal_front_send(const std::string &server, const std::string &document);
+
+  void seal_front_tick();
+
+  void seal_front_status();
 
   // ---- Temporary groups formed by the GMS (temporary_groups.cpp): TS 24.481 clauses 6.3.14 and 6.3.15 ----
   // The GMS combines groups into a temporary group: its document lists the
@@ -1747,6 +1783,27 @@ protected:
   void audio_packet(Leg &leg, const Datagram &datagram);
 
   void unpermitted_media(Leg &leg);
+
+  // RFC 4961 (media.latching): the source check of a packet on a leg's stream, the latch once it passed the stream's
+  // checks, and a packet sent to the stream's peer (false when it has none yet).
+  static std::pair<const std::string &, std::uint16_t> sdp_peer(const Leg &leg, LatchStream stream);
+
+  [[nodiscard]] LatchVerdict latch_check(const Leg &leg, LatchStream stream, const Datagram &datagram,
+                                         bool needs_control = false) const;
+
+  void latch_source(Leg &leg, LatchStream stream, const Datagram &datagram);
+
+  bool send_to_peer(Leg &leg, LatchStream stream, std::span<const std::uint8_t> bytes);
+
+  bool media_keepalive(Leg &leg, LatchStream stream, const Datagram &datagram, std::uint8_t payload_type,
+                       std::uint32_t sdp_ssrc);
+
+  void reset_latch(Leg &leg, const MediaDescription &media);
+
+  [[nodiscard]] std::string client_media_host(const std::string &user) const;
+
+  // The server option media.latching (default false).
+  [[nodiscard]] bool media_latching() const { return cfg_.at("media").value("latching", false); }
 
   void unpermitted_media_tick(const Session &session, std::uint64_t now);
 
@@ -2462,6 +2519,8 @@ public:
   // The SEAL polling thread is detached; it ends after its current long poll.
   virtual ~McServer() {
     if (seal_channel_) seal_channel_->running = false;
+    for (auto &[server, front] : seal_front_)
+      if (front.channel) front.channel->running = false;
   }
 
   void run();

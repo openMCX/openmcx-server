@@ -117,6 +117,7 @@ SipResponse McvideoServer::server_video_invite(const SipMessage &message, const 
   leg->dialog = message.dialog_id;
   leg->origin = true;
   leg->incoming_offer = true;
+  reset_latch(*leg, *message.remote_media);
   leg->remote = *message.remote_media;
   leg->local.payload_type = message.remote_media->payload_type;
   leg->local.octet_aligned = message.remote_media->octet_aligned;
@@ -171,7 +172,7 @@ void McvideoServer::stream_tick(const std::shared_ptr<Session> &session, std::ui
          session->playback[session->playback_next].first <= now - session->playback_start) {
     auto packet = session->playback[session->playback_next++].second;
     packet.payload_type = leg->remote->video->payload_type;
-    leg->video->send(encode_rtp(packet), leg->remote->address, leg->remote->video->port);
+    send_to_peer(*leg, LatchStream::video, encode_rtp(packet));
     session->last_media = now;
     status_["video_streamed"] = status_.value("video_streamed", 0u) + 1;
   }

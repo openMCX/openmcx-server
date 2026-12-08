@@ -10,7 +10,9 @@
 // 9.2.3.3.4, 10.2.4.3.2, 10.2.5.3.4, 20.3.2). The controlling function sends to the PSI of the terminating
 // participating function serving the user (clause 9.2.2.4.1.1 step 6), which it learns from the user's affiliations
 // and requests (how is out of the scope of TS 24.282, NOTE 4 there). The message store copies are kept by each user's
-// participating function (clause 21.3.1). Member functions of DataServer, declared in data_server.hpp.
+// participating function (clause 21.3.1); those of the communications over the media plane, whose MSRP media go to the
+// controlling function, are handed over by it (message_store.cpp). Member functions of DataServer, declared in
+// data_server.hpp.
 //
 // Specifications: TS 24.282 V19.7.0 (Rel-19), TS 23.282 V19.10.0 (Rel-19), TS 24.229 V19.7.0 (Rel-19), RFC 3261,
 // RFC 3903.
@@ -132,7 +134,8 @@ void DataServer::withdraw_affiliations(const User &user) {
 }
 
 //------------------------------------------------------------------------------
-// A request from a peer MCData server: a peer registration (TS 24.282 clause 8.3.3.3), an initial MESSAGE or INVITE
+// A request from a peer MCData server: a peer registration (TS 24.282 clause 8.3.3.3), a copy for the message store
+// of a user served here (clause 21.3.1, peer_store_copy), an initial MESSAGE or INVITE
 // for a user served here (the terminating participating function) or of a user the peer serves (the controlling
 // function), or a request within a dialog (dispatch).
 SipResponse DataServer::peer_request(const SipMessage &request, const std::string &peer) {
@@ -143,6 +146,10 @@ SipResponse DataServer::peer_request(const SipMessage &request, const std::strin
                         !ipcons_.contains(request.dialog_id) && !dialog_relays_.contains(request.dialog_id));
   if (!initial) return dispatch(request);
   if (request.request_uri != service_uri_) return reject(404, "", {}, "from a peer");
+  // TS 24.282 clause 21.3.1: the copy of a communication over the media plane the controlling function hands over for
+  // a user served here (message_store.cpp).
+  if (request.method == "MESSAGE")
+    if (const auto *copy = part(request, store_copy_mime)) return peer_store_copy(request, peer, *copy);
   // A participating function only terminates; a controlling one only originates; a combined one with peers terminates
   // what names a user it serves in <mcdata-request-uri>.
   bool terminating = participating_only();

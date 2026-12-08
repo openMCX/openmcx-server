@@ -11,8 +11,8 @@ and apply unchanged to MCData.
 | MCData-3 | MCData server – MCData server | SIP via SIP-3 | Not in present edition: the MCData server is one combined participating and controlling function |
 | MCData-6 | MCData server – EPS | Rx / N5 | Not applicable to the IP lab |
 | IWF-2 | Interworking function – MCData server | TS 29.582 | Not in scope |
-| MCData-7 | Message store client – MCData message store | HTTP | **Implemented** (MD-MS-01), from TS 24.282 clause 21 without the OMA NMS specifications ([message store tests](../../tests/mcdata/MCDATA_MESSAGE_STORE_TEST.md)) |
-| MCData-8 | MCData message store – MCData server | HTTP | **Implemented**: deposit by the MCData server of the communications a user chose to store; SDS and FD over HTTP only (MD-MS-01) |
+| MCData-7 | Message store client – MCData message store | HTTP | **Implemented** (MD-MS-01), from TS 24.282 clause 21, the object search and the folder content from OMA NMS V1.0 ([message store tests](../../tests/mcdata/MCDATA_MESSAGE_STORE_TEST.md)) |
+| MCData-8 | MCData message store – MCData server | HTTP | **Implemented**: deposit by the MCData server of the communications a user chose to store: SDS and FD over the signalling plane, HTTP and the media plane (MD-MS-01) |
 | MCData-9 | MC gateway server – MC gateway server | SIP | Not in present edition |
 | MCData-10 | Message notification client – notification server | HTTP | **Implemented**, LongPolling notification channels only (MD-MS-01) |
 | MCData-11 | MCData message store – notification server | HTTP | **Implemented** (MD-MS-01) |

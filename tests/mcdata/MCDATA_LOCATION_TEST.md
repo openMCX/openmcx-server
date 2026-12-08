@@ -17,6 +17,20 @@ Back to the [MCData test index](../MCDATA_TEST.md).
 
 The client keeps one reporting configuration per service. Both share the simulated position and radio identities (`location position`, `location radio`). MCData requests and changes use `mcdata-location request|configure`, with the same arguments as `location request|configure`. The client status has `mcdata_location`, `mcdata_location_last_request` and `mcdata_location_last_result`. The server status has `location`.
 
+## Location from the SEAL location management server over SIP (SLS-01 to SLS-04)
+
+The MCData server is also a VAL server of TS 24.545 V19.4.0 that supports SIP. It subscribes to users' location at the SEAL location management server (SLM-S) with SIP MESSAGE requests (§6.2.6.1.1) and is answered and notified in SIP MESSAGE requests (§6.2.6.2.1, §6.2.7). The SLM-S of this system is the HTTP service described in the [MCPTT location tests](../mcptt/LOCATION_TEST.md#seal-location-management-server-sl-01-to-sl-10); it has no SIP user agent.
+
+| Item | Behaviour | Reference |
+|---|---|---|
+| PSI of the SLM-S | `mcdata.seal_lm_psi`: the MCPTT public service identity. The MCPTT server is the SIP front of the SLM-S, as it is for the group and configuration management servers. The SIP core routes a SIP MESSAGE request with the SEAL ICSI from the MCData or MCVideo server to it, and asserts the service. | §6.2.6.1.1.1 a), b); RFC 6050 |
+| Subscription | `seal-subscribe <MCPTT ID>[,...] [interval] [expiry]` at the MCData server sends `<identity>` (its PSI) and a `<subscription>` with `<identities-list>`, `<time-interval-length>` and `<expiry-time>`. The users are named by their MCPTT ID, the identity the SLM-S knows them by. | §6.2.6.1.1.1 |
+| At the SIP front | The asserted identity must be an MC service server of the system (`mcptt.mcs_servers`) and the one named in `<identity>`, else 403. After the 200 (OK) the request is passed to the SLM-S over HTTP (§6.2.6.2.2, the same steps), and the answer is sent in a SIP MESSAGE request: a `<subscription>` with the `<subscription-identifier>`, the accepted `<expiry-time>` and, when some users were left out, the `<identities-list>` kept. | §6.2.6.2.1.1 |
+| Notification | The SIP front fetches the notifications of the subscriber and sends each unchanged in a SIP MESSAGE request. | §6.2.7.1, §6.2.7.2 |
+| Deletion and expiry | `seal-unsubscribe` sends the `<subscription-identifier>` with `<expiry-time>` 0; the confirmation carries the identifier alone. At TLM-1 the SLM-S sends the identifier with `<expiry-time>` 0. The MCData server then deletes the subscription data. | §6.2.6.1.1.2, §6.2.6.2.1.2, §6.2.6.2.1.3 |
+
+Local choices: the notifications are SIP MESSAGE requests (§6.2.7.1; §6.2.7.2 b) says SIP NOTIFY, but no subscription dialog exists). The answer's `<subscription>` leaves out the `<time-interval-length>` the schema makes mandatory, since §6.2.6.2.1.1 p) does not list it. A request the SLM-S refuses after the 200 (OK) is logged at the SIP front (`seal_front_failed`) and not answered, as the specification gives no failure message. The MCData server does not refresh the subscription by itself.
+
 ## Call flow
 
 The flows are those of the [MCPTT location tests](../mcptt/LOCATION_TEST.md#call-flows) with the MCData server, the MCData body (Annex D.4) and the MCData ICSI. With CSK confidentiality protection, the location XML is encrypted hop by hop.
@@ -66,8 +80,12 @@ The regression runs the scenario in the `mcdata-location` lab, and with protecte
 | MDL-11 | Group geographic area: entry recorded, exit de-affiliates the client from its MCData group, entry affiliates it again | Same reports |
 | MDL-12 | Emergency alert area: entry starts an MCData emergency alert with the current coordinate; Emergency reports on t7; exit recorded after the alert is cancelled | Same reports |
 | MDL-13 | Protected only: the location XML encrypted and decrypted, none refused | Scenario report (`artifacts/mcdata-location.json`), protected |
+| SLS-01 | The MCData server subscribes to bob's location at the SEAL location management server with a SIP MESSAGE request (SEAL ICSI in P-Preferred-Service, `<identity>`, `<subscription>` with `<identities-list>`, `<time-interval-length>` and `<expiry-time>`); the answer comes in a SIP MESSAGE request with the `<subscription-identifier>` and the accepted `<expiry-time>` | Scenario report; `verify_seal_subscription.py` (`artifacts/integration/mcdata-location-wire.json`) |
+| SLS-02 | bob's position, and the next one after he moves, are notified to the MCData server in SIP MESSAGE requests | Same |
+| SLS-03 | The MCData server deletes the subscription (`<expiry-time>` 0); the deletion is confirmed in a SIP MESSAGE request | Same |
+| SLS-04 | A subscription of 4 s ends at TLM-1: the MCData server is told in a SIP MESSAGE request (`<expiry-time>` 0) | Same |
 
-The scenario makes 27 checks clear and 28 protected. `verify_location.py --mcdata` makes 14 wire checks clear, and 16 with `--protected` (`artifacts/integration/mcdata-location-wire.json`); in the protected run every location body crosses with its location as `type="Encrypted"` EncryptedData, and no coordinate crosses in clear.
+The scenario makes 35 checks clear and 36 protected. `verify_location.py --mcdata` makes 14 wire checks clear, and 16 with `--protected` (`artifacts/integration/mcdata-location-wire.json`), and `verify_seal_subscription.py` 8 on the SIP MESSAGE requests of the SEAL subscription (`mcdata-location-wire-1.json`); in the protected run every location body crosses with its location as `type="Encrypted"` EncryptedData, and no coordinate crosses in clear.
 
 ## Coverage gaps
 

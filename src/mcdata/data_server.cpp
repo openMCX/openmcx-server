@@ -125,6 +125,7 @@ void DataServer::save_status() {
   status_["group_documents"] = {
       {"subscriptions", subscriptions}, {"kept", group_cache_.size()}, {"counters", group_docs_}};
   status_["location"] = location_.status();
+  status_["seal"] = seal_status_;
   status_["msgstore"] = {{"counters", msgstore_counters_.json()}, {"users", storage_.size()}};
   status_["xml_protection"] = {{"enabled", protects_xml()},
                                {"encrypted", xml_encrypted_},
@@ -341,6 +342,14 @@ void DataServer::run() {
           event("mcdata_release_unknown", {{"id", id}});
         } else if (!intent) {
           release_communication(key, reason, "releases_server");
+        }
+      }
+      // TS 24.545 clause 6.2.6.1.1: an operator subscribes to users' location at the location management server.
+      else if (command.starts_with("seal-")) {
+        try {
+          seal_command(command);
+        } catch (const std::exception &error) {
+          event("seal_command_failed", {{"command", command}, {"reason", error.what()}});
         }
       }
       // TS 24.282 clauses 18.3.3.2.2 and 18.3.4: an operator releases or modifies pre-established sessions.

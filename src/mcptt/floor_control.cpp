@@ -22,9 +22,10 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
   // A leg over a pre-established session takes the Acknowledge of its Connect before it is active (TS 24.380 clause
   // 9.3.2.4.7); any other leg only once active.
   const bool over_session = !leg.pre_session.empty();
-  if ((!over_session && !eligible(leg)) || !leg.remote ||
-      !UdpSocket::matches(datagram.source, leg.remote->floor_address, leg.remote->floor_port))
-    return;
+  if ((!over_session && !eligible(leg)) || !leg.remote) return;
+  // RFC 4961 (media.latching): from elsewhere than the peer, a candidate latches the channel once it authenticated
+  // (SRTCP under the floor key) or, in the clear, carried the expected SSRC and decoded.
+  if (latch_check(leg, LatchStream::control, datagram) == LatchVerdict::refused) return;
   // TS 24.380 clause 4.3.3.1: with multiplexing the SSRC this server allocated for the leg; without (clause 14.2.7:
   // the user's SDP had no "mc_floor_ssrc"), the SSRC the user sends with (the leg's local one when this server's SDP
   // gave it, else the user's own), learned from its first message; one already in use is refused
@@ -39,6 +40,13 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
   auto *keys = user ? floor_keys(*user) : nullptr;
   if (floor_protected(leg) && !keys) throw std::runtime_error("floor key unavailable");
   auto bytes = floor_protected(leg) ? keys->unprotect_floor(datagram.bytes) : datagram.bytes;
+  // RFC 6263 section 4.3: a client's RTCP keepalive (a receiver report without blocks) latches the channel, and is
+  // not a floor control message.
+  if (leg.latch.enabled && is_rtcp_keepalive(bytes.data(), bytes.size())) {
+    status_["floor_keepalives"] = status_.value("floor_keepalives", 0u) + 1;
+    latch_source(leg, LatchStream::control, datagram);
+    return;
+  }
   // TS 24.380 clause 4.1.2.1: the pre-established session call control messages share the media plane control
   // channel (an Acknowledge of a Connect or Disconnect, clauses 9.3.2.4.7 and 9.3.2.5.2).
   if (over_session && is_pre_established_message(bytes)) {
@@ -50,6 +58,7 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
   auto packet = decode_floor(bytes);
   if (packet.ssrc != ssrc) return;
   validate_on_network_floor(packet);
+  latch_source(leg, LatchStream::control, datagram);
   // The first message that authenticates and decodes gives the user's SSRC: its Floor Acks carry it (clause 8.2.13).
   if (learning) {
     leg.learned_floor_ssrc = ssrc;

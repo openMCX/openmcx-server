@@ -26,9 +26,10 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 ### Security and keys
 
 - **Registration.** The service authorisation by third-party REGISTER (TS 24.379, TS 24.281 and TS 24.282 clause
-  7.3.2) is offered by the Linux client only (`mcptt.authorise_by_register`); the Android client authorises by PUBLISH
-  (clause 7.3.3). A server that refuses an authorisation by third-party REGISTER cannot tell the client, which got its
-  200 (OK) from the SIP core's registrar.
+  7.3.2) is offered by the Linux client and the Android app (`mcptt.authorise_by_register`, off by default: they
+  authorise by PUBLISH, clause 7.3.3); both send one REGISTER per service on the registration, not one REGISTER with
+  every body, and the Android app does not use it with IMS AKA. A server that refuses an authorisation by third-party
+  REGISTER cannot tell the client, which got its 200 (OK) from the SIP core's registrar.
 - **Keys.** The MC servers and the GMS fetch their keys with the requests of TS 33.180 annex D.2, with an access token
   of their own (clause 5.3.3). TS 33.180 gives access tokens to MC users only (clause 5.1, annex B) and does not say how
   a server or the GMS obtains one or which identity it names; OpenMCX makes each a confidential OAuth client of the
@@ -284,10 +285,28 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
 
 ### Media and floor control
 
-- **Media addresses.** The servers accept media only from the address and port in a client's SDP and send to them;
-  they do not learn the address from the received media, so a client behind NAT is reachable only if the address it
-  advertises is.
-- **Jitter.** There is no production RTP jitter, loss and reordering scheduler.
+- **Media addresses.** By default the servers accept media only from the address and port in a client's SDP and send
+  to them. `media.latching` (RFC 4961; docs/FEATURES.md, "Clients behind a NAT") makes the MCPTT and MCVideo servers
+  learn them from the client's packets instead. Not done:
+  - the relay of a participating function (separate participating and controlling servers), calls over a
+    pre-established session (their addresses come from ICE), MCData IP connectivity and the MCData media plane
+    (MSRP): these still use the SDP addresses only, and a participating server refuses an SDP address that is not
+    the client's whatever the option says;
+  - protected media in a call without media plane control: it has no channel the server can authenticate, so its
+    stream does not latch;
+  - a stream latches once per negotiated SDP and is not moved by later packets: a client whose NAT binding changes
+    during a call must send a new SDP offer. In the clear, the SSRC is all that tells the client's first packet from
+    a forged one, as for any clear floor control message; where the configuration names the client's host, only
+    that address can latch;
+  - a P-CSCF that checks the SDP address against the sender's (`sip.core_checks_media_address`, TS 24.229 clause
+    5.2.7.2) refuses a client behind a NAT before the server sees it;
+  - MCVideo transmission control messages are not repeated, so one sent before the client's channel latched is lost
+    (MCPTT floor control repeats until the Floor Ack). The Linux client sends keepalives for MCPTT calls only
+    (`media.nat_keepalive_s`); the lab covers MCPTT, with clear and with protected floor control and media.
+- **Jitter.** The servers relay RTP as it arrives: no jitter buffer, no loss or reordering handling at the media
+  distribution function (it does not decode what it relays). The Linux client reorders received speech and conceals
+  its losses with silence (`media.reorder_ms`); it has no adaptive playout delay, no decoder-based concealment, and
+  does neither for multi-talker mixing, live audio (`media.live`) or video.
 
 ### MCPTT
 
@@ -345,8 +364,10 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   that answers that call after the REFER's transaction timeout (Timer F, 32 s) leaves the requester without it. A
   Replaces naming a target's session replaces the call over that session; the call with Replaces always reaches the
   target as an INVITE, never over another free session of the target. The Linux client, as a target, refuses such an
-  INVITE (486, its session in use) and, as a requester, does not read the REFER's 200 (OK) for the value, so the lab
-  coverage is the Android app's (android/tests/scenarios.py S90 and S91).
+  INVITE (486, its session in use), so the lab coverage of a target's and of a transferred user's session is the
+  Android app's (android/tests/scenarios.py S91); the requester's session is covered with the Linux client
+  (tests/integration/private_services_scenario.py PS-18, its PS-18b and PS-18c holding two calls in turn over one
+  session).
 - **Group call being released.** A request for a group whose call this server is releasing (every remaining dialog
   ended by its BYE, the answers outstanding) creates a new call (TS 24.379 §10.1.1.4.2 steps 9 and 14); the new call
   invites the members still in the old one once they are out of it, or after 5 s, as a broadcast does for the calls it
@@ -499,9 +520,33 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   server; between the servers the requests go directly to the peer (a loose Route) and are trusted by its address.
   Within a media plane communication the participating server passes on INFO, UPDATE and re-INVITE requests and ends
   one dialog when the other ends, the BYE's Reason passed on.
-- **Message store.** Implemented from TS 24.282 clause 21 without the OMA NMS and NotificationChannel specifications:
-  LongPolling notification channels only, answers in JSON only, no `listFilter` query. SDS and file distribution over
-  HTTP are deposited, communications over the media plane are not.
+- **Message store.** The object search and the content of a folder follow OMA NMS V1.0 (clauses 6.8 and 6.14.3,
+  [specifications](SPECS.md)); the rest of the store is implemented from TS 24.282 clause 21, the notification
+  channels without the OMA NotificationChannel specification. These deviations remain:
+  - LongPolling notification channels only; requests and answers in JSON only (no XML).
+  - Search: no `PresetSearch` and no `inlineImdn`; a Flag criterion the store cannot apply is answered with no object,
+    not with a policy error. `WholeWord` reads the attributes and the `text/*` payload parts up to 1 MiB, not the
+    MCData DATA PAYLOAD of an SDS (its clear text is in the `Text` attribute, which is searched). The cursor of a
+    sorted search is a position in the result: objects stored or deleted between two batches move it. The earlier forms
+    stay accepted: a Flag criterion naming its flag in `value`, a `Date` value that is a prefix of the Date attribute,
+    and the types `PresentFlag`, `NotPresentFlag`, `TextContent` and `ModifiedSince`, which OMA NMS does not have.
+  - The folder search (TS 24.282 clause 21.2.11) matches the name and the attributes only, without operators or sort
+    criteria.
+  - A folder is answered without its subfolders and objects unless `listFilter` asks for them, and without its path
+    unless `path=Yes` (OMA NMS clause 6.14.3): a client written for the earlier answer (the Linux client up to 1.0.0)
+    sees an empty folder.
+  - Communications over the media plane: a standalone SDS, the messages of an SDS session and a file are deposited
+    when the server relays them, for the originator and the recipients whose legs exist then, whether or not a
+    recipient completes the reception. Disposition notifications, IP connectivity data and the communications of ad
+    hoc groups (no storage right names them) are not deposited. A file is deposited as it was sent (one protected
+    end to end stays encrypted), under the name of its file-selector and its `type` when the selector has one.
+  - On split MCData servers the MSRP media go to the controlling server, so it hands each user's copy of a
+    communication over the media plane to the participating server of that user in a SIP MESSAGE request with an
+    OpenMCX body (`application/vnd.openmcx.mcdata-msgstore-copy+json`: the direction, the file's name and type), which
+    is not a 3GPP procedure. Every such communication of a user a peer serves is handed over, the participating server
+    deciding whether it is stored; a copy above 4 MiB is not handed over and so not stored; a hand-over that fails is
+    not repeated; the OpenMCX body is not protected between the servers (the mcdata-info and the MCData signalling
+    bodies are, as in every request between them).
 
 ### Documents and location
 
@@ -564,21 +609,42 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   the same element: step 13, unlike every other client step, does not name it (own reading). With one server for
   both functions there is no INVITE between them. TS 24.281 (MCVideo) is not covered:
   its relay passes every body on as before.
-- **Location.** Positions and radio measurements are simulated. The SEAL location management server (TS 24.545) has
-  no CoAP, SIP-based subscription, location-based query or trigger other than the periodic one.
+- **Location.** Positions and radio measurements are simulated. The SEAL location management server (TS 24.545
+  V19.4.0) has no CoAP binding (the clauses 6.2.x.3 to 6.2.x.5 and annex B). It is an HTTP service without a SIP
+  user agent: for the SIP-based subscription and notification (clauses 6.2.6.1.1, 6.2.6.2.1 and 6.2.7) the MCPTT
+  server is its SIP front at the MCPTT public service identity, and passes the SIP MESSAGE requests of the MCData
+  server (`mcdata.seal_lm_psi`) on over HTTP; only the subscription and its notifications go over SIP, the other
+  procedures are HTTP only, the MCVideo server has no command for it, a participating server apart from the
+  controlling one is not routed to it, and the MCData server does not refresh its subscription by itself. The
+  notifications are sent in SIP MESSAGE requests (clause 6.2.7.1; clause 6.2.7.2 b) says SIP NOTIFY, for which the
+  specification defines no subscription dialog). Its requests to a client (clauses 6.2.3.2 and 6.2.5.2) are the answers of a long poll the
+  client opens, not HTTP POST requests to the client, so the client's own status code for a cancellation is not
+  carried back, and a client that does not poll is not asked on demand. Of the triggers of clause 7.4,
+  `<plmn-change>`, `<mbms-sa-change>`, `<mbsfn-area-change>`, `<valid-period>` and `<any-other-event>` are not
+  configured or followed, and every client gets the same triggers (`seal_lm` in the site file). A
+  `<report-request>` (clause 6.2.4) returns the position; it cannot set another user's triggers, and
+  `<endpoint-info>`, `<adaptive-report>` and `<timestamp-indicator>` are not read. `<geofenc-based-query>` (clause
+  6.2.9.1), velocity, location QoS, supplementary location information, location data statistics and the procedures
+  of clauses 6.2.10 to 6.2.19 and 6.2.21 to 6.2.26 (area monitoring, profiling, registration, adaptive configuration,
+  confirmation, reuse, positioning, sidelink and short-range positioning) and the off-network procedures of clause
+  6.3 are not implemented. The Android client has no SEAL location management client.
 
 ## Clients
 
 - **Linux client** (`mcx-client`). It reads and writes speech as WAV files, with no microphone or speaker interface;
   the Android app and the dispatcher position have one.
 - **Android app.** A debug build, run on real phones over Wi-Fi (tutorials 1 and 2), not yet over a 4G or 5G radio.
-  Not supported: the MCPTT conference subscription. The app tracks the ad hoc states of TS 24.379 annex G per ad hoc
+  The app tracks the ad hoc states of TS 24.379 annex G per ad hoc
   group call (MEAG, MEAGC, MIAG and MIAGC, G.15, G.16, G.18 and G.19; G.14 and G.17 are the controlling function's
   in-progress states, of which MEAG and MIAG are the app's view) and the MCPTT ad hoc alert state AH-MEA (G.20); they
-  drive the emergency and imminent peril INVITE and REFER contents, the release and the MCPTT emergency state. It does
-  not send the G.20 emergency group call with `<adhoc-alert-ind>`, and keeps no ad hoc alert state for MCData or
-  MCVideo. The announced transfer to a user the requester is already in a call with (TS 24.379 §11.1.8.2.3 step 3, by
-  re-INVITE) is in the app, not in the Linux client. Supported, as in the Linux client: MCPTT and MCVideo media and transmission control protection (PCK, GMK, CSK), XML signalling protection (confidentiality
+  drive the emergency and imminent peril INVITE and REFER contents, the release and the MCPTT emergency state. The
+  call that follows an ad hoc group emergency alert (clause 17.2.2.1.1 step 10, `<adhoc-grp-emg-alert-grp-ind>`, an
+  emergency ad hoc group call in the emergency state the alert set) is made on demand only, not by the REFER of clause
+  17.2.2.2.1 over a pre-established session. No INVITE carries `<adhoc-alert-ind>` itself (the "emergency group call
+  request with `<adhoc-alert-ind>`" of the G.20 table): no clause builds one, and the server refuses it. The app sends
+  no MCData ad hoc group emergency alert and keeps no ad hoc alert state for MCData (TS 24.282 annex G.4.13); TS 24.281
+  defines none for MCVideo. Its MCPTT conference event subscription (clause 10.1.3.2) is not made in a call over a
+  pre-established session and does not show the participants' functional aliases. Supported, as in the Linux client: MCPTT and MCVideo media and transmission control protection (PCK, GMK, CSK), XML signalling protection (confidentiality
   and integrity under the CSK of each service, enabled by the service configuration document; an absent element
   enables it), and MCData signalling and payload protection (PCK one-to-one, GMK group, one-to-one files, signed
   payloads). The app does not start a service whose service configuration document it could not read, or that

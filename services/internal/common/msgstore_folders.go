@@ -65,8 +65,8 @@ func (svc *service) nmsCreateFolder(writer http.ResponseWriter, request *http.Re
 }
 
 // ------------------------------------------------------------------------------
-// TS 24.282 clause 21.2.18.2 (OMA NMS clause 6.14): a folder with its subfolders and objects; "root" names
-// the root.
+// TS 24.282 clause 21.2.18.2 (OMA NMS clause 6.14): a folder, with what its query string asks for
+// (folderContent); "root" names the root.
 func (svc *service) nmsGetFolder(writer http.ResponseWriter, request *http.Request) {
 	box, _, ok := svc.boxOf(writer, request)
 	if !ok {
@@ -83,7 +83,7 @@ func (svc *service) nmsGetFolder(writer http.ResponseWriter, request *http.Reque
 		nmsError(writer, http.StatusNotFound, "SVC0004", "No valid addresses provided in message part %1", "folderId")
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"folder": svc.folderView(request, box, folder, true)})
+	svc.folderContent(writer, request, box, folder)
 }
 
 // ------------------------------------------------------------------------------
@@ -186,7 +186,7 @@ func (svc *service) nmsSearchFolders(writer http.ResponseWriter, request *http.R
 			}
 		}
 		if match {
-			folders = append(folders, svc.folderView(request, box, folder, false))
+			folders = append(folders, svc.folderView(request, box, folder))
 		}
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"folderList": map[string]any{"folder": folders}})

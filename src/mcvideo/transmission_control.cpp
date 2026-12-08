@@ -141,7 +141,7 @@ void McvideoServer::send_transmission(const mcx::transmission::Packet &packet, L
       return;
     }
   }
-  leg.floor->send(bytes, leg.remote->floor_address, leg.remote->floor_port);
+  if (!send_to_peer(leg, LatchStream::control, bytes)) return;
   event("transmission_control_sent", {{"user_id", leg.user}, {"subtype", bytes[0] & 0x1f}});
 }
 
@@ -169,15 +169,26 @@ std::vector<FloorField> McvideoServer::transmitter_fields(const std::shared_ptr<
 // Transmission Release, Transmission End Request, Receive Media Request, ...).
 void McvideoServer::transmission_packet(Leg &leg, const Datagram &datagram) {
   using namespace mcx::transmission;
-  if (!eligible(leg) || !UdpSocket::matches(datagram.source, leg.remote->floor_address, leg.remote->floor_port)) return;
+  // RFC 4961 (media.latching): from elsewhere than the peer, a candidate latches the channel once it authenticated
+  // (SRTCP under the transmission control key) or, in the clear, carried the expected SSRC and decoded.
+  if (!eligible(leg) || latch_check(leg, LatchStream::control, datagram) == LatchVerdict::refused) return;
   if (wire_ssrc(datagram.bytes, true) != leg.local.floor_ssrc) return;
   auto *keys = [&]() -> ProtectedCall * {
     auto *served = by_id(leg.user);
     return served ? floor_keys(*served) : nullptr;
   }();
   if (floor_protected(leg) && !keys) throw std::runtime_error("transmission control key unavailable");
-  const auto packet = decode(floor_protected(leg) ? keys->unprotect_floor(datagram.bytes) : datagram.bytes);
+  const auto plain = floor_protected(leg) ? keys->unprotect_floor(datagram.bytes) : datagram.bytes;
+  // RFC 6263 section 4.3: a client's RTCP keepalive (a receiver report without blocks) latches the channel, and is
+  // not a transmission control message.
+  if (leg.latch.enabled && is_rtcp_keepalive(plain.data(), plain.size())) {
+    status_["floor_keepalives"] = status_.value("floor_keepalives", 0u) + 1;
+    latch_source(leg, LatchStream::control, datagram);
+    return;
+  }
+  const auto packet = decode(plain);
   if (packet.ssrc != leg.local.floor_ssrc) return;
+  latch_source(leg, LatchStream::control, datagram);
   if (!from_participant(packet.type)) throw std::runtime_error("transmission control message not sent by participants");
 
   // The User ID names the sender, except in a remote request (TS 24.581 clauses 9.2.22 and 9.2.24),

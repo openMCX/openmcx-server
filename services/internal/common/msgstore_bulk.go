@@ -164,7 +164,7 @@ func (svc *service) nmsBulkCreation(writer http.ResponseWriter, request *http.Re
 		}
 		box.ModSeq++
 		box.Creation++
-		stored.ModSeq, stored.Created = box.ModSeq, box.Creation
+		stored.ModSeq, stored.Created, stored.Stored = box.ModSeq, box.Creation, svc.storedNow()
 		box.Objects[stored.ID] = stored
 		svc.changedObject(request, box, stored)
 		responses = append(responses, nmsBulkResponse{Code: 201, Reason: "Created",
@@ -290,7 +290,9 @@ func (svc *service) copyPayload(part storedPart) (storedPart, error) {
 		return storedPart{}, err
 	}
 	defer closeQuietly(source)
-	return svc.storePayload(source, part.ContentType)
+	stored, err := svc.storePayload(source, part.ContentType)
+	stored.Disposition = part.Disposition
+	return stored, err
 }
 
 // boxSnapshot is what a box held before a change that may have to be undone.

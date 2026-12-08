@@ -165,34 +165,223 @@ std::vector<std::string> ids(xmlNode *list) {
   return out;
 }
 
+//------------------------------------------------------------------------------
+// TS 23.032 clause 6.1: a tPointCoordinate element as a point.
+location::Point coordinate(xmlNode *node) {
+  location::Point out;
+  out.longitude = static_cast<std::uint32_t>(integer(one(one(node, "longitude"), "threebytes"), 0, 0xffffff));
+  out.latitude = static_cast<std::uint32_t>(integer(one(one(node, "latitude"), "threebytes"), 0, 0xffffff));
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 23.032 clause 6.1: a point as a tPointCoordinate element `name`.
+std::string coordinate_xml(const char *name, const location::Point &at) {
+  return point(name, Fix{at.latitude, at.longitude, {}, false, {}});
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clause 7.4 (tPolygonAreaType, tEllipsoidArcType): the area of a <polygon-area> and of an arc element.
+location::Area area_of(xmlNode *polygon, xmlNode *arc) {
+  location::Area out;
+  if (polygon) {
+    for (auto *corner : all(polygon, "Corner")) out.polygon.push_back(coordinate(corner));
+    if (out.polygon.size() < 3 || out.polygon.size() > 15) invalid("a polygon has 3 to 15 corners");
+  } else if (arc) {
+    out.center = coordinate(one(arc, "Center"));
+    out.radius = static_cast<std::uint32_t>(integer(one(arc, "Radius"), 0, 0xffffffffll));
+    out.offset_angle = static_cast<std::uint8_t>(integer(one(arc, "OffsetAngle"), 0, 255));
+    out.included_angle = static_cast<std::uint8_t>(integer(one(arc, "IncludedAngle"), 0, 255));
+  } else
+    invalid("an area without a polygon or an arc");
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clause 6.2.2.3.1 c) 3): the trigger-id of a trigger criterion; one without is refused (a report could
+// not name it).
+std::string trigger_id(xmlNode *node) {
+  auto id = attr(node, "trigger-id");
+  if (id.empty()) invalid(std::string("<") + reinterpret_cast<const char *>(node->name) + "> without a trigger-id");
+  return id;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clause 7.4 (tCellChange, tTrackingAreaChangeType): the any-change, enter and exit triggers of a radio
+// identity; `any`, `enter` and `exit` name the child elements.
+void identity_triggers(xmlNode *change, location::Dimension dimension, const char *any, const char *enter,
+                       const char *exit, std::vector<location::Trigger> &out) {
+  using Kind = location::Trigger::Kind;
+  const auto add = [&](xmlNode *node, Kind kind, std::string value) {
+    location::Trigger trigger;
+    trigger.kind = kind;
+    trigger.id = trigger_id(node);
+    trigger.dimension = dimension;
+    trigger.value = std::move(value);
+    out.push_back(std::move(trigger));
+  };
+  if (auto *node = one(change, any)) add(node, Kind::AnyChange, {});
+  for (auto *node : all(change, enter)) add(node, Kind::Enter, text(node));
+  for (auto *node : all(change, exit)) add(node, Kind::Exit, text(node));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clause 7.4 (TriggeringCriteriaType): the triggers this implementation follows: <cell-change>,
+// <tracking-area-change>, <periodic-report>, <travelled-distance>, <vertical-application-event> (initial log-on,
+// location configuration received) and <geographical-area-change>. The others (<plmn-change>, <mbms-sa-change>,
+// <mbsfn-area-change>, <valid-period>, <any-other-event>) are not followed.
+std::vector<location::Trigger> triggers(xmlNode *criteria) {
+  using Kind = location::Trigger::Kind;
+  std::vector<location::Trigger> out;
+  const auto add = [&](xmlNode *node, Kind kind) -> location::Trigger & {
+    location::Trigger trigger;
+    trigger.kind = kind;
+    trigger.id = trigger_id(node);
+    out.push_back(std::move(trigger));
+    return out.back();
+  };
+  if (auto *change = one(criteria, "cell-change"))
+    identity_triggers(change, location::Dimension::NrCell, "any-cell-change", "enter-specific-cell",
+                      "exit-specific-cell", out);
+  if (auto *change = one(criteria, "tracking-area-change"))
+    identity_triggers(change, location::Dimension::TrackingArea5G, "any-tracking-area-change",
+                      "enter-specific-tracking-area", "exit-specific-tracking-area", out);
+  if (auto *periodic = one(criteria, "periodic-report"))
+    add(periodic, Kind::Periodic).amount = static_cast<std::uint64_t>(integer(periodic, 1, 86400));
+  if (auto *distance = one(criteria, "travelled-distance"))
+    add(distance, Kind::Distance).amount = static_cast<std::uint64_t>(integer(distance, 1, 40000000));
+  if (auto *events = one(criteria, "vertical-application-event")) {
+    if (auto *node = one(events, "initial-log-on")) add(node, Kind::Signalling).event = location::Event::InitialLogOn;
+    if (auto *node = one(events, "location-configuration-received"))
+      add(node, Kind::Signalling).event = location::Event::LocationConfigurationReceived;
+  }
+  if (auto *change = one(criteria, "geographical-area-change")) {
+    if (auto *node = one(change, "any-area-change")) add(node, Kind::AnyArea);
+    const auto area = [&](const char *name, Kind kind) {
+      auto *node = one(change, name);
+      if (!node) return;
+      auto *def = one(node, "geographical-area");
+      // tGeographicalAreaDef names the arc <ellipsoid-area>; <ellipsoid-arc-area>, the name of the location-based
+      // query, is read too.
+      auto *arc = one(def, "ellipsoid-area");
+      add(node, kind).area = area_of(one(def, "polygon-area"), arc ? arc : one(def, "ellipsoid-arc-area"));
+    };
+    area("enter-specific-area", Kind::EnterArea);
+    area("exit-specific-area", Kind::ExitArea);
+  }
+  return out;
+}
 } // namespace
 
 //------------------------------------------------------------------------------
-// TS 24.545 clause 6.2.2.3.1: reads the location reporting configuration a client receives (<periodic-report>,
-// <minimum-interval-length>) and, in the OpenMCX <anyExt> extension, where it reports.
+// TS 24.545 clause 6.2.2.3.1: reads the location reporting configuration a client receives (the location elements
+// requested, <triggering-criteria>, <minimum-interval-length>) and, in the OpenMCX <anyExt> extension, where it
+// reports and polls for requests.
 Configuration parse_configuration(std::string_view xml) {
   const auto doc = document(xml);
   auto *top = xmlDocGetRootElement(doc.get());
   auto *config = one(top, "configuration");
   if (!config) invalid("missing <configuration>");
   Configuration out;
-  if (auto *criteria = one(config, "triggering-criteria"))
-    if (auto *periodic = one(criteria, "periodic-report"))
-      out.periodic = static_cast<unsigned>(integer(periodic, 1, 86400));
-  if (auto *minimum = one(config, "minimum-interval-length"))
-    out.minimum_interval = static_cast<unsigned>(integer(minimum, 1, 86400));
+  auto *wanted = one(config, "location-information");
+  auto *criteria = one(config, "triggering-criteria");
+  auto *minimum = one(config, "minimum-interval-length");
+  if (minimum) out.minimum_interval = static_cast<unsigned>(integer(minimum, 1, 86400));
+  if (wanted || criteria || minimum) {
+    location::Requested requested;
+    // Without <location-information> the coordinate is reported.
+    requested.coordinate = !wanted || one(wanted, "current-geographical-coordinate");
+    requested.serving_ncgi = wanted && one(wanted, "current-serving-NCGI");
+    requested.minimum_interval = out.minimum_interval;
+    out.reporting.non_emergency = requested;
+    if (criteria) out.reporting.triggers = triggers(criteria);
+    for (const auto &trigger : out.reporting.triggers)
+      if (trigger.kind == location::Trigger::Kind::Periodic) out.periodic = static_cast<unsigned>(trigger.amount);
+  }
   out.report_uri = text(one_ext(top, "report-uri", ext_ns));
   out.history_uri = text(one_ext(top, "history-uri", ext_ns));
+  out.request_uri = text(one_ext(top, "request-uri", ext_ns));
   return out;
 }
 
 //------------------------------------------------------------------------------
 // TS 24.545 clause 6.2.2.2.2: a client's location report, with the trigger that caused it.
 std::string report_xml(const std::string &user, const std::string &trigger, const Fix &fix) {
-  std::string report = trigger.empty() ? std::string{} : element("trigger-id", xml_escape(trigger));
-  report += element("current-location", point("current-geographical-coordinate", fix));
+  return report_xml(user, trigger.empty() ? std::vector<std::string>{} : std::vector<std::string>{trigger}, fix);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clause 6.2.2.2.2 c) 2): a client's location report: the <trigger-id> of each trigger met, the serving
+// cell when known, the coordinate and the timestamp; report-id names the request it answers, if any.
+std::string report_xml(const std::string &user, const std::vector<std::string> &triggers, const Fix &fix,
+                       const std::string &report_id) {
+  std::string report;
+  for (const auto &trigger : triggers) report += element("trigger-id", xml_escape(trigger));
+  std::string current;
+  if (!fix.ncgi.empty()) current += element("current-serving-NCGI", element("Ncgi", xml_escape(fix.ncgi)));
+  report += element("current-location", current + point("current-geographical-coordinate", fix));
   if (!fix.timestamp.empty()) report += element("anyExt", element("timestamp", xml_escape(fix.timestamp)));
-  return root(identity(user) + element("report", report));
+  return root(
+      identity(user) +
+      element("report", report, report_id.empty() ? std::string{} : " report-id=\"" + xml_escape(report_id) + "\""));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clauses 6.2.3.1 and 6.2.5.1: a document the SLM-S sent a client: a <request> with its request-id and
+// the <requested-identity>, or a <configuration> without child elements, which cancels the triggers of the
+// <identity>.
+Demand parse_demand(std::string_view xml) {
+  const auto doc = document(xml);
+  auto *top = xmlDocGetRootElement(doc.get());
+  Demand out;
+  if (auto *request = one(top, "request")) {
+    out.request_id = attr(request, "request-id");
+    if (out.request_id.empty()) invalid("<request> without a request-id");
+    out.user = content(one(one(top, "requested-identity"), "VAL-user-id"));
+    return out;
+  }
+  auto *config = one(top, "configuration");
+  if (!config || xmlFirstElementChild(config)) invalid("neither a <request> nor an empty <configuration>");
+  out.kind = Demand::Kind::Cancel;
+  out.user = content(one(one(top, "identity"), "VAL-user-id"));
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clause 6.2.4.1 c): an authorised user's request for the location of another user: <identity>,
+// <requested-identity> and a <report-request> with an <immediate-report-indicator> (item 3) i) A)). The schema's
+// mandatory <current-location> and <triggering-criteria> of tReportRequestType are left out: the procedure needs
+// "at least one of" the children.
+std::string report_request_xml(const std::string &user, const std::string &target) {
+  return root(identity(user) + element("requested-identity", user_id(target)) +
+              element("report-request", element("immediate-report-indicator", "true"), " trigger-id=\"request\""));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clause 6.2.9.1 c): the query of the users in an area: <identity> and a <location-based-query> with a
+// <polygon-area> or an <ellipsoid-arc-area>.
+std::string area_query_xml(const std::string &server, const location::Area &area) {
+  std::string inner;
+  if (area.center)
+    inner = element("ellipsoid-arc-area", coordinate_xml("Center", *area.center) +
+                                              element("Radius", std::to_string(area.radius)) +
+                                              element("OffsetAngle", std::to_string(area.offset_angle)) +
+                                              element("IncludedAngle", std::to_string(area.included_angle)));
+  else {
+    if (area.polygon.size() < 3 || area.polygon.size() > 15) invalid("a polygon has 3 to 15 corners");
+    for (const auto &corner : area.polygon) inner += coordinate_xml("Corner", corner);
+    inner = element("polygon-area", inner);
+  }
+  return root(identity(server) + element("location-based-query", inner));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clause 6.2.5.3 c): the cancellation of a user's location reporting triggers: the user in a
+// <VAL-user-id> and a <configuration> without child elements. <location-info> has no <VAL-user-id> child in the
+// schema; the element is declared for an <anyExt>, where it is put, and the server names itself in <identity> as
+// in its other requests.
+std::string cancel_xml(const std::string &server, const std::string &user) {
+  return root(identity(server) + element("anyExt", user_id(user)) + "<configuration/>");
 }
 
 //------------------------------------------------------------------------------
@@ -225,6 +414,26 @@ std::string unsubscription_xml(const std::string &server, const std::string &sub
 }
 
 //------------------------------------------------------------------------------
+// TS 24.545 clause 6.2.6.2.1.1 a): the identity a document was sent for: the <VAL-user-id> of its <identity>.
+std::string sender(std::string_view xml) {
+  const auto doc = document(xml);
+  return content(one(one(xmlDocGetRootElement(doc.get()), "identity"), "VAL-user-id"));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.545 clauses 6.2.6.2.1.1 p) and 6.2.6.2.1.2 d): the <subscription> the SLM-S sends the VAL server in a SIP
+// MESSAGE request: the users kept (when not all), the <subscription-identifier> and the accepted <expiry-time>; the
+// identifier alone for a deletion. The schema's mandatory <time-interval-length> is not among the elements of the
+// procedure and is left out.
+std::string subscription_answer_xml(const std::string &subscription, std::optional<int> expiry,
+                                    const std::vector<std::string> &users) {
+  std::string inner = users.empty() ? std::string{} : identities(users);
+  inner += element("subscription-identifier", xml_escape(subscription));
+  if (expiry) inner += element("expiry-time", std::to_string(*expiry));
+  return root(element("subscription", inner));
+}
+
+//------------------------------------------------------------------------------
 // TS 24.545 clause 6.2.8.1: an on-demand location request; with history, the stored positions too.
 std::string request_xml(const std::string &server, const std::vector<std::string> &users, bool history) {
   std::string inner = identity(server) + identities(users);
@@ -247,22 +456,32 @@ Answer parse_answer(std::string_view xml) {
   }
 
   if (auto *sub = one(holder, "subscription-identifier")) out.subscription = text(sub);
-  if (auto *sub = one(top, "subscription"))
+  auto *expiry = one(top, "expiry-time");
+  // TS 24.545 clause 6.2.6.2.1.1 p): the answer to a subscription over SIP carries them in a <subscription>.
+  if (auto *sub = one(top, "subscription")) {
     if (auto *id = one(sub, "subscription-identifier")) out.subscription = text(id);
-  if (auto *expiry = one(top, "expiry-time")) out.expiry = static_cast<int>(integer(expiry, -31536000, 31536000));
+    if (!expiry) expiry = one(sub, "expiry-time");
+    if (!out.notification && one(sub, "identities-list")) holder = sub;
+  }
+  if (expiry) out.expiry = static_cast<int>(integer(expiry, -31536000, 31536000));
   if (auto *list = one(holder, "identities-list")) out.users = ids(list);
+  // TS 24.545 clause 6.2.9.2 c) 1) ii): the users in the area asked about.
+  if (auto *response = one(top, "location-based-response")) {
+    out.area_response = true;
+    out.area_users = ids(one(response, "identities-list"));
+  }
 
   for (auto *reports : all(holder, "reports"))
     for (auto *report : all(reports, "loc-info-report")) {
       UserFix entry;
       if (auto *id = one(report, "VAL-user-id")) entry.user = content(id);
       auto *latest = one(report, "latest-location");
-      auto *coordinate = one(latest, "latest-coordinate");
-      if (!coordinate) continue;
-      entry.fix.longitude =
-          static_cast<std::uint32_t>(integer(one(one(coordinate, "longitude"), "threebytes"), 0, 0xffffff));
-      entry.fix.latitude =
-          static_cast<std::uint32_t>(integer(one(one(coordinate, "latitude"), "threebytes"), 0, 0xffffff));
+      auto *at = one(latest, "latest-coordinate");
+      if (!at) continue;
+      const auto position = coordinate(at);
+      entry.fix.longitude = position.longitude;
+      entry.fix.latitude = position.latitude;
+      entry.fix.ncgi = text(one(one(latest, "latest-serving-NCGI"), "Ncgi"));
       entry.fix.timestamp = text(one_ext(report, "timestamp"));
       entry.fix.history = one_ext(report, "history", ext_ns) != nullptr;
       out.reports.push_back(std::move(entry));

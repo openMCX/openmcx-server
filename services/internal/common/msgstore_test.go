@@ -196,7 +196,7 @@ func TestMessageStoreObjectsFoldersAndSearch(test *testing.T) {
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"code":200`) {
 		test.Fatalf("move status=%d body=%s", rr.Code, rr.Body.String())
 	}
-	rr = call(test, handler, http.MethodGet, pathOf(folder.Reference.ResourceURL), alice, nil)
+	rr = call(test, handler, http.MethodGet, pathOf(folder.Reference.ResourceURL)+"?listFilter=Objects", alice, nil)
 	if !strings.Contains(rr.Body.String(), created.Reference.ResourceURL) {
 		test.Fatalf("the folder does not list the moved object: %s", rr.Body.String())
 	}
@@ -238,7 +238,7 @@ func TestMessageStoreObjectsFoldersAndSearch(test *testing.T) {
 		test.Fatalf("the deletion is not reported: %s", rr.Body.String())
 	}
 	// TS 24.282 clause 21.2.7: the Inbox cannot be deleted; another folder can.
-	rr = call(test, handler, http.MethodGet, aliceBox+"/folders/root", alice, nil)
+	rr = call(test, handler, http.MethodGet, aliceBox+"/folders/root?listFilter=Subfolders", alice, nil)
 	var root struct {
 		Folder nmsFolder `json:"folder"`
 	}
@@ -585,7 +585,7 @@ func TestClause_21_2_6_2_FailedChangesLeaveNoFiles(test *testing.T) {
 		return folders, strings.Count(rr.Body.String(), `"resourceURL"`)
 	}
 	foldersBefore, objectsBefore := countAll()
-	rr = call(test, handler, http.MethodGet, aliceBox+"/folders/root", alice, nil)
+	rr = call(test, handler, http.MethodGet, aliceBox+"/folders/root?listFilter=Subfolders", alice, nil)
 	var root struct {
 		Folder nmsFolder `json:"folder"`
 	}
@@ -624,5 +624,317 @@ func TestClause_21_2_16_1_UndeliverableNotificationEnds(test *testing.T) {
 	}
 	if svc.store.sending["mcdata\x00"+box.ID] {
 		test.Fatal("the box is still marked as sending")
+	}
+}
+
+// ------------------------------------------------------------------------------
+// Helper: the answer to an object search (OMA NMS clause 5.3.2.5, ObjectList).
+type searchReply struct {
+	ObjectList struct {
+		Object []nmsObject `json:"object"`
+		Cursor string      `json:"cursor"`
+	} `json:"objectList"`
+}
+
+// ------------------------------------------------------------------------------
+// Helper: the first value of the named attribute of each object.
+func attributeOf(objects []nmsObject, name string) []string {
+	var values []string
+	for _, object := range objects {
+		value := ""
+		if object.Attributes != nil {
+			if found := attributeValues(object.Attributes.Attribute, name); len(found) > 0 {
+				value = found[0]
+			}
+		}
+		values = append(values, value)
+	}
+	return values
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.282 clause 21.2.2.2 (OMA NMS clause 6.8.5 with clauses 5.3.2.12 to 5.3.2.15, 5.3.3.1 and 5.3.3.2): the
+// SelectionCriteria of an object search: the Date range over the internal date, exact Attribute matches, Flag set or
+// not set, AllTextAttributes, WholeWord over attributes and textual payload parts, FileName, the And, Or and Not
+// operators, the search scope with and without its subfolders, the sort criteria and the batches by cursor; and what
+// is refused.
+func TestClause_21_2_2_2_ObjectSearchCriteria(test *testing.T) {
+	cfg, key := storeConfig(), testKey(test)
+	cfg.Endpoints.MsgStore = "https://http-proxy:8443/msgstore"
+	at := testNow
+	handler, err := NewHandlerWithKeys(RoleMsgStore, cfg, nil, &key.PublicKey, test.TempDir(), WithClock(func() time.Time { return at }))
+	if err != nil {
+		test.Fatal(err)
+	}
+	alice := tokenFor(test, cfg, key, "alice", testNow, cfg.ServerClientID)
+	deposit := func(stored time.Time, text, from, conversation string, flags ...string) string {
+		test.Helper()
+		at = stored
+		rr := call(test, handler, http.MethodPost, aliceBox+"/objects?retrieveFile=No", "server", map[string]any{"object": map[string]any{
+			"attributes": map[string]any{"attribute": []map[string]any{
+				{"name": "Text", "value": []string{text}},
+				{"name": "From", "value": []string{from}},
+				{"name": "Conversation-Id", "value": []string{conversation}}}},
+			"flags": map[string]any{"flag": flags}}})
+		at = testNow
+		var created referenceReply
+		if rr.Code != http.StatusCreated {
+			test.Fatalf("deposit status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		decode(test, rr, &created)
+		return created.Reference.ResourceURL
+	}
+	bobURI, carolURI := "sip:bob.data@mcx.test", "sip:carol.data@mcx.test"
+	first := deposit(testNow.Add(-2*time.Hour), "alpha report", bobURI, "conv-1", `\Seen`)
+	deposit(testNow.Add(-time.Hour), "bravo reporting", carolURI, "conv-1")
+	deposit(testNow, "charlie", bobURI, "conv-2", `\Seen`, `\Flagged`)
+	search := func(selection map[string]any) (int, searchReply) {
+		test.Helper()
+		rr := call(test, handler, http.MethodPost, aliceBox+"/objects/operations/search", alice, map[string]any{"selectionCriteria": selection})
+		var reply searchReply
+		if rr.Code == http.StatusOK {
+			decode(test, rr, &reply)
+		}
+		return rr.Code, reply
+	}
+	texts := func(operator string, criteria ...nmsCriterion) string {
+		test.Helper()
+		selection := map[string]any{"criterion": criteria}
+		if operator != "" {
+			selection["operator"] = operator
+		}
+		code, reply := search(map[string]any{"searchCriteria": selection})
+		if code != http.StatusOK {
+			test.Fatalf("search %+v status=%d", criteria, code)
+		}
+		return strings.Join(attributeOf(reply.ObjectList.Object, "Text"), "|")
+	}
+	stamp := func(offset time.Duration) string { return testNow.Add(offset).UTC().Format(time.RFC3339) }
+	for _, entry := range []struct {
+		what, operator, want string
+		criteria             []nmsCriterion
+	}{
+		{"minDate is inclusive", "", "bravo reporting|charlie", []nmsCriterion{{Type: "Date", Value: "minDate=" + stamp(-time.Hour)}}},
+		{"maxDate is exclusive", "", "alpha report", []nmsCriterion{{Type: "Date", Value: "maxDate=" + stamp(-time.Hour)}}},
+		{"a date range", "", "bravo reporting", []nmsCriterion{{Type: "Date",
+			Value: "minDate=" + stamp(-90*time.Minute) + "&maxDate=" + stamp(-time.Minute)}}},
+		{"an attribute matches exactly", "", "alpha report|charlie", []nmsCriterion{{Type: "Attribute", Name: "From", Value: bobURI}}},
+		{"an attribute match is case sensitive", "", "", []nmsCriterion{{Type: "Attribute", Name: "From", Value: strings.ToUpper(bobURI)}}},
+		{"sender and conversation", "And", "alpha report", []nmsCriterion{{Type: "Attribute", Name: "From", Value: bobURI},
+			{Type: "Attribute", Name: "Conversation-Id", Value: "conv-1"}}},
+		{"either of two", "Or", "bravo reporting|charlie", []nmsCriterion{{Type: "Attribute", Name: "From", Value: carolURI},
+			{Type: "Attribute", Name: "Conversation-Id", Value: "conv-2"}}},
+		{"not all of them", "Not", "bravo reporting|charlie", []nmsCriterion{{Type: "Attribute", Name: "From", Value: bobURI},
+			{Type: "Attribute", Name: "Conversation-Id", Value: "conv-1"}}},
+		{"a flag set (the default)", "", "alpha report|charlie", []nmsCriterion{{Type: "Flag", Name: `\Seen`}}},
+		{"a flag set", "", "charlie", []nmsCriterion{{Type: "Flag", Name: `\Flagged`, Value: "true"}}},
+		{"a flag not set", "", "bravo reporting", []nmsCriterion{{Type: "Flag", Name: `\Seen`, Value: "false"}}},
+		{"a substring of any attribute, whatever its case", "", "alpha report|bravo reporting", []nmsCriterion{{Type: "AllTextAttributes", Value: "REPORT"}}},
+		{"a whole word", "", "alpha report", []nmsCriterion{{Type: "WholeWord", Value: "Report"}}},
+	} {
+		if got := texts(entry.operator, entry.criteria...); got != entry.want {
+			test.Errorf("%s: found %q, want %q", entry.what, got, entry.want)
+		}
+	}
+
+	// WholeWord also reads the textual payload parts, and FileName the content headers of the parts.
+	if rr := uploadWithAttachment(test, handler, alice, "", "the squad meets at noon"); rr.Code != http.StatusCreated {
+		test.Fatalf("upload status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	for _, entry := range []struct {
+		criterion nmsCriterion
+		want      int
+	}{
+		{nmsCriterion{Type: "WholeWord", Value: "squad"}, 1},
+		{nmsCriterion{Type: "WholeWord", Value: "squa"}, 0},
+		{nmsCriterion{Type: "FileName", Value: "N.TXT"}, 1},
+		{nmsCriterion{Type: "FileName", Value: "other.bin"}, 0},
+	} {
+		code, reply := search(map[string]any{"searchCriteria": map[string]any{"criterion": []nmsCriterion{entry.criterion}}})
+		if code != http.StatusOK || len(reply.ObjectList.Object) != entry.want {
+			test.Errorf("%+v: status=%d found %d, want %d", entry.criterion, code, len(reply.ObjectList.Object), entry.want)
+		}
+	}
+
+	// The sort criteria (the newest first by default) and the batches of a sorted search.
+	sorted := map[string]any{"searchCriteria": map[string]any{"criterion": []nmsCriterion{{Type: "Attribute", Name: "Text", Value: "x"}}, "operator": "Not"},
+		"sortCriteria": map[string]any{"criterion": []nmsSortCriterion{{Type: "Date"}}}, "maxEntries": 2}
+	code, reply := search(sorted)
+	if got := strings.Join(attributeOf(reply.ObjectList.Object, "Text"), "|"); code != http.StatusOK || got != "charlie|" || reply.ObjectList.Cursor == "" {
+		test.Fatalf("sorted by date, first batch: status=%d %q cursor=%q", code, got, reply.ObjectList.Cursor)
+	}
+	sorted["fromCursor"] = reply.ObjectList.Cursor
+	code, reply = search(sorted)
+	if got := strings.Join(attributeOf(reply.ObjectList.Object, "Text"), "|"); code != http.StatusOK || got != "bravo reporting|alpha report" || reply.ObjectList.Cursor != "" {
+		test.Fatalf("sorted by date, second batch: status=%d %q cursor=%q", code, got, reply.ObjectList.Cursor)
+	}
+	code, reply = search(map[string]any{"searchCriteria": map[string]any{"criterion": []nmsCriterion{{Type: "Attribute", Name: "Conversation-Id", Value: "conv-1"}}},
+		"sortCriteria": map[string]any{"criterion": []nmsSortCriterion{{Type: "Attribute", Name: "From", Order: "Ascending"}}}})
+	if got := strings.Join(attributeOf(reply.ObjectList.Object, "From"), "|"); code != http.StatusOK || got != bobURI+"|"+carolURI {
+		test.Fatalf("sorted by an attribute: status=%d %q", code, got)
+	}
+
+	// The search scope: a folder with its subfolders, or alone (nonRecursiveScope).
+	folderOf := func(name, parent string) string {
+		test.Helper()
+		body := map[string]any{"name": name}
+		if parent != "" {
+			body["parentFolder"] = parent
+		}
+		rr := call(test, handler, http.MethodPost, aliceBox+"/folders", alice, map[string]any{"folder": body})
+		var folder referenceReply
+		if rr.Code != http.StatusCreated {
+			test.Fatalf("create folder status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		decode(test, rr, &folder)
+		return folder.Reference.ResourceURL
+	}
+	outer := folderOf("Outer", "")
+	inner := folderOf("Inner", outer)
+	rr := call(test, handler, http.MethodPost, aliceBox+"/objects/operations/moveToFolder", alice, map[string]any{"targetSourceRef": map[string]any{
+		"targetFolder": inner, "sourceObjects": map[string]any{"objectReference": []nmsReference{{ResourceURL: first}}}}})
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"code":200`) {
+		test.Fatalf("move status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if code, reply = search(map[string]any{"searchScope": map[string]any{"resourceURL": outer}}); code != http.StatusOK || len(reply.ObjectList.Object) != 1 {
+		test.Fatalf("recursive scope: status=%d found %d", code, len(reply.ObjectList.Object))
+	}
+	if code, reply = search(map[string]any{"searchScope": map[string]any{"resourceURL": outer}, "nonRecursiveScope": true}); code != http.StatusOK ||
+		len(reply.ObjectList.Object) != 0 {
+		test.Fatalf("non-recursive scope: status=%d found %d", code, len(reply.ObjectList.Object))
+	}
+
+	// What is refused: an unknown search type, operator or sort type, a date that is not one, a flag value that is
+	// not a boolean, VanishedObjects combined or negated, and a cursor of another kind of search.
+	criterion := func(operator string, criteria ...nmsCriterion) map[string]any {
+		return map[string]any{"searchCriteria": map[string]any{"criterion": criteria, "operator": operator}}
+	}
+	for what, selection := range map[string]map[string]any{
+		"an unknown search type": criterion("And", nmsCriterion{Type: "PresetSearch", Name: "UPOnly"}),
+		"an unknown operator":    criterion("Xor", nmsCriterion{Type: "Flag", Name: `\Seen`}),
+		"a date that is not one": criterion("And", nmsCriterion{Type: "Date", Value: "minDate=yesterday"}),
+		"an unknown date key":    criterion("And", nmsCriterion{Type: "Date", Value: "since=" + stamp(0)}),
+		"a flag value":           criterion("And", nmsCriterion{Type: "Flag", Name: `\Seen`, Value: "maybe"}),
+		"an attribute unnamed":   criterion("And", nmsCriterion{Type: "Attribute", Value: "x"}),
+		"VanishedObjects combined": criterion("And", nmsCriterion{Type: "VanishedObjects"},
+			nmsCriterion{Type: "Flag", Name: `\Seen`}),
+		"VanishedObjects negated":  criterion("Not", nmsCriterion{Type: "VanishedObjects"}),
+		"an unknown sort type":     {"sortCriteria": map[string]any{"criterion": []nmsSortCriterion{{Type: "Size"}}}},
+		"a sorted search's cursor": {"fromCursor": "s1"},
+	} {
+		if code, _ := search(selection); code != http.StatusBadRequest {
+			test.Errorf("%s: status=%d, want 400", what, code)
+		}
+	}
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.282 clause 21.2.18.2 (OMA NMS clause 6.14.3): the content of a folder as the query string asks: neither
+// subfolders nor objects without listFilter; Subfolders, Objects or All; batches of maxEntries with the cursor of
+// OMA NMS clause 6.14.3.3; the path only with path=Yes; the computed attributes named by attrFilter.
+func TestClause_21_2_18_2_FolderContentListFilter(test *testing.T) {
+	cfg, key := storeConfig(), testKey(test)
+	cfg.Endpoints.MsgStore = "https://http-proxy:8443/msgstore"
+	handler := storeHandler(test, cfg, key, nil)
+	alice := tokenFor(test, cfg, key, "alice", testNow, cfg.ServerClientID)
+	create := func(name, parent string) string {
+		test.Helper()
+		body := map[string]any{"name": name}
+		if parent != "" {
+			body["parentFolder"] = parent
+		}
+		rr := call(test, handler, http.MethodPost, aliceBox+"/folders", alice, map[string]any{"folder": body})
+		var folder referenceReply
+		if rr.Code != http.StatusCreated {
+			test.Fatalf("create folder status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		decode(test, rr, &folder)
+		return folder.Reference.ResourceURL
+	}
+	squad := create("Squad", "")
+	create("One", squad)
+	create("Two", squad)
+	for _, content := range []string{"first", "second", "third"} {
+		if rr := uploadWithAttachment(test, handler, alice, squad, content); rr.Code != http.StatusCreated {
+			test.Fatalf("upload status=%d body=%s", rr.Code, rr.Body.String())
+		}
+	}
+	type folderReply struct {
+		Folder folderWithCursor `json:"folder"`
+	}
+	get := func(query string) (int, folderWithCursor) {
+		test.Helper()
+		rr := call(test, handler, http.MethodGet, pathOf(squad)+query, alice, nil)
+		var reply folderReply
+		if rr.Code == http.StatusOK {
+			decode(test, rr, &reply)
+		}
+		return rr.Code, reply.Folder
+	}
+	counts := func(folder folderWithCursor) (int, int) {
+		folders, objects := -1, -1
+		if folder.SubFolders != nil {
+			folders = len(folder.SubFolders.FolderReference)
+		}
+		if folder.Objects != nil {
+			objects = len(folder.Objects.ObjectReference)
+		}
+		return folders, objects
+	}
+	for query, want := range map[string][2]int{"": {-1, -1}, "?listFilter=Subfolders": {2, -1}, "?listFilter=Objects": {-1, 3},
+		"?listFilter=All": {2, 3}, "?maxEntries=1": {-1, -1}} {
+		code, folder := get(query)
+		folders, objects := counts(folder)
+		if code != http.StatusOK || folders != want[0] || objects != want[1] || folder.Cursor != "" {
+			test.Errorf("%q: status=%d subfolders=%d objects=%d cursor=%q, want %v", query, code, folders, objects, folder.Cursor, want)
+		}
+	}
+	// OMA NMS clause 6.14.3: the path only when asked for.
+	if _, folder := get(""); folder.Path != "" || folder.Name != "Squad" || folder.ResourceURL == "" {
+		test.Errorf("without path=Yes: %+v", folder.nmsFolder)
+	}
+	if _, folder := get("?path=Yes"); folder.Path != "/Squad" {
+		test.Errorf("path=Yes: path %q", folder.Path)
+	}
+	// OMA NMS clause 6.14.3.3: a large folder in batches, each cursor leading to the next.
+	listed, cursor := 0, ""
+	for batch := 0; batch < 4; batch++ {
+		query := "?listFilter=All&maxEntries=2"
+		if cursor != "" {
+			query += "&fromCursor=" + url.QueryEscape(cursor)
+		}
+		code, folder := get(query)
+		folders, objects := counts(folder)
+		if code != http.StatusOK || folders+objects > 2 {
+			test.Fatalf("batch %d: status=%d subfolders=%d objects=%d", batch, code, folders, objects)
+		}
+		listed += folders + objects
+		if cursor = folder.Cursor; cursor == "" {
+			break
+		}
+	}
+	if listed != 5 || cursor != "" {
+		test.Fatalf("batches listed %d entries, cursor %q", listed, cursor)
+	}
+	// OMA NMS Appendix J: the computed attributes, only when named by attrFilter.
+	if _, folder := get(""); folder.Attributes != nil && attributeValues(folder.Attributes.Attribute, "MsgCount") != nil {
+		test.Errorf("MsgCount without attrFilter: %+v", folder.Attributes)
+	}
+	_, folder := get("?attrFilter=MsgCount&attrFilter=UnreadMsgCount&attrFilter=SubtreeMsgCount&attrFilter=Size")
+	if folder.Attributes == nil {
+		test.Fatal("no attributes with attrFilter")
+	}
+	for name, want := range map[string]string{"MsgCount": "3", "UnreadMsgCount": "3", "SubtreeMsgCount": "3", "Size": "16"} {
+		if got := attributeValues(folder.Attributes.Attribute, name); len(got) != 1 || got[0] != want {
+			test.Errorf("%s = %v, want %s", name, got, want)
+		}
+	}
+	if attributeValues(folder.Attributes.Attribute, "SubtreeSize") != nil {
+		test.Errorf("SubtreeSize was not asked for: %+v", folder.Attributes)
+	}
+	for _, query := range []string{"?listFilter=Everything", "?listFilter=All&maxEntries=-1", "?listFilter=All&fromCursor=x", "?attrFilter=Colour"} {
+		if code, _ := get(query); code != http.StatusBadRequest {
+			test.Errorf("%q: status=%d, want 400", query, code)
+		}
 	}
 }

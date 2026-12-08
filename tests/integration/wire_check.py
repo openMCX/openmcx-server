@@ -124,6 +124,9 @@ def scenario_verifiers(scenario, flags):
             'mcptt-server',
             [['verify_private_call.py', '--service', MCPTT], ['verify_media_feature_tags.py', '--service', MCPTT]],
         ),
+        # TS 24.379 clause 11.1.8.2.3 step 3: the announced transfer by re-INVITE, its <replaces-header-value> and the
+        # Replaces of the transferred user's call.
+        'private_services_scenario': ('mcptt-server', [['verify_private_transfer.py', '--results', '{results}']]),
         'broadcast_call_scenario': ('mcptt-server', [['verify_broadcast_call.py', '--service', MCPTT]]),
         # TS 33.180 clauses 7.3.4 and 7.3.5: the broadcast hierarchy calls' SRTP and SRTCP, the GMKs in GKTP NOTIFYs.
         'protected_broadcast_scenario': ('mcptt-server', [['verify_protected.py']]),
@@ -140,6 +143,8 @@ def scenario_verifiers(scenario, flags):
             ],
         ),
         'multicast_scenario': ('mcptt-server', [['verify_multicast.py', '{results}']]),
+        # RFC 4961 (media.latching): where the server's packets to a client at an unreachable SDP address went.
+        'media_latching_scenario': ('mcptt-server', [['verify_media_latching.py', '{results}']]),
         'remote_group_call_scenario': (
             'mcptt-server',
             [['verify_remote_group_call.py', '--service', MCPTT, '--group', 'sip:operations@mcx.test']],
@@ -233,7 +238,12 @@ def scenario_verifiers(scenario, flags):
         ),
         'mcdata_location_scenario': (
             'mcdata-server',
-            [['verify_location.py', '--service', MCDATA, '--mcdata'] + (['--protected'] if protected else [])],
+            [
+                ['verify_location.py', '--service', MCDATA, '--mcdata'] + (['--protected'] if protected else []),
+                # TS 24.545 clauses 6.2.6.1.1 and 6.2.7: the MCData server's location subscription at the SLM-S over
+                # SIP, the MCPTT server being the SIP front of the location management server.
+                ['verify_seal_subscription.py', '--service', MCPTT, '--server', MCDATA, '--notifications', '2'],
+            ],
         ),
         # TS 24.484 clauses 6.3.13.2.3 and 6.3.13.3.2.4: the MCVideo and MCData servers' subscriptions to their service
         # configuration documents at the MCPTT server, the SIP front of the CMS; each document changed once.

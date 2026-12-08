@@ -292,6 +292,10 @@ SipResponse DataServer::media_invite_from(const SipMessage &request, User &user)
                                                                                             : "normal";
   MsrpMedia answer;
   const auto leg = media_invite_leg(request, user, invite, level, answer);
+  // TS 24.282 clause 21.3.1: what the copies of the communication in the message store are made from.
+  leg->request_type = info.request_type;
+  leg->file_selector = invite.file_offer.selector;
+  leg->file_signalling = invite.file_offer.signalling;
 
   // TS 24.282 clause 10.2.5.4.4: the inviting client of a one-to-one file over the media plane is answered upon
   // the invited client's 200 (OK) response (or given its refusal); until then it gets 100 (Trying).

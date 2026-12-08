@@ -262,6 +262,7 @@ static void Clause_6_3_2_1_5_2_PreSessionCallAnswer() {
     std::uint32_t granted_audio_ssrc = 0;
     std::optional<std::uint8_t> floor_priority;
     std::uint16_t audio_port = 0;
+    std::string direction = "sendrecv";
   };
 
   Media session;
@@ -286,6 +287,25 @@ static void Clause_6_3_2_1_5_2_PreSessionCallAnswer() {
 
   answer = pre_session_call_answer(session, std::optional<Media>());
   assert(!answer.implicit_request && answer.floor_priority == 5 && answer.audio_port == 4000);
+  assert(answer.direction == "sendrecv");
+
+  // RFC 3264 section 6.1: the answer to the hold of a call over the session ("sendonly") is the call's "recvonly";
+  // the session's media, which the next answer is based on again, keep their direction.
+  Media held;
+  held.direction = "recvonly";
+  answer = pre_session_call_answer(session, std::optional<Media>(held));
+  assert(answer.direction == "recvonly" && answer.audio_port == 4000 && session.direction == "sendrecv");
+  answer = pre_session_call_answer(session, std::optional<Media>(Media{}));
+  assert(answer.direction == "sendrecv");
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 8.3.2.1 and 8.3.2.2 with clause 11.1.1.3.1.3: the peer's SDP of a re-INVITE in the session's
+// dialog during a call over the session (the "sendonly" of the call's hold) is not the session's negotiated media, so
+// a later call over the session starts "sendrecv" and can be held; outside a call it is the session's modification.
+static void Clause_8_3_2_PreSessionTakesAnsweredMedia() {
+  assert(!pre_session_takes_answered_media(true));
+  assert(pre_session_takes_answered_media(false));
 }
 
 //------------------------------------------------------------------------------
@@ -404,6 +424,7 @@ int main() {
   Clause_6_4_UpgradeImplicitFloorAccepted();
   Clause_6_3_4_3_6_UpgradeFloorOutcome();
   Clause_6_3_2_1_5_2_PreSessionCallAnswer();
+  Clause_8_3_2_PreSessionTakesAnsweredMedia();
   Clause_6_3_2_2_5_3_PreSessionOfferKind();
   Clause_6_3_2_2_5_3_PreSessionRelayAnswer();
   Clause_14_2_7_PreSessionFloorSsrc();

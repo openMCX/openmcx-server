@@ -50,6 +50,8 @@ SipResponse DataServer::incoming(const SipMessage &request) {
   // client's REGISTER it carries.
   if (request.method == "REGISTER") return dispatch(request);
   const auto sip = asserted_identity(request);
+  // TS 24.545 clauses 6.2.6.1.1 and 6.2.7.1: a SIP MESSAGE request of the SEAL location management server.
+  if (auto handled = seal_message(request, sip)) return *handled;
   auto opened = request;
   if (auto refused = open_signalling(sip, opened)) return *refused;
   auto response = dispatch(opened);

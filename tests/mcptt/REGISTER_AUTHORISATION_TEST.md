@@ -38,5 +38,5 @@ The labs are generated with `--register-auth --mcvideo`, which sets `mcptt.autho
 |---|---|
 | Outcome at the client | The 200 (OK) to a REGISTER comes from the SIP core's registrar, before the server has authorised the user (TS 24.229 §5.4.1.7); a refusal by the server does not reach the client, which counts itself authorised. The scenario therefore checks the servers. |
 | MCData and MCVideo on the wire | The capture is at the MCPTT server; the MCData and MCVideo third-party REGISTERs are checked by the servers' events. |
-| Android client | It authorises by PUBLISH only. |
+| Android client | Not in these labs: its REGISTER authorisation (`mcptt.authorise_by_register`) is covered by the Android lab units `register-auth` and `register-auth-prot` (android/tests/scenarios.py S93 in the client repository), without a token renewal. |
 | Split servers | The lab runs one MCPTT server. |

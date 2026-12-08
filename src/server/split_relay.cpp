@@ -188,7 +188,7 @@ SipResponse McServer::relay_outgoing(const SipMessage &message, User &user, cons
   // TS 24.379 clause 11.1.2.3.1: an offer without floor control is passed on; the controlling
   // function accepts it only for a private call.
   try {
-    validate_remote(user.id, *message.remote_media, true);
+    validate_remote(user.id, *message.remote_media, true, false);
   } catch (const std::exception &error) {
     event("sdp_rejected", {{"reason", error.what()}});
     response.status_code = 488;
@@ -499,7 +499,7 @@ SipResponse McServer::relay_reinvite(const SipMessage &message, const std::share
   }
   if (!from_peer) {
     try {
-      validate_remote(relay->user, *message.remote_media, true);
+      validate_remote(relay->user, *message.remote_media, true, false);
     } catch (const std::exception &) {
       response.status_code = 488;
       return response;

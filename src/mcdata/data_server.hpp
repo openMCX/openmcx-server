@@ -285,7 +285,10 @@ class DataServer {
     // Shared with a pre-established session whose MSRP media the leg uses (PreSession, TS 24.582 clause 12).
     std::shared_ptr<msrp::Endpoint> endpoint;
     std::string dialog, originator, target, group, message_id;
-    std::string owner;                   // the MCData ID of the client on this leg
+    std::string owner; // the MCData ID of the client on this leg
+    // The originating leg: the <request-type> of its INVITE and, for a file, the file-selector of its SDP offer and
+    // its FD SIGNALLING PAYLOAD, for the copies kept in the message store (TS 24.282 clause 21.3.1).
+    std::string request_type, file_selector, file_signalling;
     std::string sdp;                     // this leg's own media, repeated in a re-INVITE or its answer
     bool originating = false;            // the leg from the sender
     std::vector<std::string> recipients; // the affiliated members of a group request
@@ -1080,7 +1083,13 @@ class DataServer {
   struct Deposit {
     std::string user, direction, request_type, from, message_id, conversation_id, group, file_url, text;
     std::vector<std::string> to;
-    std::vector<BodyPart> parts;
+    std::vector<BodyPart> parts; // a part with a Content-Disposition is a file, deposited with its name
+  };
+
+  // The file of a communication over the media plane (TS 24.282 clause 10.2.5): it has no URL, so its content is
+  // deposited as a payload part, with its name and media type (the file-selector of the SDP offer).
+  struct StoredFile {
+    std::string name, type, content;
   };
 
   void deposit(Deposit entry);
@@ -1092,7 +1101,14 @@ class DataServer {
   void store_communication(const std::string &originator, const std::vector<std::string> &targets,
                            const mcdata::Info &info, const std::vector<BodyPart> &binary, const std::string &message_id,
                            const std::string &conversation_id, const std::string &file_url,
-                           Copies copies = Copies::both);
+                           Copies copies = Copies::both, const StoredFile *file = nullptr, bool media_plane = false);
+
+  // The copies of the communications over the media plane (TS 24.282 clauses 9.2.3, 9.2.4 and 10.2.5).
+  void store_media_sds(const MediaSession &session, const std::map<std::string, std::string> &bodies);
+  void store_media_file(const MediaSession &session, const std::string &content);
+  void hand_over_copy(const std::string &user, const std::string &peer, bool outgoing, const std::string &originator,
+                      const std::string &partner, const mcdata::Info &info, const std::vector<BodyPart> &parts);
+  SipResponse peer_store_copy(const SipMessage &request, const std::string &peer, const BodyPart &marker);
 
   // ---- Separate participating and controlling MCData functions (split.cpp) ----
   // TS 23.282 clause 6.4.3.1.2 with TS 24.282 clauses 8.3.2.6, 8.3.3.3, 9.2.2.3, 9.2.2.4, 9.2.3.3 and 10.2.4.3: the
@@ -1209,6 +1225,22 @@ class DataServer {
 
   // ---- Run loop (data_server.cpp) ----
   void tick();
+
+  // ---- Location from the SEAL location management server over SIP (seal_location.cpp): TS 24.545 ----
+  // This server is a VAL server of TS 24.545 (V19.4.0) that supports SIP: it subscribes to users' location with SIP
+  // MESSAGE requests to the public service identity of the SLM-S (clause 6.2.6.1.1), and receives the answers, the
+  // notifications (clause 6.2.7.1) and the end of the subscription the same way.
+  std::string seal_subscription_;
+  Json seal_status_ = {
+      {"subscription", ""}, {"notifications", 0}, {"positions", Json::object()}, {"history", Json::object()}};
+
+  std::string seal_psi() const;
+
+  void seal_send(const std::string &document);
+
+  void seal_command(const std::string &command);
+
+  std::optional<SipResponse> seal_message(const SipMessage &request, const std::string &sender);
 
   // tick: TDC1, TDC2 and TDC3 of the file transfers, with the release intent before TDC2 expires.
   void file_transfer_timers(std::uint64_t now, unsigned indication);

@@ -15,7 +15,9 @@ loose Route naming mcdata-server or an mcdata-part-N, RFC 3261 section 8.1.2), n
 - a request of a participating server names its user in <mcdata-calling-user-id> (clause 9.2.2.3.1 step 12) and the
   MCData subservice in P-Asserted-Service (step 13); a request of the controlling server names the terminating user in
   <mcdata-request-uri> (clause 9.2.2.4.1.1 step 6);
-- the media plane INVITEs are passed on both ways (clauses 9.2.3.3.3 and 9.2.3.4.3).
+- the media plane INVITEs are passed on both ways (clauses 9.2.3.3.3 and 9.2.3.4.3);
+- the controlling server hands the message store copies of the communications over the media plane to the
+  participating servers (clause 21.3.1; MESSAGE requests marked by an OpenMCX body, docs/LIMITATIONS.md).
 With --protected (TS 24.282 clauses 6.5 and 6.6.3.3, TS 33.180 clauses 9.3 and 9.5 between servers): every XML body of
 the MESSAGE and INVITE requests between the servers is protected: <mcdata-calling-user-id> and <mcdata-request-uri>
 are not readable, the PUBLISH requests carry their elements encrypted too, and the MCData signalling is sealed. A
@@ -38,6 +40,7 @@ from verify_mcdata_sds import header, parse, sip_messages, tcp_streams  # noqa: 
 INFO = 'application/vnd.3gpp.mcdata-info+xml'
 SIGNALLING = 'application/vnd.3gpp.mcdata-signalling'
 PIDF = 'application/pidf+xml'
+STORE_COPY = 'application/vnd.openmcx.mcdata-msgstore-copy+json'
 PRES_NS = 'urn:3gpp:ns:mcdataPresInfo:1.0'
 MCDATA_ICSIS = (
     'urn:urn-7:3gpp-service.ims.icsi.mcdata',
@@ -145,6 +148,38 @@ def main():
             '9.2.3.3.3 and 9.2.3.4.3: media plane INVITEs pass between the servers both ways',
             any(message['method'] == 'INVITE' for message in up)
             and any(message['method'] == 'INVITE' for message in down),
+        )
+        # TS 24.282 clause 21.3.1: the copies of the communications over the media plane, for the message store of the
+        # users the participating servers serve (an OpenMCX body marks them: docs/LIMITATIONS.md).
+        copies = [message for message in peer if STORE_COPY in message['parts']]
+        directions = set()
+        for message in copies:
+            try:
+                directions.add(json.loads(message['parts'][STORE_COPY]).get('direction'))
+            except (ValueError, AttributeError):
+                directions.add(None)
+        check(
+            '21.3.1: the controlling server hands the copies of the media plane communications to the participating '
+            'servers: MESSAGE requests naming the user in <mcdata-request-uri> and the originator in '
+            '<mcdata-calling-user-id>, outgoing and incoming, with the MCData signalling of the communication',
+            bool(copies)
+            and all(
+                message['method'] == 'MESSAGE'
+                and message['direction'] == 'down'
+                and message['info'].get('mcdata-request-uri', '').startswith('sip:')
+                and message['info'].get('mcdata-calling-user-id', '').startswith('sip:')
+                and (message['signalling_bodies'] or message['parts'].get(SIGNALLING))
+                for message in copies
+            )
+            and directions == {'In', 'Out'},
+        )
+        check(
+            '21.3.1: an outgoing copy goes to the server of the originator, an incoming one names another user',
+            all(
+                (json.loads(message['parts'][STORE_COPY]).get('direction') == 'Out')
+                == (message['info'].get('mcdata-request-uri') == message['info'].get('mcdata-calling-user-id'))
+                for message in copies
+            ),
         )
     if args.protected:
         check(

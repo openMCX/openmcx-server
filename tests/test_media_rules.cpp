@@ -100,7 +100,27 @@ static void Clause_9_2_3_4_4_CalledAliasReachesTheSelectedUser() {
   assert(one_to_one_called_alias("", "sip:patrol-car-12.fa@mcx.test").empty());
 }
 
+//------------------------------------------------------------------------------
+// TS 24.282 clauses 21.2.5A.1 and 21.3.1 for a file sent over the media plane (clause 10.2.5): its copy is deposited
+// under the media type of its file-selector (RFC 5547 section 6) and with its name in the Content-Disposition of its
+// payload part (OMA NMS clause 6.1.5); the controlling function hands a copy over to a participating function up to
+// max_store_copy_bytes.
+static void Clause_21_3_1_MediaPlaneFileCopy() {
+  assert(file_selector_type("name:\"plan.txt\" type:text/plain size:42 hash:sha-256:AB:CD") == "text/plain");
+  assert(file_selector_type("name:\"type:x/y\" size:42") == "application/octet-stream");
+  assert(file_selector_type("type:image/png;q=1 size:1") == "image/png");
+  assert(file_selector_type("size:42") == "application/octet-stream");
+  assert(file_selector_type("type:bad size:42") == "application/octet-stream");
+  assert(file_selector_type("") == "application/octet-stream");
+  assert(attachment_disposition("") == "form-data; name=\"attachments\"");
+  assert(attachment_disposition("plan.txt") == "form-data; name=\"attachments\"; filename=\"plan.txt\"");
+  assert(attachment_disposition("a\"b\\c\r\nd") == "form-data; name=\"attachments\"; filename=\"abcd\"");
+  assert(store_copy_fits(0) && store_copy_fits(max_store_copy_bytes) && !store_copy_fits(max_store_copy_bytes + 1));
+  assert(std::string_view(store_copy_mime) != "application/vnd.3gpp.mcdata-info+xml");
+}
+
 int main() {
+  Clause_21_3_1_MediaPlaneFileCopy();
   Clause_9_2_3_4_4_CalledAliasReachesTheSelectedUser();
   Clause_7_3_3_CskUploadOpenedWithItsOwnCsk();
   Clause_6_3_1_3_GroupLimitsBoth();

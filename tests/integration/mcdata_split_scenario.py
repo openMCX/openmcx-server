@@ -10,11 +10,12 @@ The checks: the affiliations each participating function publishes to the contro
 8.3.2.6 and 8.3.3.3); one-to-one SDS within and across the participating functions with its disposition
 notifications and a refusal passed back with its warning (clauses 9.2.2.3.1, 9.2.2.3.2, 9.2.2.4.1.1 step 6, 12.2);
 group and ad hoc group SDS (clauses 9.2.2.4.2 and 24); FD over HTTP (clause 10.2.4); SDS and FD over the media plane
-(clauses 9.2.3 and 10.2.5); the message store copies kept by each user's participating function (clause 21.3.1);
-the requests between the servers named in the servers' logs.
+(clauses 9.2.3 and 10.2.5); the message store copies kept by each user's participating function (clause 21.3.1),
+those of the communications over the media plane handed over by the controlling function; the requests between the
+servers named in the servers' logs.
 
 Run against a fixture prepared with --mcdata --split-mcdata --msgstore (tools/regress.py lab mcdata-split). Check IDs
-SP-01 to SP-12.
+SP-01 to SP-13.
 
 Specifications: TS 24.282 V19.7.0 (Rel-19), TS 23.282 V19.10.0 (Rel-19).
 """
@@ -39,7 +40,7 @@ SERVING = {
 
 
 # ------------------------------------------------------------------------------
-# Run the scenario: checks SP-01 to SP-12, then write the results file.
+# Run the scenario: checks SP-01 to SP-13, then write the results file.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compose', type=Path, required=True)
@@ -442,6 +443,75 @@ def main():
             'SP-12 the media plane sessions were relayed by the participating server',
             sealed or any(entry.get('direction') == 'originating' for entry in media),
         )
+
+        # SP-13 TS 24.282 clause 21.3.1 for the communications over the media plane, whose MSRP media go to the
+        # controlling server: it hands each user's copy to the participating server of that user, which deposits it.
+        if not sealed:
+            bases = {role: deposited(role) for role in SERVERS}
+            text = unique('stored-media')
+            command('client-a', f'sds-media {ids["client-b"]} {text}')
+            wait(
+                'SP-13 an SDS over the media plane: the sender\'s copy is deposited by mcdata-part-1 and the '
+                'recipient\'s by mcdata-part-2',
+                lambda: (
+                    deposited('mcdata-part-1') >= bases['mcdata-part-1'] + 1
+                    and deposited('mcdata-part-2') >= bases['mcdata-part-2'] + 1
+                ),
+            )
+            shell('client-a', 'head -c 300 /dev/urandom | base64 | head -c 300 > /tmp/split-stored.bin')
+            command('client-a', f'fd-media mandatory {ids["client-b"]} /tmp/split-stored.bin')
+            wait(
+                'SP-13 a file over the media plane: both copies are deposited by the participating servers',
+                lambda: (
+                    deposited('mcdata-part-1') >= bases['mcdata-part-1'] + 2
+                    and deposited('mcdata-part-2') >= bases['mcdata-part-2'] + 2
+                ),
+                40,
+            )
+            check('SP-13 the controlling server deposits nothing', deposited('mcdata-server') == bases['mcdata-server'])
+            handed = server_events('mcdata-server', ['mcdata_msgstore_copy_handed_over'])
+            taken = {
+                role: server_events(role, ['mcdata_msgstore_copy_received'])
+                for role in ('mcdata-part-1', 'mcdata-part-2')
+            }
+            stored = {
+                role: server_events(role, ['mcdata_msgstore_deposit']) for role in ('mcdata-part-1', 'mcdata-part-2')
+            }
+            observations['media_plane_copies'] = dict(
+                handed_over=len(handed), received={role: len(entries) for role, entries in taken.items()}
+            )
+            check(
+                'SP-13 the controlling server handed the outgoing copies to mcdata-part-1 and the incoming ones to '
+                'mcdata-part-2',
+                all(
+                    any(
+                        entry.get('user_id') == ids[role]
+                        and entry.get('server') == SERVING[role]
+                        and entry.get('direction') == direction
+                        and entry.get('request_type') == kind
+                        for entry in handed
+                    )
+                    for role, direction in (('client-a', 'Out'), ('client-b', 'In'))
+                    for kind in ('one-to-one-sds', 'one-to-one-fd')
+                ),
+            )
+            check(
+                'SP-13 each participating server took the copies of its own user and deposited them',
+                all(
+                    any(
+                        entry.get('user_id') == ids[role] and entry.get('request_type') == kind
+                        for entry in taken[SERVING[role]]
+                    )
+                    and any(
+                        entry.get('user_id') == ids[role]
+                        and entry.get('request_type') == kind
+                        and entry.get('parts') == 2
+                        for entry in stored[SERVING[role]]
+                    )
+                    for role in ('client-a', 'client-b')
+                    for kind in ('one-to-one-sds', 'one-to-one-fd')
+                ),
+            )
         result['passed'] = True
     except (AssertionError, KeyError, IndexError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         result['error'] = f'{type(exc).__name__}: {exc}'

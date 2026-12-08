@@ -435,26 +435,31 @@ void McServer::non_controlling_output(const Session &session, NonControllingFloo
 // to the group's other clients too. A client without the permission gets a Floor Revoke with cause #3.
 void McServer::non_controlling_audio(Leg &leg, const Datagram &datagram) {
   const auto session = leg.session;
-  if (!eligible(leg) || !UdpSocket::matches(datagram.source, leg.remote->address, leg.remote->audio_port)) {
+  // RFC 4961 (media.latching): as at the controlling function (audio_packet).
+  const auto source =
+      eligible(leg) ? latch_check(leg, LatchStream::media, datagram, leg.local.protected_media) : LatchVerdict::refused;
+  if (source == LatchVerdict::refused) {
     status_["media_dropped"] = status_.value("media_dropped", 0u) + 1;
     return;
   }
+  if (leg.latch.enabled && media_keepalive(leg, LatchStream::media, datagram, leg.remote->payload_type, 0)) return;
   auto &relay = *session->non_controlling;
   if (!leg.function_link && !relay.permitted(leg.user)) {
     status_["media_dropped"] = status_.value("media_dropped", 0u) + 1;
-    if (datagram.bytes.size() > 12)
+    if (datagram.bytes.size() > 12 && source == LatchVerdict::peer)
       if (auto revoke = relay.unpermitted_media(leg.user)) send_floor_packet(leg, *revoke);
     return;
   }
   auto packet = decode_rtp(datagram.bytes);
   if (packet.payload_type != leg.remote->payload_type || (!leg.function_link && packet.ssrc != leg.audio_ssrc))
     throw std::runtime_error("RTP negotiation mismatch");
+  latch_source(leg, LatchStream::media, datagram);
   session->last_media = monotonic_ms();
   if (leg.local.protected_media) {
     for (const auto &dst : session_legs(*session)) {
       if (dst.get() == &leg || !eligible(*dst, true)) continue;
-      dst->audio->send(datagram.bytes, dst->remote->address, dst->remote->audio_port);
-      status_["media_forwarded"] = status_.value("media_forwarded", 0u) + 1;
+      if (send_to_peer(*dst, LatchStream::media, datagram.bytes))
+        status_["media_forwarded"] = status_.value("media_forwarded", 0u) + 1;
     }
     return;
   }
@@ -463,8 +468,8 @@ void McServer::non_controlling_audio(Leg &leg, const Datagram &datagram) {
     if (dst.get() == &leg || !eligible(*dst, true)) continue;
     packet.payload_type = dst->remote->payload_type;
     packet.payload = relay_payload(payload, RtpCodec::amr_wb, leg.remote->octet_aligned, dst->remote->octet_aligned);
-    dst->audio->send(encode_rtp(packet), dst->remote->address, dst->remote->audio_port);
-    status_["media_forwarded"] = status_.value("media_forwarded", 0u) + 1;
+    if (send_to_peer(*dst, LatchStream::media, encode_rtp(packet)))
+      status_["media_forwarded"] = status_.value("media_forwarded", 0u) + 1;
   }
 }
 

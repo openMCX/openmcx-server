@@ -53,6 +53,10 @@ if(BUILD_TESTING)
     add_executable(test_media_rules tests/test_media_rules.cpp)
     target_include_directories(test_media_rules PRIVATE src/mcdata)
     add_test(NAME media_rules COMMAND test_media_rules)
+    # The latching of a client's media addresses (include/mcx/latching.hpp, header only; RFC 4961).
+    add_executable(test_latching tests/test_latching.cpp)
+    target_include_directories(test_latching PRIVATE include)
+    add_test(NAME latching COMMAND test_latching)
 endif()
 
 add_library(mcx_keying src/security/keying.cpp src/security/key_documents.cpp src/security/eccsi.cpp
@@ -298,6 +302,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
         src/mcdata/media_delivery.cpp
         src/mcdata/media_session.cpp
         src/mcdata/message.cpp
+        src/mcdata/seal_location.cpp
         src/mcdata/message_store.cpp
         src/mcdata/pre_established.cpp
         src/mcdata/protection.cpp

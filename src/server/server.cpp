@@ -773,8 +773,11 @@ McServer::McServer(const ServiceProfile &service, Json cfg, bool disable_tls)
 // The SDP answer of a leg this server offered: the answer must keep the media plane control, the floor SSRC, the
 // media protection, the floor priority and the queueing of the offer; otherwise the dialog is ended.
 void McServer::media_answered(std::string_view dialog, const MediaDescription &answered) {
-  // TS 24.379 clause 8.3.2.2: the negotiated media of a pre-established session after its modification.
+  // TS 24.379 clause 8.3.2.2: the negotiated media of a pre-established session after its modification. During a
+  // call over the session the SDP is the call's and leaves the session's media as they are
+  // (pre_session_takes_answered_media).
   if (const auto pre = pre_sessions_.find(std::string(dialog)); pre != pre_sessions_.end()) {
+    if (!pre_session_takes_answered_media(!pre->second->call_leg.empty())) return;
     // RFC 3264 section 8.2: a call over the session without floor control keeps the session's control channel.
     pre->second->remote = session_media_keeping_control(answered, pre->second->remote);
     return;

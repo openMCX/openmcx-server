@@ -27,7 +27,8 @@ std::string McServer::pre_established_uri() const {
 // TS 24.379 clause 11.1.2: an MCPTT call without floor control is accepted only where uncontrolled_allowed (a
 // private call). Checks a client's SDP offer against the service, the negotiated profile and the client's
 // authenticated address. An implicit floor request (TS 24.379 clause 6.4) is no reason to refuse it.
-void McServer::validate_remote(const std::string &user, const MediaDescription &media, bool uncontrolled_allowed) {
+void McServer::validate_remote(const std::string &user, const MediaDescription &media, bool uncontrolled_allowed,
+                               bool latches) {
   // The service's media plane control and video (check_service_media).
   check_service_media(media, uncontrolled_allowed);
   if ((media.protected_media && !keys_) || (media.queueing && !cfg_.at(svc_.name).value("floor_queue", false)))
@@ -51,6 +52,10 @@ void McServer::validate_remote(const std::string &user, const MediaDescription &
     if (media.floor_address != media.address) throw std::runtime_error("SDP address is not the authenticated client");
     return;
   }
+  // RFC 4961 (media.latching): on a leg that latches, an SDP address that is not the authenticated client's is
+  // accepted, as that of a client behind a NAT, but nothing is sent to it: the leg's streams latch to the source of
+  // the client's packets (reset_latch), of the configured host only when the configuration names one.
+  if (latches && media_latching() && media.floor_address == media.address) return;
   if (expected.empty() || media.address != expected || media.floor_address != media.address)
     throw std::runtime_error("SDP address is not the authenticated client");
 }
@@ -139,6 +144,7 @@ void McServer::set_leg_remote(Leg &leg, const MediaDescription &media) {
     leg.learned_floor_ssrc = 0;
     leg.floor_retries.reset();
   }
+  reset_latch(leg, media);
   leg.remote = media;
   if (media.control != MediaControl::floor || media.floor_ssrc || leg.send_floor_ssrc || !floor_ssrc_advertised(leg))
     return;
@@ -831,7 +837,7 @@ void McServer::transmit_floor(Leg &leg, const FloorPacket &packet) {
       return;
     }
   }
-  leg.floor->send(bytes, leg.remote->floor_address, leg.remote->floor_port);
+  send_to_peer(leg, LatchStream::control, bytes);
 }
 
 } // namespace mcx

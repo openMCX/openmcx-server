@@ -47,6 +47,17 @@ inline PreSessionReinvite pre_session_reinvite_kind(bool call_over_session, bool
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clauses 8.3.2.1 and 8.3.2.2: the media of a pre-established session change by its modification only. The
+// peer's SDP of an offer and answer completed in the session's dialog (SipCallbacks::on_media) while a call is over
+// the session (call_over_session) is not the session's: it is the offer of a request of the call (its hold or resume,
+// RFC 5359 section 2.1 with TS 24.379 clause 11.1.8.2.3, its priority change or transfer announcement, clause
+// 11.1.1.3.1.3: pre_session_reinvite_kind) or the answer to this function's re-INVITE for the call (clauses
+// 6.3.2.2.6.3 and 6.3.3.1.6), and the next call over the session starts from the media the session was set up with
+// (clause 6.3.2.1.1.2); the offer of a modification during a call is taken where it is accepted (clause 8.3.2.1 step
+// 2). Outside a call it is the answer to this function's modification (clause 8.3.2.2), the session's from then on.
+inline bool pre_session_takes_answered_media(bool call_over_session) { return !call_over_session; }
+
+//------------------------------------------------------------------------------
 // TS 24.379 clause 6.3.2.1.5.2 (an SDP answer based on the session's) with clause 6.3.2.1.1.2 NOTE 2 (the media as
 // negotiated for the session): the SDP answer to a call's re-INVITE in the session's dialog (session: the session's
 // media), with what the controlling function's answer to it (call) says of this request: the floor priority it
@@ -55,9 +66,12 @@ inline PreSessionReinvite pre_session_reinvite_kind(bool call_over_session, bool
 // pre-established sessions"), its acceptance: "mc_implicit_request" (TS 24.380 clause 14.3.5: "in responses to the
 // SIP request"), "mc_ssrc" (clause 14.3.6) and "mc_granted" (clause 14.3.4). The session's own implicit floor
 // request (clause 8.2.2: for the calls the session is used for) is not this request's: without the controlling
-// function's acceptance the answer has none (a cancellation, or an upgrade without the attribute). Media: the
-// server's MediaDescription (a template, so that this header needs none of its dependencies).
+// function's acceptance the answer has none (a cancellation, or an upgrade without the attribute). The direction is
+// the call's (RFC 3264 section 6.1: "recvonly" answers the "sendonly" of a hold, RFC 5359 section 2.1), which the
+// session's own media do not have. Media: the server's MediaDescription (a template, so that this header needs none
+// of its dependencies).
 template <typename Media> Media pre_session_call_answer(Media session, const std::optional<Media> &call) {
+  if (call) session.direction = call->direction;
   session.implicit_request = call && call->implicit_request;
   session.granted = call && call->granted;
   session.granted_audio_ssrc = call ? call->granted_audio_ssrc : 0;

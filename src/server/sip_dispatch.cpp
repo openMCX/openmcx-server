@@ -97,6 +97,9 @@ SipResponse McServer::incoming(const SipMessage &message) {
     // TS 24.379 clause 13.2.4.1: a location information report from a local client.
     if (message.method == "MESSAGE" && peer.empty())
       if (auto handled = location_.from_client(message)) return *handled;
+    // TS 24.545 clause 6.2.6.2.1: an MC service server of this system subscribing to location information over SIP,
+    // at this server as the SIP front of the SEAL location management server.
+    if (seal_front_request(message, response)) return response;
     // TS 24.481 clause 6.3.13.2.2: an MCS server of this system (its PSI asserted by the SIP core)
     // subscribing to group documents, or changing the list of its subscription; TS 24.484 clause 6.3.13.3.2.4: to its
     // service configuration document.

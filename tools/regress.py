@@ -491,8 +491,13 @@ LABS = [
         ['functional_alias_scenario'],
         ['mcptt', 'split'],
     ),
+    # --pre-established: the announced transfer over the requester's pre-established session (PS-18).
     lab(
-        'private-services', 'single', ['--private-call', '--private-services'], ['private_services_scenario'], ['mcptt']
+        'private-services',
+        'single',
+        ['--private-call', '--private-services', '--pre-established'],
+        ['private_services_scenario'],
+        ['mcptt'],
     ),
     # TS 24.380 clauses 14.2.5, 14.3.5, 6.3.5.2.2 and 6.2.4.2.2: calls set up with an implicit floor request.
     lab(
@@ -647,6 +652,29 @@ LABS = [
     # is answered without it and its floor control messages, with its own SSRC, are taken (nomux_floor_scenario.py
     # with nomux_probe.py); with the server offering without it (mcptt.offer_floor_ssrc false), the invited clients'
     # floor control with their own SSRC under their CSK (TS 33.180 clause 9.4.2, RFC 7714 section 9.4).
+    # RFC 4961 (media.latching): client-b offers and answers with a media address it cannot be reached at, as behind
+    # a NAT. With latching the server learns its address from its packets (its keepalives first, RFC 6263), in the
+    # clear and with protected floor control and media (the SRTCP under the CSK authenticates the source); without,
+    # the server refuses its SDP and the call goes on without it (media_latching_scenario.py).
+    lab(
+        'media-latching',
+        'single',
+        ['--media-latching', '--unreachable-client'],
+        ['media_latching_scenario'],
+        ['mcptt', 'media-nat'],
+    ),
+    lab(
+        'media-latching-protected',
+        'single',
+        ['--media-latching', '--unreachable-client'] + KEYS,
+        ['media_latching_scenario'],
+        ['mcptt', 'media-nat'],
+    ),
+    lab('media-latching-off', 'single', ['--unreachable-client'], ['media_latching_scenario'], ['mcptt', 'media-nat']),
+    # RTP loss and reordering (the host's sch_netem on the server's speech towards the clients): client-b decodes in
+    # order and conceals the losses (media.reorder_ms, the default); client-c, with media.reorder_ms 0, shows what
+    # the network did (media_netem_scenario.py).
+    lab('media-netem', 'single', ['--media-netem'], ['media_netem_scenario'], ['mcptt', 'netem']),
     lab('nomux-floor', 'single', ['--private-call'], ['nomux_floor_scenario'], ['mcptt']),
     lab(
         'nomux-protected',

@@ -156,7 +156,7 @@ std::string DataServer::iso_now() {
 //------------------------------------------------------------------------------
 // TS 24.282 clause 21.2.5A.1 (TS 23.282 clause 7.13.3.8): deposit an object of an MCData user in the MCData
 // message store with an HTTP POST request of the NMS REST API: the attributes of the communication, and its bodies
-// or the URL of its file.
+// (a file sent over the media plane among them, with its name) or the URL of its file.
 void DataServer::deposit(Deposit entry) {
   const auto settings = msgstore_settings();
   if (!settings.contains("uri")) return;
@@ -189,9 +189,8 @@ void DataServer::deposit(Deposit entry) {
            "\r\nContent-Disposition: form-data; name=\"root-fields\"\r\nContent-Type: application/json\r\n\r\n" +
            Json{{"object", object}}.dump() + "\r\n";
     for (const auto &attachment : entry.parts)
-      body += "--" + boundary +
-              "\r\nContent-Disposition: form-data; name=\"attachments\"\r\nContent-Type: " + attachment.content_type +
-              "\r\n\r\n" + attachment.body + "\r\n";
+      body += "--" + boundary + "\r\nContent-Disposition: " + attachment_disposition(attachment.content_disposition) +
+              "\r\nContent-Type: " + attachment.content_type + "\r\n\r\n" + attachment.body + "\r\n";
     body += "--" + boundary + "--\r\n";
     content_type = "multipart/form-data; boundary=" + boundary;
   }
@@ -205,7 +204,8 @@ void DataServer::deposit(Deposit entry) {
                                       {"direction", entry.direction},
                                       {"request_type", entry.request_type},
                                       {"message_id", entry.message_id},
-                                      {"file", !entry.file_url.empty()}});
+                                      {"file", !entry.file_url.empty()},
+                                      {"parts", entry.parts.size()}});
   } catch (const std::exception &error) {
     msgstore_count("deposit_failures");
     event("mcdata_msgstore_deposit_failed", {{"user_id", entry.user}, {"reason", error.what()}});
@@ -217,12 +217,18 @@ void DataServer::deposit(Deposit entry) {
 // who enabled it: the originator's copy, if it is served here, and each recipient's served here (the storage
 // preferences, storage_, are those of the users served here). With separate functions each participating function
 // stores its own users' copies (copies: the originator's at the originating one, the recipient's at the terminating
-// one; split.cpp).
+// one; split.cpp). A communication over the media plane (media_plane) reaches only the controlling function, which
+// holds its MSRP media: it hands the copies of the users its peers serve to their participating functions
+// (hand_over_copy), which decide and deposit as for their own (peer_store_copy). A file sent over the media plane has
+// no URL: its content is deposited as a payload part.
 void DataServer::store_communication(const std::string &originator, const std::vector<std::string> &targets,
                                      const mcdata::Info &info, const std::vector<BodyPart> &binary,
                                      const std::string &message_id, const std::string &conversation_id,
-                                     const std::string &file_url, Copies copies) {
-  if (!msgstore_settings().contains("uri") || storage_.empty()) return;
+                                     const std::string &file_url, Copies copies, const StoredFile *file,
+                                     bool media_plane) {
+  const bool stores_here = msgstore_settings().contains("uri") && !storage_.empty();
+  const bool hands_over = media_plane && !peers_.empty() && !participating_only();
+  if (!stores_here && !hands_over) return;
   std::string text;
   for (const auto &body : binary)
     if (body.content_type == mcdata::payload_mime && !body.body.empty() &&
@@ -239,33 +245,212 @@ void DataServer::store_communication(const std::string &originator, const std::v
   std::vector<BodyPart> parts;
   for (const auto &body : binary)
     if (body.content_type == mcdata::signalling_mime || body.content_type == mcdata::payload_mime)
-      parts.push_back(body);
+      parts.push_back({body.content_type, body.body});
+  // The file's part carries its name as its Content-Disposition (deposit, hand_over_copy).
+  if (file) parts.push_back({file->type, file->content, {}, file->name.empty() ? "file" : file->name});
+  const auto partner = to.size() == 1 && group.empty() ? to.front() : std::string{};
+  std::vector<Deposit> deposits;
   // TS 24.282 clause 21.3.1: each user's copies are kept by the participating function serving it; a controlling
   // function keeps none for the users its peers serve.
-  const auto served_here = [this](const std::string &id) {
-    const auto *user = by_id(id);
-    return !user || user->peer.empty();
+  const auto copy_for = [&](const std::string &id, bool outgoing) {
+    if (const auto *user = by_id(id); user && !user->peer.empty()) {
+      if (hands_over)
+        pending_.push_back([this, id, peer = user->peer, outgoing, originator, partner, info, parts] {
+          hand_over_copy(id, peer, outgoing, originator, partner, info, parts);
+        });
+      return;
+    }
+    if (!stores_here || !stores(id, outgoing ? partner : originator, group)) return;
+    deposits.push_back({id, outgoing ? "Out" : "In", info.request_type, originator, message_id, conversation_id, group,
+                        file_url, text, outgoing ? to : std::vector<std::string>{id}, parts});
   };
-  std::vector<Deposit> deposits;
-  if (copies != Copies::incoming && served_here(originator) &&
-      stores(originator, to.size() == 1 && group.empty() ? to.front() : std::string{}, group))
-    deposits.push_back({originator, "Out", info.request_type, originator, message_id, conversation_id, group, file_url,
-                        text, to, parts});
+  if (copies != Copies::incoming) copy_for(originator, true);
   if (copies != Copies::outgoing)
-    for (const auto &target : targets)
-      if (served_here(target) && stores(target, originator, group))
-        deposits.push_back({target,
-                            "In",
-                            info.request_type,
-                            originator,
-                            message_id,
-                            conversation_id,
-                            group,
-                            file_url,
-                            text,
-                            {target},
-                            parts});
+    for (const auto &target : targets) copy_for(target, false);
   for (auto &entry : deposits) pending_.push_back([this, entry] { deposit(entry); });
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 21.3.1 for an SDS over the media plane (clauses 9.2.3 and 9.2.4, TS 24.582 clauses 6.3.1.3 and
+// 6.3.2.3): the SDS SIGNALLING PAYLOAD and DATA PAYLOAD of an MSRP SEND request that was relayed are kept as those
+// of an SDS over the signalling plane: a standalone SDS for its originator and its recipients, a message of an SDS
+// session for the participant that sent it and those it was relayed to.
+void DataServer::store_media_sds(const MediaSession &session, const std::map<std::string, std::string> &bodies) {
+  std::vector<BodyPart> binary;
+  std::string message_id, conversation_id;
+  for (const auto *type : {mcdata::signalling_mime, mcdata::payload_mime})
+    if (const auto body = bodies.find(type); body != bodies.end()) binary.push_back({type, body->second});
+  try {
+    const auto sds = mcdata::decode_sds_signalling(bodies.at(mcdata::signalling_mime));
+    message_id = mcdata::uuid_text(sds.message);
+    conversation_id = mcdata::uuid_text(sds.conversation);
+  } catch (const std::exception &) {
+    return;
+  }
+  mcdata::Info info;
+  info.calling_group = session.group;
+  if (!session.session) {
+    if (!session.originating) return;
+    info.request_type = session.request_type;
+    store_communication(session.originator, session.recipients, info, binary, message_id, conversation_id, {},
+                        Copies::both, nullptr, true);
+    return;
+  }
+  std::vector<std::string> others;
+  for (const auto &[dialog, other] : media_)
+    if (other->key == session.key && dialog != session.dialog) others.push_back(other->owner);
+  const auto origin = originating_leg(session.key);
+  info.request_type = origin && !origin->request_type.empty() ? origin->request_type
+                      : session.group.empty()                 ? "one-to-one-sds-session"
+                                                              : "group-sds-session";
+  store_communication(session.owner, others, info, binary, message_id, conversation_id, {}, Copies::both, nullptr,
+                      true);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 21.3.1 for a file sent over the media plane (clause 10.2.5, TS 24.582 clause 7.3.3): the file
+// relayed is kept with the FD SIGNALLING PAYLOAD of its request, for its originator and the recipients whose legs
+// it was relayed to (those that accepted the transfer), under the name and type of its file-selector. A file
+// protected end to end is kept as it was sent.
+void DataServer::store_media_file(const MediaSession &session, const std::string &content) {
+  if (!session.originating || !session.file) return;
+  std::string message_id, conversation_id;
+  try {
+    const auto fd = mcdata::decode_fd_signalling(session.file_signalling);
+    message_id = mcdata::uuid_text(fd.message);
+    conversation_id = mcdata::uuid_text(fd.conversation);
+  } catch (const std::exception &) {
+    return;
+  }
+  std::vector<std::string> recipients;
+  for (const auto &[dialog, other] : media_)
+    if (other->key == session.key && dialog != session.dialog) recipients.push_back(other->owner);
+  mcdata::Info info;
+  info.request_type = session.request_type;
+  info.calling_group = session.group;
+  const StoredFile file{mcdata::metadata_name("file-selector:" + session.file_selector),
+                        file_selector_type(session.file_selector), content};
+  store_communication(session.originator, recipients, info,
+                      {{std::string(mcdata::signalling_mime), session.file_signalling}}, message_id, conversation_id,
+                      {}, Copies::both, &file, true);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 21.3.1 with separate functions, at the controlling function: the copy of a communication over the
+// media plane for a user a peer serves goes to that participating function, which holds the user's storage choices
+// (clause 21.3.3.2) and deposits (clause 21.2.5A.1). TS 24.282 has no procedure for this (its participating functions
+// see the media, TS 24.582 clauses 6.3 and 7.3; here the MSRP media go to the controlling function, split.cpp): a SIP
+// MESSAGE request to the PSI of the participating function with the mcdata-info of the communication (the user in
+// <mcdata-request-uri>, the originator in <mcdata-calling-user-id>, the one-to-one partner of an outgoing copy in
+// <mcdata-called-party-id>), its MCData bodies, the file if there was one, and an OpenMCX body that marks the request
+// as a copy to store (store_copy_mime: the direction and the file's name), protected between the servers as every
+// request. A copy above max_store_copy_bytes is not handed over.
+void DataServer::hand_over_copy(const std::string &user, const std::string &peer, bool outgoing,
+                                const std::string &originator, const std::string &partner, const mcdata::Info &info,
+                                const std::vector<BodyPart> &parts) {
+  if (!peers_.contains(peer)) return;
+  std::uint64_t bytes = 0;
+  std::string file_name, file_type;
+  for (const auto &body : parts) {
+    bytes += body.body.size();
+    if (body.content_disposition.empty()) continue;
+    file_name = body.content_disposition;
+    file_type = body.content_type;
+  }
+  if (!store_copy_fits(bytes)) {
+    msgstore_count("copies_too_large");
+    event("mcdata_msgstore_copy_not_handed_over",
+          {{"user_id", user}, {"server", peer}, {"bytes", bytes}, {"limit", max_store_copy_bytes}});
+    return;
+  }
+  mcdata::Info copy;
+  copy.request_type = info.request_type;
+  copy.request_uri = user;
+  copy.calling_user = originator;
+  copy.calling_group = info.calling_group;
+  if (outgoing) copy.called_party = partner;
+  std::vector<BodyPart> bodies{
+      {mcdata::info_mime, mcdata::info_xml(copy)},
+      {store_copy_mime,
+       Json{{"direction", outgoing ? "Out" : "In"}, {"file_name", file_name}, {"file_type", file_type}}.dump()}};
+  for (const auto &body : parts)
+    bodies.push_back(
+        {body.content_disposition.empty() ? body.content_type : std::string(mcdata::file_mime), body.body});
+  const auto [content_type, body] = message_body(bodies, "mcdata-" + random_id());
+  const bool fd = info.request_type.find("-fd") != std::string::npos;
+  sip_.request("MESSAGE", peers_.at(peer).service_uri, content_type, body,
+               towards_peer(peer, {{"P-Asserted-Service", fd ? mcdata::fd_icsi : mcdata::sds_icsi}}),
+               [this, user, peer](const SipResponse &response) {
+                 if (response.status_code < 200 || response.status_code / 100 == 2) return;
+                 pending_.push_back([this, user, peer, status = response.status_code] {
+                   msgstore_count("copies_refused");
+                   event("mcdata_msgstore_copy_refused", {{"user_id", user}, {"server", peer}, {"status", status}});
+                 });
+               });
+  msgstore_count("copies_handed_over");
+  event("mcdata_msgstore_copy_handed_over", {{"user_id", user},
+                                             {"server", peer},
+                                             {"direction", outgoing ? "Out" : "In"},
+                                             {"request_type", info.request_type},
+                                             {"bytes", bytes}});
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 21.3.1 with separate functions, at the participating function: the copy of a communication over
+// the media plane of a user served here, handed over by the controlling function (hand_over_copy): stored if the
+// user chose to store this communication (clause 21.3.3.2), like the copies of the requests this function passes on
+// (store_relayed, peer_terminating). 404 for a user not served here (as clause 9.2.2.3.2 step 3), 403 for a copy
+// that cannot be read.
+SipResponse DataServer::peer_store_copy(const SipMessage &request, const std::string &peer, const BodyPart &marker) {
+  const auto *info_part = part(request, mcdata::info_mime);
+  const auto details = Json::parse(marker.body, nullptr, false);
+  if (!info_part || !details.is_object())
+    return reject(403, "199 expected MIME bodies not in the request", {}, "msgstore-copy");
+  const auto info = mcdata::parse_info(info_part->body);
+  const auto *user = by_id(info.request_uri);
+  if (!user || !user->peer.empty()) return reject(404, "", info.request_uri, "msgstore-copy");
+  const bool outgoing = details.value("direction", std::string{}) == "Out";
+  if (outgoing && info.calling_user != user->id) return reject(403, "", user->id, "msgstore-copy");
+  std::vector<BodyPart> binary;
+  std::optional<StoredFile> file;
+  std::string message_id, conversation_id;
+  for (const auto &body : request.parts) {
+    if (body.content_type == mcdata::file_mime)
+      file = StoredFile{details.value("file_name", std::string{}),
+                        file_selector_type("type:" + details.value("file_type", std::string{})), body.body};
+    if (body.content_type == mcdata::payload_mime) binary.push_back(body);
+    if (body.content_type != mcdata::signalling_mime || body.body.empty()) continue;
+    binary.push_back(body);
+    try {
+      if (mcdata::message_type(body.body) == mcdata::MessageType::SdsSignalling) {
+        const auto sds = mcdata::decode_sds_signalling(body.body);
+        message_id = mcdata::uuid_text(sds.message);
+        conversation_id = mcdata::uuid_text(sds.conversation);
+      } else {
+        const auto fd = mcdata::decode_fd_signalling(body.body);
+        message_id = mcdata::uuid_text(fd.message);
+        conversation_id = mcdata::uuid_text(fd.conversation);
+      }
+    } catch (const std::exception &) {
+      return reject(403, "199 expected MIME bodies not in the request", user->id, "msgstore-copy");
+    }
+  }
+  std::vector<std::string> targets;
+  if (!outgoing)
+    targets.push_back(user->id);
+  else if (!info.called_party.empty())
+    targets.push_back(info.called_party);
+  msgstore_count("copies_received");
+  event("mcdata_msgstore_copy_received", {{"user_id", user->id},
+                                          {"server", peer},
+                                          {"direction", outgoing ? "Out" : "In"},
+                                          {"request_type", info.request_type},
+                                          {"message_id", message_id}});
+  store_communication(info.calling_user, targets, info, binary, message_id, conversation_id, {},
+                      outgoing ? Copies::outgoing : Copies::incoming, file ? &*file : nullptr);
+  SipResponse response;
+  response.status_code = 200;
+  return response;
 }
 
 } // namespace mcx

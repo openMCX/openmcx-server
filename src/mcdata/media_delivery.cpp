@@ -37,6 +37,8 @@ void DataServer::media_file_received(const std::shared_ptr<MediaSession> &sessio
     ++relayed;
     count("media_files_delivered");
   }
+  // TS 24.282 clause 21.3.1: the file relayed is kept for the users who store this communication.
+  store_media_file(*session, message.body);
   counters_.add("media_file_bytes", static_cast<std::uint64_t>(message.body.size()));
   session->relayed_bytes += message.body.size();
   event("mcdata_media_file_relayed", {{"user_id", session->owner},
@@ -111,6 +113,8 @@ void DataServer::media_received(const std::shared_ptr<MediaSession> &session, co
                                          {"message_id", session->message_id},
                                          {"notification", notification},
                                          {"relayed", relayed}});
+    // TS 24.282 clause 21.3.1: a message of the session is kept for the users who store this communication.
+    if (!notification) store_media_sds(*session, bodies);
     return;
   }
   if (!session->originating) return;
@@ -122,6 +126,8 @@ void DataServer::media_received(const std::shared_ptr<MediaSession> &session, co
                                      {"recipients", session->recipients},
                                      {"message_id", session->message_id}});
   media_sds_dispatched(*session, signalling->second);
+  // TS 24.282 clause 21.3.1: the SDS is kept for the users who store this communication.
+  store_media_sds(*session, bodies);
 
   // The sender releases its own session once its SEND is answered (TS 24.582
   // clause 6.1.1.2.1), so this leg is left to that or to its deadline.

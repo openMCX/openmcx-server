@@ -680,6 +680,15 @@ then reads:
   `call_policy`, `private_call`, `adhoc_call`, `floor_ack`, `document_poll_ms`, `configuration_poll_ms`, and for
   MCVideo the `floor_*` timer settings and `reception_control`. A participating server without `controller`, or a
   controller that is not a configured peer, refuses to start.
+- `media.latching` (default `false`): symmetric RTP (RFC 4961) for clients behind a NAT. Each client leg keeps a
+  `MediaLatch` (`include/mcx/latching.hpp`, set from every negotiated SDP by `McServer::reset_latch`): a packet from
+  elsewhere than the SDP address is a candidate (`latch_check`) that latches its stream once it passed the checks the
+  stream applies anyway (`latch_source`; event `media_latched`), and the leg's packets go to the latched address
+  (`send_to_peer`; before a stream latches, to the SDP address only if it is the authenticated client's, else
+  nowhere: counter `media_unlatched_dropped`). `validate_remote` then accepts an SDP address that is not the
+  client's. Keepalives (RFC 6263): counters `media_keepalives`, `floor_keepalives`. Labs: `media-latching`,
+  `media-latching-protected`, `media-latching-off` (`tools/prepare-prearranged-test.py --media-latching
+  --unreachable-client`), `media-netem` (the Linux client's reordering, needs the host's `sch_netem`).
 - `mcptt.offer_floor_ssrc` (default `true`): the server's SDP offers carry `mc_floor_ssrc` (TS 24.380 clause 14.2.7:
   multiplexing supported). `false`, a lab setting (`tools/prepare-prearranged-test.py --no-offer-floor-ssrc`), leaves
   it out, so the invited clients answer without it (clause 14.3.8). Either way an offer without `mc_floor_ssrc` is
@@ -746,6 +755,11 @@ then reads:
   `mcptt.mcs_servers`: the authorized MCS server list of the GMS and CMS SIP front (TS 24.481 clause 6.2.5.1, TS
   24.484 clause 6.2.4.1), the PSIs whose `xcap-diff` subscriptions it accepts as an MCS server's; and `mcptt.cms_psi`
   is also the PSI it answers them under (its `service_uri` by default).
+- `mcdata.seal_lm_psi` (optional): the public service identity of the SEAL location management server (TS 24.545
+  clause 6.2.6.1.1.1 a)), where the MCData server subscribes to users' location with SIP MESSAGE requests
+  (`seal-subscribe <MCPTT ID>[,...] [interval] [expiry]`, `seal-unsubscribe`; status `seal`); the labs give the MCPTT
+  PSI, the MCPTT server being the SIP front of the LMS (it needs `common.lms` and the subscriber in
+  `mcptt.mcs_servers`; its status has `seal.front`).
 - `diameter_config`: MCPTT-2; required by the MCPTT server (`McpttServer` constructor), not used by MCVideo.
 - `security`: the KMS client (`KeyClient`); its `protect_floor` also protects the floor control of ad hoc group calls
   under each user's CSK (`adhoc_floor_protected`; a prearranged group follows its group document). The XML protection is not configured here: `McServer::xml_protection` and

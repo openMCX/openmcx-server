@@ -91,40 +91,70 @@ sequenceDiagram
 ```
 
 <a id="seal-location-management-server-sl-01-to-sl-06-isl-01-to-isl-06"></a>
+<a id="seal-location-management-server-sl-01-to-sl-10"></a>
 
-## SEAL location management server (SL-01 to SL-06)
+## SEAL location management server (SL-01 to SL-10)
 
 The LMS role is also the **SEAL location management server** (SLM-S) of TS 24.545 V19.4.0 over HTTP (TS 23.280 §10.9.3, TS 23.434 §9.3). It works alongside the participating functions' location procedures above; it does not replace them. The body is `application/vnd.3gpp.seal-location-info+xml` (namespace `urn:3gpp:ns:sealLocationInfo:1.0`). A position is carried as `<threebytes>` values coded as in TS 23.032 §6.1.
 
 | Step | Behavior | Reference |
 |---|---|---|
-| Configuration | A client reads its own location reporting configuration with its access token (`GET /seal-lm/v1/users/{MCPTT ID}/configuration`, through the HTTP proxy at `/lms`). The configuration requests the coordinate, sets a `<periodic-report>` trigger (2 s in the labs) and a `<minimum-interval-length>`, and gives the report and history URIs. The server builds these URIs from the proxy's host and removed prefix. Another user's configuration is refused 403. | 6.2.2.3.1 |
-| Reports | The client reports its position on the trigger (`<report>` with `<trigger-id>`, `<current-geographical-coordinate>`, `<timestamp>`). A report for another user is refused 403. The server keeps the latest position and a history of each user (100 positions). | 6.2.2.2.2, 6.2.2.3.2 |
-| History | While offline, the client stores the positions its trigger produces. Back online, it sends them in a `<history-loc-result-report>`. They go into the history without replacing the latest reported position, and the subscribers are notified of them with trigger-id `history`. | 6.2.20.2, 6.2.20.3; TS 23.280 §10.9.3.9 |
+| Configuration | A client reads its own location reporting configuration with its access token (`GET /seal-lm/v1/users/{MCPTT ID}/configuration`, through the HTTP proxy at `/lms`). The configuration requests the coordinate (and the serving NCGI when a cell trigger is set), gives the `<triggering-criteria>` and a `<minimum-interval-length>`, and the report, history and request URIs. The server builds these URIs from the proxy's host and removed prefix. Another user's configuration is refused 403. | 6.2.2.3.1 |
+| Triggers | `<triggering-criteria>` carries a `<periodic-report>` (2 s in the labs) and the triggers configured in `seal_lm`: `<travelled-distance>`, `<cell-change>` and `<tracking-area-change>` (any change, entry, exit), `<geographical-area-change>` (any change, entry into and exit from a polygon or an ellipsoid arc) and the `<vertical-application-event>`s `<initial-log-on>` and `<location-configuration-received>`, each with its `trigger-id`. The Linux client follows them and waits for the minimum-report-interval timer. | 6.2.2.1, 6.2.2.3.1 c) 2) ii) B), 7.4 |
+| Reports | The client reports when a trigger is met (`<report>` with the `<trigger-id>` of each trigger met, `<current-serving-NCGI>` when requested, `<current-geographical-coordinate>`, `<timestamp>`). A report for another user is refused 403. The server keeps the latest position and a history of each user (100 positions). | 6.2.2.2.2, 6.2.2.3.2 |
+| History | While offline, the client stores the positions its triggers produce. Back online, it sends them in a `<history-loc-result-report>`. They go into the history without replacing the latest reported position, and the subscribers are notified of them with trigger-id `history`. | 6.2.20.2, 6.2.20.3; TS 23.280 §10.9.3.9 |
 | Subscription | An MC service server of this system subscribes with its server credentials, naming itself in `<identity>`. It gives the users, `<time-interval-length>` and `<expiry-time>`. The answer carries `<subscription-identifier>`, the accepted expiry and, when some users were left out, the users kept. A server not in `seal_lm.val_servers` is refused 403. `<expiry-time>` 0 with the identifier deletes the subscription. | 6.2.6.2.2 |
-| Notification | At most once per interval (TLM-2), the subscriber gets the positions reported since the last notification, each as a `<loc-info-report>` with its timestamp. The latest known position comes at once. At TLM-1 the subscriber is told the subscription ended (`<expiry-time>` 0). | 6.2.6.2.1.3, 6.2.6.2.1.4, 6.2.7.2 |
-| On demand | An MC service server asks for users' latest positions. With `<history/>` in `<anyExt>` (project extension), the stored history comes too. | 6.2.8.2; TS 23.280 §10.9.3.9 |
+| Notification | At most once per interval (TLM-2), the subscriber gets the positions reported since the last notification, each as a `<loc-info-report>` with its timestamp and, when reported, its `<latest-serving-NCGI>`; the notification's `trigger-id` lists the trigger IDs of those reports. The latest known position comes at once. At TLM-1 the subscriber is told the subscription ended (`<expiry-time>` 0). | 6.2.6.2.1.3, 6.2.6.2.1.4, 6.2.7.2 |
+| On demand (server) | An MC service server asks for users' latest positions. With `<history/>` in `<anyExt>` (project extension), the stored history comes too. | 6.2.8.2; TS 23.280 §10.9.3.9 |
+| On-demand report | When the stored position of a user asked about is no longer valid (`seal_lm.report_validity` seconds; 0, the default, keeps it valid), the SLM-S sends the user's client a `<request>` with a `request-id` and its `<requested-identity>`, and waits (`seal_lm.on_demand_wait`, 5 s) for the report that names it in `report-id`. | 6.2.3.1, 6.2.3.2 |
+| Request by a user | A user posts `<requested-identity>` and a `<report-request>` with `<immediate-report-indicator>` to its report URI. The requester needs the right to request locations (`location.request`) and the target must share its location with the requester (`location.share_with`), else 403. The answer carries the stored position if valid, else the one reported on demand. | 6.2.4.1, 6.2.4.2 |
+| Cancellation | An MC service server posts an empty `<configuration>` with the user in `<VAL-user-id>`; the SLM-S passes an empty `<configuration>` with the user's `<identity>` to the user's client, which deletes its configuration and stops reporting (it still answers on-demand requests). | 6.2.5.1, 6.2.5.2, 6.2.5.3 |
+| Query by area | An MC service server posts a `<location-based-query>` with a `<polygon-area>` or an `<ellipsoid-arc-area>`; the answer's `<location-based-response>` lists the users whose latest valid position is inside. | 6.2.9.1, 6.2.9.2 |
 
 ### Local choices
 
 | Choice | Reason |
 |---|---|
-| The Request-URIs are `/seal-lm/v1/…`. The report and history URIs go in `<anyExt>` of the configuration (project namespace `urn:openmcx:ns:sealLocation:1.0`). | TS 24.545 leaves the URIs to the vertical application's usage and gives no element for them. |
+| The Request-URIs are `/seal-lm/v1/…`. The report, history and request URIs go in `<anyExt>` of the configuration (project namespace `urn:openmcx:ns:sealLocation:1.0`). | TS 24.545 leaves the URIs to the vertical application's usage and gives no element for them. |
+| The HTTP POST requests of 6.2.3.2 and 6.2.5.2 reach a client as the answers of a long poll it opens at its request URI (`POST /seal-lm/v1/users/{MCPTT ID}/requests?wait=8`, with its access token), each document unchanged. The client's own status code for a cancellation (6.2.5.2, last paragraph) is therefore not carried back: the server answers 200 when the cancellation was passed to a polling client, 404 when the client has no channel open. | A client has no HTTP listener; 6.2.3.2 NOTE leaves the push to the implementation. |
+| A notification's `trigger-id` attribute holds the trigger IDs of its reports separated by spaces (`report` when they name none). | 6.2.7.2 a) 2) ii) asks for "each" trigger ID; the schema has one `xs:string` attribute. |
+| A cancellation names the user in a `<VAL-user-id>` inside `<anyExt>`, and the server names itself in `<identity>`. A `<VAL-user-id>` directly in `<location-info>`, or a `<requested-identity>`, is read too. | 6.2.5.3 c) 1) puts `<VAL-user-id>` in `<location-info>`, whose schema has no such child; the element is declared for `<anyExt>`. |
+| A `<report-request>` carries only `<immediate-report-indicator>` (and the schema's required `trigger-id`). A request that changes another user's triggers (6.2.4.1 c) 3) i) C)) is not supported: the answer is always the position. | The schema makes `<current-location>` and `<triggering-criteria>` mandatory where the procedure needs "at least one of". |
+| Cell and tracking area identities are accepted with 28 or 36 bits, and 16 or 24 bits. | `tNcgi` and `tTrackingAreaIdentityFormat` have the E-UTRAN lengths; an NR cell identity has 36 bits and a 5GS TAC 24 (TS 23.003). |
+| The same triggers go to every client (`seal_lm` in the site file). | TS 24.545 leaves the source of the configuration open. |
 | The notifications of 6.2.7.2 c) reach the MCPTT server on a long-poll channel it opens at the SLM-S (`POST /seal-lm/v1/notifications?val=…&wait=8`), with each notification carried unchanged. | The MCPTT server has no HTTP listener, and the SLM-S no SIP; the MCData message store uses the same kind of channel. |
-| An on-demand request is answered from the stored positions, without asking the client for a fresh report (6.2.3). | TS 23.280 §10.9.3.6.2 step 3 allows either, depending on the configuration. |
+| An on-demand request is answered from the stored position while it is valid; the client is asked for a fresh report (6.2.3) only when `seal_lm.report_validity` is set and has passed, and only while the client polls its request URI. | TS 23.280 §10.9.3.6.2 step 3 allows either, depending on the configuration. |
 | The MC service server is authenticated with its server credentials and trusted for any user of its system. | TS 23.280 §10.9.3.5 NOTE 2: the MC service server is implicitly trusted. |
 | `<expiry-time>` in a request is read by its magnitude (the schema makes it non-positive); the answer gives the accepted number of seconds. | The schema and the procedure text disagree; the value is a duration either way. |
 
 ### Commands
 
 ```bash
-mcx-client --config FILE --command 'seal start|offline|online|stop'
+mcx-client --config FILE --command 'seal start|request <MCPTT ID>|offline|online|stop'
 openmcx-mcptt-server --config FILE --command 'seal-subscribe <MCPTT ID>[,...] [interval] [expiry]'
 openmcx-mcptt-server --config FILE --command 'seal-unsubscribe'
 openmcx-mcptt-server --config FILE --command 'seal-locate [history] <MCPTT ID>[,...]'
+openmcx-mcptt-server --config FILE --command 'seal-query {"polygon": [[lat, lon], ...]}'
+openmcx-mcptt-server --config FILE --command 'seal-query {"arc": {"center": [lat, lon], "radius": 500}}'
+openmcx-mcptt-server --config FILE --command 'seal-cancel <MCPTT ID>'
 ```
 
-The client records `seal` in its status (the configuration, and the reports sent, stored and sent as history). The server records `seal` with the subscription, the latest position of each user (`via` notification or request) and the history positions it was given.
+The client records `seal` in its status (the configuration, the reports sent, by trigger, stored and sent as history, the requests answered and the answers to its own requests). The server records `seal` with the subscription, the latest position of each user (`via` notification or request), the trigger IDs notified, the history positions it was given, and the answers to its last query and cancellation.
+
+The triggers are set in `seal_lm` of the site file, beside `periodic_seconds` and `minimum_interval`:
+
+```json
+"seal_lm": {
+  "travelled_distance": 500,
+  "cell_change": {"any": true, "enter": ["<NCGI>"], "exit": ["<NCGI>"]},
+  "tracking_area_change": {"any": true, "enter": ["<TAI>"], "exit": ["<TAI>"]},
+  "area_change": {"any": true, "enter": {"polygon": [[48.29, 2.29], [48.29, 2.31], [48.31, 2.31]]},
+                  "exit": {"center": [48.3, 2.3], "radius": 800, "included_angle": 179}},
+  "events": ["initial-log-on", "location-configuration-received"],
+  "report_validity": 3,
+  "on_demand_wait": 5
+}
+```
 
 ## Running the tests
 
@@ -164,6 +194,7 @@ emergency alert's own location told apart.
 | LOC-16 | Group geographic area: entry recorded; exit de-affiliates the client; entry affiliates it again |
 | LOC-17 | Emergency alert area: entry raises the client's alert; Emergency reports on the emergency trigger; exit recorded |
 | SL-01–SL-06 | The SEAL location management server: bob's client reads its configuration and reports every 2 s; the MCPTT server subscribes to bob, carol and dave, and is notified of bob's positions, including after he moves; an on-demand request; offline, bob's client stores its positions and sends them as history, which reaches the server; on demand with history; unsubscription |
+| SL-07–SL-10 | Run before the unsubscription of SL-06. SL-07: bob's configuration carries six triggers; his reports name `configuration-received`, `distance` (he travels more than 500 m), `cell-any` (his NR cell changes; the NCGI reaches the MCPTT server in the notification), `area-enter` and `area-exit`. SL-08: the MCPTT server asks which users are in the area (bob) and in an arc elsewhere (no one). SL-09: alice asks the SLM-S for bob's location and gets the stored position; bob, without the right, is refused 403. SL-10: the MCPTT server cancels bob's triggers and his client reports no more; once the stored position is no longer valid, alice's request makes the SLM-S ask bob's client on demand, and the answer is the position it then reports |
 
 ### Location with an implicit floor request (LWF-01 to LWF-06)
 
@@ -192,7 +223,7 @@ without TriggerIds (`Reporter::current`) and the participating function's decisi
 | Area | Gap |
 |---|---|
 | Location in XML protection | MCPTT location content is encrypted with the rest of the MCPTT XML when XML protection is on ([XML protection tests](XML_PROTECTION_TEST.md)); no location scenario runs with it. MCData location XML is encrypted when protection is on. |
-| SEAL location management | The SLM-S is implemented over HTTP for configuration, periodic reports, history reports, subscriptions, notifications, and on-demand requests (see above). Not implemented: CoAP (6.2.x.4, 6.2.x.5), the SIP-based subscription (6.2.6.2.1), triggers other than the periodic one, on-demand reports fetched from the client (6.2.3), location-based queries (6.2.9), location area monitoring, registration, adaptive configuration and the other procedures from 6.2.10 on, group-based subscriptions (TS 23.280 §10.9.3.5 step 3), and the MCData server as a subscriber. The participating functions still configure the clients' clause 13 location reporting on their own. |
+| SEAL location management | The SLM-S is implemented over HTTP (see above), with the subscription of the MCData server over SIP ([MCData location tests](../mcdata/MCDATA_LOCATION_TEST.md)). Not implemented: CoAP (6.2.x.4, 6.2.x.5), the triggers `<plmn-change>`, `<mbms-sa-change>`, `<mbsfn-area-change>`, `<valid-period>` and `<any-other-event>`, a `<report-request>` that sets another user's triggers, `<geofenc-based-query>`, location area monitoring, registration, adaptive configuration and the other procedures of 6.2.10 to 6.2.19 and 6.2.21 to 6.2.26, the off-network procedures (6.3), and group-based subscriptions (TS 23.280 §10.9.3.5 step 3). The on-demand request to a client and the cancellation are tested with one client; a client that does not answer in time is not tested. The participating functions still configure the clients' clause 13 location reporting on their own. |
 | Radio information | The UE's position and radio identities are simulated by commands. No real positioning, cell measurements or neighbour lists are available, and P-Access-Network-Info is not used. RRC_INACTIVE parameters of the adaptive trigger are not evaluated. |
 | Group areas | The client affiliates to, or de-affiliates from, its configured group only. A notice for another group is recorded but not acted on. |
 | Report in another request | A report always travels in its own MESSAGE (§13.3.4.2 allows adding it to a request the client sends anyway). |
