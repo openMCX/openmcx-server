@@ -756,7 +756,7 @@ func TestProfileAndGroupDocumentsCarryRulesets(test *testing.T) {
 	cfg.Users[0].PrivateCall = &PrivateCallPolicy{Allow: true, AutomaticCommencement: true, Targets: []string{"sip:bob@mcx.test"},
 		Emergency: true, EmergencyAny: true, Callback: true, AmbientRemote: true}
 	cfg.Users[0].AdhocCall = &AdhocCallPolicy{Allow: true, Modify: true}
-	cfg.Users[0].GroupCall = &GroupCallPolicy{RemoteInit: true}
+	cfg.Users[0].GroupCall = &GroupCallPolicy{RemoteInit: true, NonAcknowledgedUsers: true}
 	cfg.Groups[0].UserPriorities = map[string]int{"sip:bob@mcx.test": 7}
 	cfg.Groups[0].PreconfiguredUseOnly = true
 	// Other members' entries, with their priorities, need the member-list rule (TS 24.481 clause 7.2.12.1).
@@ -781,6 +781,7 @@ func TestProfileAndGroupDocumentsCarryRulesets(test *testing.T) {
 			`<allow-to-modify-adhoc-group-call-participants-info xmlns="urn:3gpp:mcptt:user-profile:1.0">true</allow-to-modify-adhoc-group-call-participants-info>`,
 			`<allow-request-remote-initiated-ambient-listening xmlns="urn:3gpp:mcptt:user-profile:1.0">true</allow-request-remote-initiated-ambient-listening>`,
 			`<allow-request-remote-init-group-call xmlns="urn:3gpp:mcptt:user-profile:1.0">true</allow-request-remote-init-group-call>`,
+			`<allow-to-receive-non-acknowledged-users-information xmlns="urn:3gpp:mcptt:user-profile:1.0">true</allow-to-receive-non-acknowledged-users-information>`,
 			`<PrivateCallList><PrivateCallURI><uri-entry>sip:bob@mcx.test</uri-entry></PrivateCallURI></PrivateCallList>`,
 			`<emergency-private-call-recipients entry-info="LocallyDetermined">`}
 		if role == RoleGMS {

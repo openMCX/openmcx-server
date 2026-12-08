@@ -402,8 +402,11 @@ sequenceDiagram
 5. `fanout` (`src/server/group_call.cpp`) invites the affiliated members, required members first; `invite_member`
    sends each INVITE with the mcptt-info, the priority headers, `Answer-Mode` and the focus Contact.
 6. Each answer arrives as `media_answered` (SDP checks) and `state(..., confirmed)`, which calls `leg_confirmed`;
-   `complete_setup` sends the originator's 200 once `minimum_participants` and the required members have answered,
-   or 408/480 at `setup_timeout_ms` (TS 24.379 clause 6.3.3.3).
+   `complete_setup` sends the originator's 200 once `minimum_participants` have answered, or 408/480 at
+   `setup_timeout_ms`. With affiliated required members (`start_acknowledged_setup`: timer TNG1) the decision is
+   `acknowledged_decision` (`include/mcx/acknowledged_call.hpp`, TS 24.379 clause 6.3.3.3): the 200 once they have
+   answered; at the expiry of TNG1 or a required member's refusal the 200 with warning 111 (then
+   `send_non_acknowledged` after the ACK) or the failure with warning 112.
 7. `initial_floor_state` tells each new leg the floor state (Floor Idle or Floor Taken), then the floor control of
    section 5.2 runs per packet.
 

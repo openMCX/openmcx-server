@@ -35,6 +35,7 @@
 
 // Shared with the MCPTT and MCVideo servers: Expires and percent-encoding parsing, and the service parts.
 #include "../server/request_values.hpp"
+#include "adhoc_security.hpp"
 #include "media_rules.hpp"
 #include "parts/affiliation_subscriptions.hpp"
 #include "parts/alias_registry.hpp"
@@ -213,10 +214,13 @@ class DataServer {
 
   //------------------------------------------------------------------------------
   // Ad hoc groups created for ad hoc group SDS (TS 24.282 clause 9.2.2.4.2 step 6A), by the
-  // server-generated ad hoc group identity: the initiator and the participants.
+  // server-generated ad hoc group identity: the initiator and the participants. security_group: the preconfigured
+  // group whose security related information (its GMK) protects the group's payloads end to end (clauses 24.1,
+  // 24.4.2.2 step 14 and 24.4.7.2 step 6 ii), TS 33.180 clause 8.4); empty for a group in the clear.
   struct AdhocGroup {
     std::set<std::string> members;
     std::uint64_t deadline = 0;
+    std::string security_group;
   };
 
   std::map<std::string, AdhocGroup> adhoc_groups_;
@@ -670,9 +674,21 @@ class DataServer {
   std::optional<SipResponse> sds_group(const User &sender, mcdata::Info &info, const std::string &request,
                                        std::size_t size, std::vector<const User *> &targets);
 
+  // protected_payload: whether the DATA PAYLOAD the request carries is a Protected Payload message (none carried: a
+  // request over the media plane, an ad hoc group determination).
   std::optional<SipResponse> adhoc_recipients(const SipMessage &sip_request, const User &sender, mcdata::Info &info,
                                               const Json &policy, std::vector<const User *> &targets,
-                                              std::map<std::string, std::string> &called);
+                                              std::map<std::string, std::string> &called,
+                                              std::optional<bool> protected_payload = std::nullopt);
+
+  // adhoc_recipients: the end-to-end security of the ad hoc group (its preconfigured group, in security_group; empty:
+  // in the clear) and the participants that hold its GMK, or the refusal. group: the existing ad hoc group, or empty.
+  std::optional<SipResponse> adhoc_security(const User &sender, const mcdata::Info &info, const std::string &group,
+                                            std::optional<bool> protected_payload,
+                                            std::vector<std::string> &participants, std::string &security_group);
+
+  // TS 24.282 clause 24.4.7.2: a "SIP MESSAGE request for ad hoc group determination".
+  SipResponse adhoc_determination(const SipMessage &sip_request, const User &sender, mcdata::Info info);
 
   // adhoc_recipients: the members an ad hoc group participant criteria list designates, or the refusal.
   std::optional<SipResponse> adhoc_criteria_members(const User &sender, const mcdata::Info &info,
@@ -783,6 +799,8 @@ class DataServer {
     std::string target, group;
     std::vector<std::string> recipients;
     std::uint64_t group_limit = 0;
+    // TS 24.282 clause 24.4.2.2 step 14: the preconfigured group of an end-to-end protected ad hoc group communication.
+    std::string security_group;
     std::map<std::string, std::string> called_aliases;
     FileOffer file_offer;
     mcdata::FdSignalling file_signalling;

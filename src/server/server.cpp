@@ -107,6 +107,8 @@ void McServer::leg_confirmed(const std::shared_ptr<Leg> &leg, const std::shared_
   leg->answer_sent = false;
   if (!leg->origin) session->no_answer_deadline = 0; // TS 24.379 clause 6.3.2.5: answered before TNP1 expired
   schedule([this, id = leg->dialog] { send_priority_correction(id); });
+  // TS 24.379 clause 6.3.3.3: the ACK to a SIP 200 (OK) with warning 111 brings the <non-acknowledged-user> list.
+  if (leg->origin && session->proceeded_without) schedule([this, id = leg->dialog] { send_non_acknowledged(id); });
   event("participant_active", {{"user_id", leg->user}, {"session_uri", session->uri}});
   policy_open(*leg);
   if (session->chat) {
@@ -190,6 +192,10 @@ void McServer::floor_initialising_check(const std::shared_ptr<Session> &session)
 // TS 24.379 clause 6.3.8.1: a disconnected leg becomes inactive and leaves its call in a scheduled task.
 void McServer::leg_disconnected(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session, int code,
                                 bool ended_here) {
+  // TS 24.379 clause 6.3.3.3: the final SIP 4xx, 5xx or 6xx response of an invited member that had not accepted
+  // (a required member's is forwarded to the originator with the policy to abandon, complete_setup).
+  if (!leg->active && !leg->origin && !ended_here && session->invited.contains(leg->user))
+    session->refused[leg->user] = code >= 400 && code < 700 ? code : 480;
   leg->active = false;
   leg->answer_sent = false;
   for (const auto &client : policy_clients_) client->close(leg->dialog);

@@ -105,7 +105,8 @@ func applyProfile(user User, doc profileXML) User {
 		Imminent:        rights["allow-imminent-peril-call"], ImminentGroup: dedicated(groupCall.Imminent.Entry),
 		ImminentCancel: rights["allow-cancel-imminent-peril"],
 		Alert:          rights["allow-activate-emergency-alert"], AlertGroup: dedicated(groupCall.Alert.Entry),
-		AlertCancel: rights["allow-cancel-emergency-alert"]}
+		AlertCancel:          rights["allow-cancel-emergency-alert"],
+		NonAcknowledgedUsers: rights["allow-to-receive-non-acknowledged-users-information"]}
 
 	user.FunctionalAliasTakeover = rights["allow-takeover-functional-alias-other-user"]
 	user.FunctionalAliasQuery = rights["allow-query-functional-alias-other-user"]

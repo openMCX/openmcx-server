@@ -968,6 +968,17 @@ int main() {
     in_ext.replace(in_ext.find("</mcvideo-Params>"), 17, "<anyExt>" + element + "</anyExt></mcvideo-Params>");
     check(parse_service_info(in_ext, mcvideo_service).associated_group == video.associated_group,
           "an MCVideo associated-group-id in <anyExt> must be read");
+    // TS 24.281 clause 6.3.4.2.2.2 step 9: <transmission-state> of a non-controlling MCVideo function's 200 (OK);
+    // annex F.1.2 declares no such element in <mcvideo-Params>, so it is carried in <anyExt>.
+    video.floor_state = "transmit-taken";
+    const auto state_xml = service_info_xml(video, mcvideo_service);
+    const auto ext_at = state_xml.find("<anyExt>");
+    check(ext_at != std::string::npos &&
+              state_xml.find("<transmission-state>transmit-taken</transmission-state>") > ext_at &&
+              state_xml.find("<transmission-state>") < state_xml.find("</anyExt>"),
+          "transmission-state must be written in <anyExt>");
+    check(parse_service_info(state_xml, mcvideo_service).floor_state == "transmit-taken", "transmission-state lost");
+    check(state_xml.find("floor-state") == std::string::npos, "MCVideo information must not carry <floor-state>");
   }
   broadcast_info.associated_group.clear();
   broadcast_info.broadcast.reset();

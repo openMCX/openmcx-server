@@ -182,6 +182,47 @@ def add_admission_groups(fixture):
 
 
 # ------------------------------------------------------------------------------
+def add_acknowledged_groups(fixture):
+    """Two prearranged groups of the four clients for the acknowledged group call (TS 24.379 clause 6.3.3.3, TS 24.481
+    clause 7.2.4.2): client-b is their <on-network-required> member, timer TNG1 is 4 s
+    (<on-network-timeout-for-acknowledgement-of-required-members>) and one member acknowledging starts the call
+    (<on-network-minimum-number-to-start>); at the expiry one proceeds (-ackproceed), the other abandons (-ackabandon).
+    Every client may select them. client-a's user profile has <allow-to-receive-non-acknowledged-users-information>;
+    the others' have not.
+    """
+    site_file = fixture / 'generated/site.json'
+    site = json.loads(site_file.read_text())
+    roles = ['client-a', 'client-b', 'client-c', 'client-d']
+    configs = {role: json.loads((fixture / f'generated/{role}.json').read_text()) for role in roles}
+    ids = {role: config['mcptt']['user_id'] for role, config in configs.items()}
+    base = configs['client-a']['mcptt']['group_id']
+    members = list(ids.values())
+    names = {action: base.replace('@', f'-ack{action}@') for action in ('proceed', 'abandon')}
+    site['groups'] = [group for group in site['groups'] if group['id'] not in names.values()]
+    for action, name in names.items():
+        policy = dict(
+            required_members=[ids['client-b']],
+            minimum_participants=2,
+            acknowledgement_timeout_ms=4000,
+            acknowledgement_action=action,
+            setup_timeout_ms=30000,
+        )
+        site['groups'].append(
+            dict(id=name, members=members, protect_media=False, protect_floor=False, call_policy=policy)
+        )
+    for user in site['users']:
+        if user['mcptt_id'] in members:
+            user['groups'] += [name for name in names.values() if name not in user['groups']]
+        if user['mcptt_id'] == ids['client-a']:
+            user.setdefault('group_call', {})['non_acknowledged_users'] = True
+    site_file.write_text(json.dumps(site, indent=2) + '\n')
+    for role, config in configs.items():
+        allowed = config['mcptt'].get('allowed_groups', [config['mcptt']['group_id']])
+        config['mcptt']['allowed_groups'] = allowed + [name for name in names.values() if name not in allowed]
+        (fixture / f'generated/{role}.json').write_text(json.dumps(config, indent=2) + '\n')
+
+
+# ------------------------------------------------------------------------------
 def add_private_call_policy(fixture, refresh=False):
     """Give each fixture user a different TS 24.484 private-call ruleset.
 
@@ -836,6 +877,50 @@ def add_private_services(fixture):
     server = json.loads(server_file.read_text())
     server['mcptt']['private_call']['max_calls'] = 2
     server_file.write_text(json.dumps(server, indent=2) + '\n')
+
+
+# ------------------------------------------------------------------------------
+def add_mcdata_adhoc_security(fixture):
+    """The preconfigured group whose security related information protects the payloads of MCData ad hoc group data
+    communications end to end (TS 24.282 clauses 24.1, 24.4.2.2 step 14 and 24.4.7.2 step 6 ii); TS 33.180 clauses 5.7
+    and 8.4): the preconfigured group of the ad hoc group calls (add_adhoc_security) when the lab has it, else a copy
+    of the lab's first group, preconfigured use only and protected so that the GMS issues its GMK; its MCData members
+    are the lab's four MCData users. The controlling MCData server chooses it (mcdata.adhoc.security_groups); the
+    clients subscribe to its GMK from the start (mcdata.adhoc_security_groups, as the Linux client reads it). Run after
+    add_mcdata_policy, which gives the first group its MCData section."""
+    site_file = fixture / 'generated/site.json'
+    site = json.loads(site_file.read_text())
+    first = site['groups'][0]
+    domain = first['id'].split('@', 1)[1]
+    gid = f'sip:adhoc-security@{domain}'
+    group = next((existing for existing in site['groups'] if existing['id'] == gid), None)
+    if group is None:
+        group = copy.deepcopy(first)
+        group.update(id=gid, preconfigured_use_only=True, protect_media=True, protect_floor=True)
+        group.pop('regrouped', None)
+        site['groups'].append(group)
+    group['mcdata'] = dict(
+        members=[user['mcdata_id'] for user in site['users'] if user.get('mcdata_id')],
+        sds_supported=True,
+        allow_sds=True,
+    )
+    for user in site['users']:
+        if user['mcptt_id'] in group['members'] and gid not in user['groups']:
+            user['groups'].append(gid)
+    site_file.write_text(json.dumps(site, indent=2) + '\n')
+    for path in sorted((fixture / 'generated').glob('*.json')):
+        if path.name == 'site.json':
+            continue
+        cfg = json.loads(path.read_text())
+        if not isinstance(cfg.get('mcdata'), dict):
+            continue
+        if path.name.startswith('client-'):
+            cfg['mcdata']['adhoc_security_groups'] = [gid]
+        elif isinstance(cfg['mcdata'].get('adhoc'), dict):
+            cfg['mcdata']['adhoc']['security_groups'] = [gid]
+        else:
+            continue
+        path.write_text(json.dumps(cfg, indent=2) + '\n')
 
 
 # ------------------------------------------------------------------------------
@@ -1509,6 +1594,50 @@ def add_temporary_merge(fixture, source, servers):
             cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'} | {group: owner for group in others[1:3]}
         else:
             cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'}
+        path.write_text(json.dumps(cfg, indent=2) + '\n')
+
+
+# ------------------------------------------------------------------------------
+def add_mcvideo_temporary_merge(fixture, source, video_servers):
+    """The MCVideo groups and controlling functions of the MCVideo temporary group merge lab (TS 24.281 clauses
+    9.2.1.4.1.2 and 9.2.1.5, TS 24.581 clause 6.5).
+
+    north (client-a, client-b) and south (client-c, client-d) of --regroup become MCVideo groups too, each client
+    with its own as its MCVideo group. mcvideo-south controls south; every other MCVideo server sends the calls on
+    south there. The temporary groups of mcvideo_temporary_group_merge_scenario (temp-merge, temp-new) and north are
+    controlled by mcvideo-server, which is the controlling function of their calls and invites south through
+    mcvideo-south, the non-controlling function."""
+    domain, group_user = source['domain'], source['group_user']
+    north, south = f'sip:{group_user}-north@{domain}', f'sip:{group_user}-south@{domain}'
+    roles = ['client-a', 'client-b', 'client-c', 'client-d']
+    site_file = fixture / 'generated/site.json'
+    site = json.loads(site_file.read_text())
+    configs = {role: json.loads((fixture / f'generated/{role}.json').read_text()) for role in roles}
+    by_mcptt = {profile['mcptt_id']: profile for profile in site['users']}
+    video_ids = [by_mcptt[configs[role]['mcptt']['user_id']]['mcvideo_id'] for role in roles]
+    policy = dict(
+        end_when_initiator_leaves=False, setup_timeout_ms=5000, minimum_participants=2, inactivity_timeout_ms=60000
+    )
+    for group in site['groups']:
+        if group['id'] in (north, south):
+            members = video_ids[:2] if group['id'] == north else video_ids[2:]
+            group['mcvideo'] = dict(members=members, call_policy=policy)
+    site_file.write_text(json.dumps(site, indent=2) + '\n')
+    for index, role in enumerate(roles):
+        configs[role]['mcvideo']['group_id'] = north if index < 2 else south
+        (fixture / f'generated/{role}.json').write_text(json.dumps(configs[role], indent=2) + '\n')
+    owner = next(name for name in video_servers if name != 'mcvideo-south' and json.loads(
+        (fixture / f'generated/{name}.json').read_text())['mcvideo'].get('role', 'both') != 'participating')
+    others = [f'sip:{group_user}-{name}@{domain}' for name in ('north', 'temp-merge', 'temp-new')]
+    for name in video_servers:
+        path = fixture / f'generated/{name}.json'
+        cfg = json.loads(path.read_text())
+        if name == 'mcvideo-south':
+            cfg['mcvideo']['group_controllers'] = {group: owner for group in others}
+        elif cfg['mcvideo'].get('role') == 'participating':
+            cfg['mcvideo']['group_controllers'] = {south: 'mcvideo-south'} | {group: owner for group in others[1:]}
+        else:
+            cfg['mcvideo']['group_controllers'] = {south: 'mcvideo-south'}
         path.write_text(json.dumps(cfg, indent=2) + '\n')
 
 
@@ -2609,6 +2738,13 @@ def main():
         'and floor protection (protect_media and protect_floor false), so the CSK serves the XML protection alone',
     )
     parser.add_argument(
+        '--mcdata-adhoc-security',
+        action='store_true',
+        help='With --protected and --mcdata: a preconfigured group whose GMK protects the payloads of MCData ad hoc '
+        'groups end to end (TS 24.282 clause 24.1; server mcdata.adhoc.security_groups, client '
+        'mcdata.adhoc_security_groups)',
+    )
+    parser.add_argument(
         '--mcdata-clear-signalling',
         action='store_true',
         help='Test aid, with --protected and --mcdata: MCData signalling, XML confidentiality and integrity protection '
@@ -2670,6 +2806,13 @@ def main():
         '10.1.1.4.1.2)',
     )
     parser.add_argument(
+        '--mcvideo-temporary-merge',
+        action='store_true',
+        help='With --mcvideo and --regroup: north and south are MCVideo groups too and a second controlling MCVideo '
+        'server, mcvideo-south, controls south, so that an MCVideo call on a temporary group of north and south '
+        'reaches south through its non-controlling function (TS 24.281 clause 9.2.1.4.1.2)',
+    )
+    parser.add_argument(
         '--remote-affiliation',
         action='store_true',
         help='client-a may determine and change other users\' affiliation (TS 24.379 clauses 9.2.2.2.4, 9.2.2.2.8)',
@@ -2709,6 +2852,11 @@ def main():
         '--admission-groups',
         action='store_true',
         help='Add groups refusing a group call: disabled (115), initiation (119), join (121), required member (112)',
+    )
+    parser.add_argument(
+        '--acknowledged-groups',
+        action='store_true',
+        help='Add two groups with a required member (client-b) and timer TNG1 of 4 s: -ackproceed and -ackabandon',
     )
     parser.add_argument(
         '--mcvideo',
@@ -2879,6 +3027,10 @@ def main():
         parser.error("--xml-protection and --integrity-protection require --protected")
     if args.xml_only and not (args.xml_protection or args.integrity_protection):
         parser.error('--xml-only requires --xml-protection or --integrity-protection')
+    if args.mcdata_adhoc_security and not (args.protected and args.mcdata) or (
+        args.mcdata_adhoc_security and args.xml_only
+    ):
+        parser.error('--mcdata-adhoc-security requires --protected and --mcdata, without --xml-only')
     if args.mcdata_clear_signalling and not (args.protected and args.mcdata):
         parser.error('--mcdata-clear-signalling requires --protected and --mcdata')
     if args.kms_unreachable and (not args.protected or args.kms_unreachable not in ('client-c', 'client-d')):
@@ -2996,6 +3148,13 @@ def main():
         source['servers'] = source.get('servers', [dict(name='mcptt-server', role='both')]) + [
             dict(name='mcptt-south', role='controlling')
         ]
+    if args.mcvideo_temporary_merge:
+        if not args.regroup or not args.mcvideo:
+            parser.error('--mcvideo-temporary-merge needs --mcvideo and --regroup')
+        # TS 24.281 clause 9.2.1.4.1.2: south is controlled by an MCVideo function of its own, mcvideo-south.
+        source['mcvideo_servers'] = source.get('mcvideo_servers', [dict(name='mcvideo-server', role='both')]) + [
+            dict(name='mcvideo-south', role='controlling')
+        ]
     servers = [spec['name'] for spec in source.get('servers', [dict(name='mcptt-server')])]
     data_servers = [spec['name'] for spec in source.get('mcdata_servers', [dict(name='mcdata-server')])]
     video_servers = (
@@ -3043,6 +3202,8 @@ def main():
     add_parallel_group(fixture, source)
     if args.admission_groups:
         add_admission_groups(fixture)
+    if args.acknowledged_groups:
+        add_acknowledged_groups(fixture)
     if args.register_auth:
         for role in ['client-a', 'client-b', 'client-c', 'client-d']:
             path = fixture / f'generated/{role}.json'
@@ -3237,6 +3398,8 @@ def main():
                     cfg['mcdata']['protect_payload'] = True
                     cfg['mcdata']['authenticate_payload'] = args.sign_payloads
                 path.write_text(json.dumps(cfg, indent=2) + '\n')
+            if args.mcdata_adhoc_security:
+                add_mcdata_adhoc_security(fixture)
     if args.remote_affiliation:
         add_remote_affiliation(fixture)
     if args.mcdata_release:
@@ -3317,6 +3480,9 @@ def main():
             if 'kms' in controlling['common']:
                 cfg['common']['kms'] = controlling['common']['kms']
             path.write_text(json.dumps(cfg, indent=2) + '\n')
+    if args.mcvideo_temporary_merge:
+        # After the copy above, which would give every MCVideo server the group controllers of mcvideo-server.
+        add_mcvideo_temporary_merge(fixture, source, video_servers)
     # The MCData service settings above were written to mcdata-server; the participating MCData servers take the
     # same, keeping their own role, peers and identity.
     if len(data_servers) > 1:

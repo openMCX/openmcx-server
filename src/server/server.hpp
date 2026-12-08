@@ -16,6 +16,7 @@
 // TS 24.484 V19.6.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19), TS 24.545, TS 29.283, RFC 3891, RFC 5359, RFC 5874.
 #pragma once
 
+#include "mcx/acknowledged_call.hpp"
 #include "mcx/adhoc_call.hpp"
 #include "mcx/admission.hpp"
 #include "mcx/af.hpp"
@@ -189,6 +190,16 @@ protected:
     std::optional<CallForwarding> no_answer_forwarding;
     Json policy;
     std::vector<std::string> members;
+    // The acknowledged group call (TS 24.379 clause 6.3.3.3, TS 24.281 clause 6.3.3.3; acknowledged_call.hpp).
+    // required: the affiliated <on-network-required> members of the group document (call_policy required_members),
+    // set when the members are invited; with any, TNG1 (acknowledged call setup timer) runs until tng1_deadline
+    // (0: never started). invited: the members an invitation was sent to. refused: the final SIP 4xx, 5xx or 6xx
+    // status of each invited member that sent one. proceeded_without: the SIP 200 (OK) to the originator carried
+    // warning 111, so that the SIP INFO request with the <non-acknowledged-user> elements follows its ACK.
+    std::set<std::string> required, invited;
+    std::map<std::string, int> refused;
+    std::uint64_t tng1_deadline = 0;
+    bool proceeded_without = false;
     std::unique_ptr<MediaPlaneController> arbitrator; // floor or transmission control
     // A private call without media plane control: an MCVideo call without
     // transmission control (TS 24.281 clause 10.2.3) or an MCPTT call without floor control
@@ -253,7 +264,7 @@ protected:
     // group's clients, and the arbitrator is not used. nc_merged: the group's call was ongoing and was joined to the
     // temporary group session (clause 10.1.1.5.2.3); it is split again when that session ends (clause 10.1.1.5.2.4).
     // nc_speaker: the current speaker, sent in a SIP INFO request once the ACK arrives (clause 10.1.1.5.2.3 step 9).
-    std::unique_ptr<NonControllingFloor> non_controlling;
+    std::unique_ptr<NonControllingRelay> non_controlling;
     std::string nc_temporary, nc_link;
     bool nc_merged = false;
     std::optional<FloorRequestBody> nc_speaker;
@@ -1759,6 +1770,8 @@ protected:
   SipResponse incoming(const SipMessage &message);
 
   void send_priority_correction(std::string_view dialog);
+  void send_non_acknowledged(std::string_view dialog);
+  void start_acknowledged_setup(const std::shared_ptr<Session> &session, const std::string &origin);
 
   // ---- SIP dialog state (server.cpp) ----
   void state(std::string_view dialog, SipCallState state, int code);
@@ -2366,6 +2379,14 @@ protected:
   void non_controlling_output(const Session &session, NonControllingFloor::Output output);
   // TS 24.380 clauses 6.5.4.12 and 6.5.4.13: RTP media at the non-controlling function.
   void non_controlling_audio(Leg &leg, const Datagram &datagram);
+  // TS 24.379 annexes F.5 and J.1.2, TS 24.281 annexes F.5 and I.1.2: the service's info package and body of the
+  // request a non-controlling function reports its current speaker (or transmitter) with, and the <floor-state> (TS
+  // 24.379 clause 6.3.4.2.2.2 step 8) or <transmission-state> (TS 24.281 clause 6.3.4.2.2.2 step 9) of its 200 (OK).
+  [[nodiscard]] const char *link_request_package() const;
+  [[nodiscard]] const char *link_request_mime() const;
+  [[nodiscard]] std::string link_request_xml(const FloorRequestBody &request) const;
+  [[nodiscard]] FloorRequestBody parse_link_request(std::string_view xml) const;
+  [[nodiscard]] const char *link_state(bool taken) const;
   // A floor control message sent on the leg as it is, with the server's SSRC of the leg (TS 24.380 clause 4.3.3.1).
   void send_floor_packet(Leg &leg, FloorPacket packet);
   // TS 24.380 clause 8.2.3.6: the identity a Floor Taken names for a participant of the arbitration: the user behind
@@ -2475,6 +2496,22 @@ protected:
                                                                        const std::shared_ptr<Session> & /*session*/) {
     return std::nullopt;
   }
+
+  //------------------------------------------------------------------------------
+  // TS 24.380 clause 6.5.2.2 (TS 24.581 clause 6.5.2.2): the media plane control server interface of this function
+  // as the non-controlling function of a group in a temporary group session: MCPTT's floor control server interface
+  // here, MCVideo's transmission control server interface in its server.
+  virtual std::unique_ptr<NonControllingRelay> make_non_controlling();
+
+  //------------------------------------------------------------------------------
+  // TS 24.380 clause 6.5.5.2.2 (TS 24.581 clause 6.5.5.2.2): a client that joined the non-controlling function's
+  // participant interfaces is told the last floor (or transmission) state the controlling function gave.
+  virtual void non_controlling_state(Leg &leg, const Session &session);
+
+  //------------------------------------------------------------------------------
+  // TS 24.380 clause 6.5.5.3.9 (TS 24.581 clause 6.5.5.3.9): RTP media of a client without the permission at the
+  // non-controlling function: a Floor Revoke (Transmission Revoked) with cause #3, once until its release.
+  virtual void non_controlling_unpermitted(Leg &leg);
 
   //------------------------------------------------------------------------------
   // TS 24.281 clause 12.2.3.2.5 step 2: the service's supervision of one call in the tick (MCVideo: the stream of

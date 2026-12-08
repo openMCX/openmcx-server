@@ -157,6 +157,19 @@ std::pair<unsigned, std::string> DataServer::media_accept(const MediaSession &se
   const auto bodies = message.parts();
   const auto payload = bodies.find(std::string(mcdata::payload_mime));
   const std::uint64_t size = payload == bodies.end() ? 0 : payload->second.size();
+  // TS 24.282 clause 6.6.3.1 with clause 24.4.2.2 step 14: a DATA PAYLOAD in the clear is not forwarded to an
+  // end-to-end protected ad hoc group (adhoc_clear_payload_refused), as on the signalling plane.
+  if (const auto adhoc = adhoc_groups_.find(session.group);
+      session.adhoc && adhoc != adhoc_groups_.end() && payload != bodies.end() &&
+      adhoc_clear_payload_refused(adhoc->second.security_group,
+                                  !payload->second.empty() && (static_cast<std::uint8_t>(payload->second[0]) & 0x40))) {
+    count("media_sds_refused");
+    event("mcdata_adhoc_security_refused",
+          {{"user_id", session.originator},
+           {"group_id", session.group},
+           {"reason", "a payload in the clear for an end-to-end protected adhoc group"}});
+    return {msrp_forbidden, "Forbidden"};
+  }
   if (standalone_sds_send_status(size, session.max_bytes) == msrp_ok) return {msrp_ok, "OK"};
   count("media_sds_refused");
   event("mcdata_media_sds_refused", {{"user_id", session.originator},
@@ -457,6 +470,10 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
   info.request_uri = target;
   info.calling_user = originator;
   info.calling_group = group; // TS 24.282 clause 9.2.3.4.3: the recipient learns the group
+  // TS 24.282 clause 24.4.2.1.1 step 7 d): "if end-to-end security is requested for the call, the <anyExt> element
+  // with the <preconfigured-group-id> element set to the preconfigured group identity as determined in the clause
+  // 24.4.2.2".
+  if (adhoc) info.preconfigured_group = adhoc_groups_.at(group).security_group;
   // TS 24.282 clauses 9.2.3.4.3 step c and 9.2.4.4.3 step d: the <used-priority> of an SDS or an SDS session is the
   // <user-requested-priority> of the originator's INVITE, which is not passed on.
   if (!file) info.used_priority = used_priority;

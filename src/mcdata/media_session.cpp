@@ -392,6 +392,9 @@ std::optional<SipResponse> DataServer::media_invite_adhoc_targets(const SipMessa
   std::vector<const User *> targets;
   if (auto rejected = adhoc_recipients(request, user, info, policy, targets, invite.called_aliases)) return *rejected;
   invite.group = info.calling_group;
+  // TS 24.282 clause 24.4.2.2 step 14: the preconfigured group of the end-to-end security the initiator asked for
+  // with <end-to-end-security> "true" (or that the ad hoc group already has), from adhoc_recipients.
+  invite.security_group = info.preconfigured_group;
   for (const auto *recipient : targets) invite.recipients.push_back(recipient->id);
   invite.group_limit =
       limit(cfg_.at("mcdata").value("adhoc", Json::object()), invite.file_request ? "max_fd_bytes" : "max_sds_bytes");
@@ -749,6 +752,9 @@ void DataServer::media_invite_answer(const SipMessage &request, const User &user
   answered.request_type = info.request_type;
   answered.calling_user = user.id;
   if (invite.adhoc) answered.calling_group = group; // TS 24.282 clause 24.4.2.2: the ad hoc group identity
+  // TS 24.282 clause 24.4.2.2, on the 200 (OK), 1) a) ii): "if end-to-end security requested for the data
+  // communication, the <anyExt> element with the <preconfigured-group-id> element".
+  if (invite.adhoc) answered.preconfigured_group = invite.security_group;
   if (leg.emergency) answered.emergency = true;
   if (leg.imminent) answered.imminent_peril = true;
   if (corrected) answered.imminent_peril = false; // TS 24.282 clause 6.3.7.1.10

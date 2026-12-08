@@ -7,9 +7,12 @@
 // not control itself and takes its floor requests (TS 24.379 clause 10.1.1.4.1.2); that function starts the group's
 // call or joins its ongoing call to the temporary group session (clauses 10.1.1.5.2.2 and 10.1.1.5.2.3), relays the
 // floor control of the group's clients and their media (TS 24.380 clause 6.5) and splits the call again when the
-// temporary group session ends (clause 10.1.1.5.2.4).
+// temporary group session ends (clause 10.1.1.5.2.4). The MCVideo server does the same for an MCVideo group (TS
+// 24.281 clauses 9.2.1.4.1.2, 9.2.1.5.2.2 to 9.2.1.5.2.4, 6.3.4.1.3 and 6.3.4.2.2.2), with the transmission control
+// server interface of TS 24.581 clause 6.5 (src/mcvideo/non_controlling.cpp) in place of the floor control one.
 //
-// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19).
+// Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.581
+// V19.2.0 (Rel-19).
 
 #include "server.hpp"
 
@@ -66,10 +69,9 @@ void McServer::invite_non_controlling(const std::shared_ptr<Session> &session) {
       info.functional_alias = session->initiator_alias;
       auto headers = function_headers(peer);
       headers.push_back({"Contact", focus_contact(*session)});
-      headers.push_back({"Recv-Info", floor_request_package});
-      headers.push_back({"Accept-Contact", "*;+g.3gpp.mcptt;require;explicit"});
-      headers.push_back(
-          {"Accept-Contact", "*;+g.3gpp.icsi-ref=\"urn%3Aurn-7%3A3gpp-service.ims.icsi.mcptt\";require;explicit"});
+      headers.push_back({"Recv-Info", link_request_package()});
+      headers.push_back({"Accept-Contact", feature_accept()});
+      headers.push_back({"Accept-Contact", icsi_accept()});
       std::weak_ptr<Leg> weak = leg;
       leg->dialog = sip_.invite(
           peers_.at(peer).service_uri, offer_media(*leg), priority_parts(info),
@@ -78,7 +80,7 @@ void McServer::invite_non_controlling(const std::shared_ptr<Session> &session) {
             if (!link || answer.status_code / 100 != 2) return;
             for (const auto &part : answer.parts)
               if (part.content_type == svc_.info_mime) try {
-                  if (parse_service_info_(part.body).floor_state == "floor-taken") link->awaiting_floor_info = true;
+                  if (parse_service_info_(part.body).floor_state == link_state(true)) link->awaiting_floor_info = true;
                 } catch (const std::exception &) {
                   // An unreadable MCPTT information body announces no floor request.
                 }
@@ -108,7 +110,7 @@ SipResponse McServer::link_info(const SipMessage &message, const std::shared_ptr
   std::optional<FloorRequestBody> request;
   std::string calling_group;
   for (const auto &part : message.parts) try {
-      if (part.content_type == floor_request_mime) request = parse_floor_request(part.body);
+      if (part.content_type == link_request_mime()) request = parse_link_request(part.body);
       if (part.content_type == svc_.info_mime) calling_group = parse_service_info_(part.body).calling_group;
     } catch (const std::exception &error) {
       event("constituent_floor_request_refused", {{"group_id", leg->user}, {"reason", error.what()}});
@@ -153,7 +155,7 @@ SipResponse McServer::link_info(const SipMessage &message, const std::shared_ptr
 // and has marked regrouped into the temporary group in its <mcptt-calling-group-id>. Returns true when `response` is
 // the answer.
 bool McServer::non_controlling_request(const SipMessage &message, const std::string &peer, SipResponse &response) {
-  if (svc_.service != Service::mcptt || message.method != "INVITE" || legs_.contains(message.dialog_id)) return false;
+  if (message.method != "INVITE" || legs_.contains(message.dialog_id)) return false;
   if (get_header(message.headers, "Contact").find("isfocus") == std::string_view::npos) return false;
   McpttInfo info;
   try {
@@ -191,8 +193,8 @@ SipResponse McServer::non_controlling_invite(const SipMessage &message, const st
   std::string accept;
   for (const auto &header : message.headers)
     if (header.name == "Accept-Contact") accept += header.value + ",";
-  if (accept.find("g.3gpp.mcptt") == std::string::npos ||
-      accept.find("3gpp-service.ims.icsi.mcptt") == std::string::npos) {
+  if (accept.find(svc_.feature_tag) == std::string::npos ||
+      accept.find(std::string("3gpp-service.ims.icsi.") + svc_.name) == std::string::npos) {
     response.status_code = 403;
     return response;
   }
@@ -212,8 +214,9 @@ SipResponse McServer::non_controlling_invite(const SipMessage &message, const st
     response.status_code = 486;
     return response;
   }
-  // Clause 10.1.1.5.2.3 step 2A: a group in an emergency call state is not joined.
-  if (session && priorities_.contains(group) && priorities_.at(group).emergency) {
+  // Clause 10.1.1.5.2.3 step 2A: a group in an emergency call state is not joined (TS 24.281 clause 9.2.1.5.2.3 has
+  // no such step, and no warning text for it).
+  if (svc_.service == Service::mcptt && session && priorities_.contains(group) && priorities_.at(group).emergency) {
     response.status_code = 403;
     response.headers = {{"Warning", warning_value(warn(Warning::constituent_emergency))}};
     return response;
@@ -248,12 +251,14 @@ SipResponse McServer::non_controlling_invite(const SipMessage &message, const st
   link->local.octet_aligned = message.remote_media->octet_aligned;
   link->local.queueing = link->local.queueing && message.remote_media->queueing;
   negotiate_priority(*link, profile, message.remote_media->floor_priority);
+  // The service's part of the answer (MCVideo: the video takes the offer's payload type, TS 24.281 clause 6.3.4.2.1).
+  answer_service_media(*link, *message.remote_media, false);
   // TS 24.380 clause 6.5.2.3.2 step 2: the general floor control of the call is released, and step 3 (clause
   // 6.5.2.2 step 2 for a new call): a floor participant interface for each client of the group in the call, the
   // client permitted to send media keeping its permission.
   const auto owner = merged ? session->arbitrator->owner() : std::nullopt;
   session->arbitrator = make_media_control(session->members, floor_options());
-  session->non_controlling = std::make_unique<NonControllingFloor>(random_ssrc);
+  session->non_controlling = make_non_controlling();
   session->nc_temporary = info.calling_group;
   session->nc_link = link->dialog;
   session->nc_merged = merged;
@@ -282,7 +287,7 @@ SipResponse McServer::non_controlling_invite(const SipMessage &message, const st
         session->nc_speaker = speaker;
       }
     }
-    answer_info.floor_state = session->nc_speaker ? "floor-taken" : "floor-idle";
+    answer_info.floor_state = link_state(session->nc_speaker.has_value());
     ok.parts = priority_parts(answer_info);
     add_leg(link);
     event("non_controlling_merged", {{"group_id", group},
@@ -293,7 +298,7 @@ SipResponse McServer::non_controlling_invite(const SipMessage &message, const st
     ok.status_code = 200;
     return ok;
   }
-  answer_info.floor_state = "floor-idle";
+  answer_info.floor_state = link_state(false);
   ok.parts = priority_parts(answer_info);
   link->origin = true;
   link->awaiting_answer = true;
@@ -336,10 +341,10 @@ void McServer::link_confirmed(const std::shared_ptr<Leg> &leg, const std::shared
   info.request_uri = session->nc_temporary;
   info.calling_group = session->group;
   auto parts = priority_parts(info);
-  parts.push_back({floor_request_mime, floor_request_xml(*speaker), {}, "Info-Package"});
+  parts.push_back({link_request_mime(), link_request_xml(*speaker), {}, "Info-Package"});
   const auto [type, body] = message_body(parts, "mcx-floor");
   try {
-    sip_.request_in_dialog(leg->dialog, "INFO", type, body, {{"Info-Package", floor_request_package}},
+    sip_.request_in_dialog(leg->dialog, "INFO", type, body, {{"Info-Package", link_request_package()}},
                            [this, user = speaker->user_id](const SipResponse &answer) {
                              if (answer.status_code >= 200)
                                event("constituent_floor_request_answered",
@@ -390,14 +395,63 @@ void McServer::non_controlling_joined(const std::shared_ptr<Leg> &leg, const std
   if (!leg->remote || !session->non_controlling) return;
   session->non_controlling->add(leg->user, leg->local.queueing && leg->remote->queueing, "unknown", false, false,
                                 leg->floor_sequence);
-  non_controlling_output(*session, session->non_controlling->state_to(leg->user));
+  non_controlling_state(*leg, *session);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.5.2.2: the floor control server interface of the non-controlling MCPTT function (the MCVideo
+// server has its transmission control server interface, TS 24.581 clause 6.5.2.2).
+std::unique_ptr<NonControllingRelay> McServer::make_non_controlling() {
+  return std::make_unique<NonControllingFloor>(random_ssrc);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.5.5.2.2: the last floor state the controlling function gave, for a client that joined since.
+void McServer::non_controlling_state(Leg &leg, const Session &session) {
+  non_controlling_output(session, static_cast<NonControllingFloor &>(*session.non_controlling).state_to(leg.user));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.5.5.3.9: a Floor Revoke with cause #3 for media without the permission, once until the release.
+void McServer::non_controlling_unpermitted(Leg &leg) {
+  auto &relay = static_cast<NonControllingFloor &>(*leg.session->non_controlling);
+  if (auto revoke = relay.unpermitted_media(leg.user)) send_floor_packet(leg, *revoke);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 annexes F.5.4 and J.1.2 (MCPTT) and TS 24.281 annexes F.5.4 and I.1.2 (MCVideo): the info package and the
+// MIME type of the request a non-controlling function reports the current speaker (transmitter) of its group with.
+const char *McServer::link_request_package() const {
+  return svc_.service == Service::mcvideo ? transmission_request_package : floor_request_package;
+}
+
+const char *McServer::link_request_mime() const {
+  return svc_.service == Service::mcvideo ? transmission_request_mime : floor_request_mime;
+}
+
+std::string McServer::link_request_xml(const FloorRequestBody &request) const {
+  return svc_.service == Service::mcvideo ? transmission_request_xml(request) : floor_request_xml(request);
+}
+
+FloorRequestBody McServer::parse_link_request(std::string_view xml) const {
+  return svc_.service == Service::mcvideo ? parse_transmission_request(xml) : parse_floor_request(xml);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 6.3.4.2.2.2 step 8: the <floor-state> of the non-controlling MCPTT function's 200 (OK),
+// "floor-idle" or "floor-taken". TS 24.281 clause 6.3.4.2.2.2 step 9 has a <transmission-state> "set to the state of
+// the transmission" without naming its values: "transmit-idle" and "transmit-taken" here, after the states
+// 'G: Transmit Idle' and 'G: Transmit Taken' of TS 24.581 clause 6.3.4.
+const char *McServer::link_state(bool taken) const {
+  if (svc_.service == Service::mcvideo) return taken ? "transmit-taken" : "transmit-idle";
+  return taken ? "floor-taken" : "floor-idle";
 }
 
 //------------------------------------------------------------------------------
 // TS 24.380 clauses 6.5.4 and 6.5.5: a floor control message from a client of the group goes to its floor
 // participant interface, one from the controlling function to the floor control server interface.
 void McServer::non_controlling_floor(Leg &leg, const FloorPacket &packet) {
-  auto &relay = *leg.session->non_controlling;
+  auto &relay = static_cast<NonControllingFloor &>(*leg.session->non_controlling);
   if (leg.function_link) {
     event("non_controlling_floor_down", {{"type", static_cast<int>(packet.type)}, {"session_uri", leg.session->uri}});
     non_controlling_output(*leg.session, relay.from_controlling(packet));
@@ -446,8 +500,7 @@ void McServer::non_controlling_audio(Leg &leg, const Datagram &datagram) {
   auto &relay = *session->non_controlling;
   if (!leg.function_link && !relay.permitted(leg.user)) {
     status_["media_dropped"] = status_.value("media_dropped", 0u) + 1;
-    if (datagram.bytes.size() > 12 && source == LatchVerdict::peer)
-      if (auto revoke = relay.unpermitted_media(leg.user)) send_floor_packet(leg, *revoke);
+    if (datagram.bytes.size() > 12 && source == LatchVerdict::peer) non_controlling_unpermitted(leg);
     return;
   }
   auto packet = decode_rtp(datagram.bytes);

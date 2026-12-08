@@ -294,6 +294,17 @@ LABS = [
     # TS 24.379 clauses 6.3.5.2, 6.3.5.3, 6.3.8.2 and 10.1.1.4.2: group calls refused by the group document and its
     # call policy (warnings 115, 119, 121 and 112).
     lab('group-admission', 'single', ['--admission-groups'], ['group_admission_scenario'], ['mcptt', 'failure']),
+    # TS 24.379 clause 6.3.3.3 (TS 24.481 clause 7.2.4.2): the acknowledged group call: timer TNG1 stopped by the
+    # required member's answer, its expiry and the member's refusal with the actions "proceed" (200 with warning 111,
+    # the SIP INFO request with the <non-acknowledged-user> list) and "abandon" (warning 112, BYE and CANCEL)
+    # (verify_acknowledged_call.py over TCP).
+    lab(
+        'acknowledged-call',
+        'single',
+        ['--acknowledged-groups'],
+        ['acknowledged_call_scenario'],
+        ['mcptt', 'failure'],
+    ),
     # TS 24.379 clauses 7.2.1 and 7.3.2: the clients authorise in their REGISTER; the SIP core's third-party REGISTER
     # takes it to the MCPTT server.
     lab(
@@ -371,6 +382,22 @@ LABS = [
         ['mcvideo', 'protected'],
     ),
     lab('mcvideo-regroup', 'single', ['--mcvideo'], ['mcvideo_regroup_scenario'], ['mcvideo']),
+    # TS 24.281 clauses 9.2.1.4.1.2 and 9.2.1.5, TS 24.581 clause 6.5: south controlled by mcvideo-south, which is the
+    # non-controlling MCVideo function of south in the calls on temporary groups of north and south; combined and split.
+    lab(
+        'mcvideo-temporary-group-merge',
+        'single',
+        ['--mcvideo', '--regroup', '--mcvideo-temporary-merge'],
+        ['mcvideo_temporary_group_merge_scenario'],
+        ['mcvideo', 'regroup'],
+    ),
+    lab(
+        'mcvideo-temporary-group-merge-split',
+        'single',
+        ['--split', '--mcvideo', '--regroup', '--mcvideo-temporary-merge'],
+        ['mcvideo_temporary_group_merge_scenario'],
+        ['mcvideo', 'regroup', 'split'],
+    ),
     lab('mcvideo-functional-alias', 'single', ['--mcvideo'], ['mcvideo_functional_alias_scenario'], ['mcvideo']),
     # TS 24.281 clause 20.2.2.2.10: the serving servers pass a subscription to the users of an alias on to
     # mcvideo-server, which owns the aliases, and relay its answer and NOTIFYs.
@@ -856,6 +883,18 @@ LABS = [
         ['mcdata', 'split', 'protected'],
         no_payload=True,
     ),
+    # The end-to-end security of ad hoc groups on split MCData servers (TS 24.282 clauses 24.1, 24.3.7.2 and 24.4.7.2):
+    # the lab above with protected payloads and the preconfigured group of the ad hoc groups (SP-07A;
+    # verify_mcdata_split.py --adhoc-security over TCP).
+    lab(
+        'mcdata-split-adhoc-protected',
+        'single',
+        ['--private-call', '--mcdata', '--split-mcdata', '--msgstore']
+        + KEYS
+        + ['--integrity-protection', '--mcdata-adhoc-security'],
+        ['mcdata_split_scenario'],
+        ['mcdata', 'split', 'protected'],
+    ),
     lab(
         'mcdata-xml',
         'single',
@@ -885,7 +924,7 @@ LABS = [
     lab(
         'mcdata-protected',
         'single',
-        ['--private-call', '--mcdata'] + KEYS + ['--sign-payloads'],
+        ['--private-call', '--mcdata'] + KEYS + ['--sign-payloads', '--mcdata-adhoc-security'],
         ['mcdata_protected_scenario'],
         ['mcdata', 'protected'],
     ),

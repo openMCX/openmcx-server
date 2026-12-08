@@ -58,6 +58,7 @@ void McvideoServer::service_media_packets(Leg &leg) {
 // other participant unchanged, with the SSRC the Transmission Granted assigned (TS 24.581 clause 9.2.5).
 void McvideoServer::video_packet(Leg &leg, const Datagram &datagram) {
   const auto session = leg.session;
+  if (session->non_controlling) return non_controlling_video(leg, datagram); // TS 24.581 clauses 6.5.4.12, 6.5.4.13
   const bool open = session->no_media_control;
   // RFC 4961 (media.latching): as for speech (McServer::audio_packet); protected video latches only from the address
   // the transmission control channel latched to.

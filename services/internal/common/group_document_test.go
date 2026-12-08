@@ -5,10 +5,12 @@
 package common
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -163,5 +165,70 @@ func TestMCDataEmergencyAlertAction(test *testing.T) {
 	rules := groupRules(Group{ID: "sip:a@mcx.test", MCData: &GroupMCData{AllowEmergencyAlert: true}})
 	if rules == nil || !rules.Rules[0].Actions.DataAllowEmergencyAlert {
 		test.Fatalf("no <mcdata-allow-emergency-alert> action: %#v", rules)
+	}
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.481 clause 7.2.4.2 (TS 24.379 clause 6.3.3.3): the acknowledged group call elements of the group document:
+// <on-network-required> in the <entry> of each required member, <on-network-minimum-number-to-start> (call_policy
+// minimum_participants counts the originator), <on-network-timeout-for-acknowledgement-of-required-members> (TNG1) and
+// the action at its expiry; read back from a document without the project extension.
+func TestGroupDocumentAcknowledgedCall(test *testing.T) {
+	group := Group{ID: "sip:ops@mcx.test", Members: []string{"sip:alice@mcx.test", "sip:bob@mcx.test", "sip:carol@mcx.test"},
+		CallPolicy: map[string]interface{}{"required_members": []interface{}{"sip:bob@mcx.test"},
+			"minimum_participants": float64(3), "acknowledgement_timeout_ms": float64(4500),
+			"acknowledgement_action": "proceed"}}
+	raw, err := groupDocument(group, true)
+	if err != nil {
+		test.Fatal(err)
+	}
+	gi := ` xmlns="urn:3gpp:ns:mcpttGroupInfo:1.0"`
+	for _, want := range []string{
+		`<entry uri="sip:bob@mcx.test"><on-network-required` + gi + `></on-network-required></entry>`,
+		`<entry uri="sip:alice@mcx.test"></entry>`,
+		`<on-network-minimum-number-to-start` + gi + `>2</on-network-minimum-number-to-start>`,
+		`<on-network-timeout-for-acknowledgement-of-required-members` + gi + `>PT4.5S<`,
+		`<on-network-action-upon-expiration-of-timeout-for-acknowledgement-of-required-members` + gi + `>proceed<`} {
+		if !strings.Contains(string(raw), want) {
+			test.Fatalf("group document lacks %s:\n%s", want, raw)
+		}
+	}
+	if err := groupDocumentSchema.validate(raw); err != nil {
+		test.Fatalf("the document is not schema-valid: %v\n%s", err, raw)
+	}
+	back, err := parseGroupDocument(raw)
+	if err != nil || !reflect.DeepEqual(back.CallPolicy, group.CallPolicy) {
+		test.Fatalf("round trip: %v %#v", err, back.CallPolicy)
+	}
+	// A group management client's document: no project extension, the elements alone.
+	extension := regexp.MustCompile(`<configuration [^>]*>[^<]*</configuration>`)
+	plain := extension.ReplaceAll(raw, nil)
+	if bytes.Equal(plain, raw) {
+		test.Fatalf("no project extension found in\n%s", raw)
+	}
+	back, err = parseGroupDocument(plain)
+	if err != nil || !reflect.DeepEqual(back.CallPolicy, group.CallPolicy) {
+		test.Fatalf("document without the extension: %v %#v", err, back.CallPolicy)
+	}
+	// Item u): another action is kept as written (the MCPTT server reads it as "abandon").
+	other := bytes.Replace(plain, []byte(">proceed<"), []byte(">later<"), 1)
+	if back, err = parseGroupDocument(other); err != nil || back.CallPolicy["acknowledgement_action"] != "later" {
+		test.Fatalf("unknown action: %v %#v", err, back.CallPolicy)
+	}
+	for duration, want := range map[string]float64{"PT30S": 30000, "PT1M30.5S": 90500, "P1DT1H": 90000000, "PT0S": 0} {
+		if got, err := acknowledgementMs(duration); err != nil || got != want {
+			test.Fatalf("%s: %v %v", duration, got, err)
+		}
+	}
+	for _, duration := range []string{"", "P", "PT", "30", "P1Y", "-PT5S", "PT5"} {
+		if _, err := acknowledgementMs(duration); err == nil {
+			test.Fatalf("%q accepted as a duration", duration)
+		}
+	}
+	// A group without the keys has none of the elements.
+	raw, err = groupDocument(Group{ID: "sip:ops@mcx.test", Members: []string{"sip:alice@mcx.test"}}, true)
+	if err != nil || strings.Contains(string(raw), "on-network-required") ||
+		strings.Contains(string(raw), "minimum-number-to-start") || strings.Contains(string(raw), "acknowledgement") {
+		test.Fatalf("acknowledged call elements without a call policy: %v\n%s", err, raw)
 	}
 }

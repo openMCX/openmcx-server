@@ -156,6 +156,11 @@ int main() {
   assert(warning_text(mcptt_service, Warning::constituent_emergency) ==
          "166 constituent group is in an emergency call state");
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::constituent_emergency); }));
+  // TS 24.379 and TS 24.281 clause 6.3.3.3 step 1 a) ii), table 4.4.2-2: 111.
+  assert(warning_text(mcptt_service, Warning::proceeded_without_required) ==
+         "111 group call proceeded without all required group members");
+  assert(warning_text(mcvideo_service, Warning::proceeded_without_required) ==
+         "111 group call proceeded without all required group members");
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::alias_status_not_authorised); }));
   assert(refused([] { (void)warning_text(mcvideo_service, Warning::remote_user_not_in_emergency); }));
   assert(refused([] { (void)warning_text(mcptt_service, Warning::function_not_allowed); }));

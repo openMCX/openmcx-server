@@ -277,6 +277,7 @@ std::string info_xml(const Info &info) {
     check_token(info.response_type, "response type");
     ext += "<response-type>" + info.response_type + "</response-type>";
   }
+  plain("end-to-end-security", info.end_to_end_security);
   if (!info.preconfigured_group.empty())
     ext += "<preconfigured-group-id>" + xml_escape(info.preconfigured_group) + "</preconfigured-group-id>";
   plain("binding-ind", info.binding);
@@ -398,6 +399,7 @@ Info parse_info(std::string_view xml) {
     info.adhoc_alert_group = boolean(child(ext, "adhoc-grp-emg-alert-grp-ind"));
     if (auto node = child(ext, "adhoc-additional-information")) info.adhoc_additional_information = text(node);
     if (auto node = child(ext, "response-type")) info.response_type = text(node);
+    info.end_to_end_security = boolean(child(ext, "end-to-end-security"));
     if (auto node = child(ext, "preconfigured-group-id")) info.preconfigured_group = text(node);
     else if (auto node = child(ext, "preconfigured-group")) info.preconfigured_group = text(node);
     // TS 24.282 clause 16.2A.1.4 c)ii) puts the criteria modification's <request-type> in <anyExt>

@@ -56,6 +56,12 @@ def main():
     ids = {role: configs[role]['mcdata']['user_id'] for role in roles}
     group = configs['client-a']['mcdata']['group_id']
     sealed = bool(configs['client-a']['mcdata'].get('protect_signalling'))
+    # With --mcdata-adhoc-security and protected payloads: the preconfigured group whose GMK protects the ad hoc groups.
+    adhoc_key_group = (
+        (configs['client-a']['mcdata'].get('adhoc_security_groups') or [''])[0]
+        if configs['client-a']['mcdata'].get('protect_payload')
+        else ''
+    )
     checks, observations = [], {}
     result = dict(scenario='mcdata-split', passed=False, checks=checks, observations=observations)
 
@@ -312,9 +318,75 @@ def main():
             ),
         )
 
+        # SP-07A the end-to-end security of ad hoc groups on split servers (TS 24.282 clauses 24.1, 24.3.7.2 and
+        # 24.4.7.2, TS 33.180 clause 8.4): the determination and the ad hoc group SDS pass through the participating
+        # servers; the controlling server determines the preconfigured group, whose GMK protects the payload.
+        observations['adhoc_key_group'] = adhoc_key_group
+        if adhoc_key_group:
+            # ------------------------------------------------------------------------------
+            # The GMK-ID the client holds of the preconfigured group.
+            def adhoc_key(role):
+                return (status(role).get('mcdata_adhoc_key_ids') or {}).get(adhoc_key_group)
+
+            wait('SP-07A every client holds the GMK of the preconfigured group', lambda: all(map(adhoc_key, roles)), 60)
+            adhoc_gmk = adhoc_key('client-a')
+            sent = (status('client-a').get('mcdata_sent') or [])[-1]
+            check(
+                'SP-07A the ad hoc SDS of SP-07 went to a determined ad hoc group under the GMK of the preconfigured '
+                'group',
+                sent.get('target') == f'group={adhoc}'
+                and sent.get('key_group') == adhoc_key_group
+                and sent.get('dppk_id') == adhoc_gmk
+                and (status('client-a').get('mcdata_adhoc_determined') or {}).get('preconfigured_group')
+                == adhoc_key_group,
+            )
+            check(
+                'SP-07A both invited users were told the preconfigured group and decrypted the payload',
+                all(
+                    inbox(role, text)[0].get('protected')
+                    and inbox(role, text)[0].get('dppk_id') == adhoc_gmk
+                    and inbox(role, text)[0].get('key_group') == adhoc_key_group
+                    for role in ['client-b', 'client-c']
+                ),
+            )
+            wait(
+                'SP-07A the controlling server keeps the preconfigured group of the ad hoc group',
+                lambda: (status('mcdata-server').get('adhoc_security_groups') or {}).get(adhoc) == adhoc_key_group,
+            )
+            # A participant served by the other participating server determines a group and replies to the first.
+            command('client-b', f'mcdata-adhoc-determine {ids["client-a"]},{ids["client-c"]}')
+            wait(
+                'SP-07A a determination through the other participating server is answered 200 with the '
+                'preconfigured group',
+                lambda: (
+                    lambda determined: (
+                        determined.get('status') == 200
+                        and determined.get('group', '').startswith('sip:adhoc-')
+                        and determined.get('group') != adhoc
+                        and determined.get('preconfigured_group') == adhoc_key_group
+                    )
+                )(status('client-b').get('mcdata_adhoc_determined') or {}),
+            )
+            text = unique('adhoc-reply')
+            send('client-b', f'sds-adhoc group={adhoc} {text}', label='SP-07A a reply to the ad hoc group is accepted')
+            wait(
+                'SP-07A the reply is decrypted by the members on both participating servers',
+                lambda: all(
+                    inbox(role, text)
+                    and inbox(role, text)[0].get('dppk_id') == adhoc_gmk
+                    and inbox(role, text)[0]['group'] == adhoc
+                    for role in ['client-a', 'client-c']
+                ),
+            )
+            observations['adhoc'] = dict(gmk_id=hex(adhoc_gmk), group=adhoc)
+
         # SP-08 FD over HTTP (TS 24.282 clause 10.2.4).
         name = f'split-{secrets.token_hex(3)}.txt'
-        shell('client-a', f'head -c 40 /dev/urandom | base64 | head -c 40 > /tmp/{name}')
+        # Auto-received (TS 24.282 clause 11.2): the MCData server compares the size in the FD request with
+        # max_data_size_auto_recv_bytes (64 in the fixture), and for a file protected end to end that is the size of
+        # its Protected Payload message, 51 octets more than the file: with protected payloads a file of 8 octets.
+        octets = 8 if configs['client-a']['mcdata'].get('protect_payload') else 40
+        shell('client-a', f'head -c {octets} /dev/urandom | base64 | head -c {octets} > /tmp/{name}')
         digest = shell('client-a', f'sha256sum /tmp/{name}').split()[0]
         before = [entry['message_id'] for entry in status('client-a').get('mcdata_files_sent') or []]
         command('client-a', f'fd-send completed {ids["client-b"]} /tmp/{name}')

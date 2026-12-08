@@ -3,9 +3,10 @@
 //
 
 // The non-controlling MCPTT function of an MCPTT group: the Track Info field, the floor request body of its SIP INFO
-// request and its floor control server interface (include/mcx/non_controlling.hpp).
+// request and its floor control server interface; the transmission request body of the non-controlling MCVideo
+// function and the participant records both services keep (include/mcx/non_controlling.hpp).
 //
-// Specifications: TS 24.380 V19.2.0 (Rel-19), TS 24.379 V19.7.0 (Rel-19).
+// Specifications: TS 24.380 V19.2.0 (Rel-19), TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19).
 
 #include "mcx/non_controlling.hpp"
 
@@ -19,6 +20,7 @@ namespace mcx {
 namespace {
 
 constexpr const char *floor_request_ns = "urn:3gpp:ns:mcpttFloorRequest:1.0";
+constexpr const char *transmission_request_ns = "urn:3gpp:ns:transmissionRequest:1.0"; // TS 24.281 annex F.5.2
 
 //------------------------------------------------------------------------------
 // Helper: the field of the given ID in the packet, or nullptr.
@@ -67,7 +69,7 @@ template <typename Number> Number decimal(const std::string &value, const char *
   const auto trimmed = protocol_detail::trim(value);
   const auto [end, error] = std::from_chars(trimmed.data(), trimmed.data() + trimmed.size(), out);
   if (error != std::errc{} || end != trimmed.data() + trimmed.size() || trimmed.empty())
-    throw std::runtime_error(std::string("invalid floor request ") + name);
+    throw std::runtime_error(std::string("invalid request ") + name);
   return out;
 }
 
@@ -162,12 +164,65 @@ FloorRequestBody parse_floor_request(std::string_view xml) {
 }
 
 //------------------------------------------------------------------------------
-NonControllingFloor::NonControllingFloor(std::uint32_t (*reference_source)()) : reference_source_(reference_source) {}
+// TS 24.281 annex F.5.2: the <transmission-request> document, its elements in schema order.
+std::string transmission_request_xml(const FloorRequestBody &request) {
+  if (request.user_id.empty() || request.track.references.empty())
+    throw std::runtime_error("incomplete transmission request");
+  std::string out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><transmission-request xmlns=\"";
+  out += transmission_request_ns;
+  out += "\"><ssrc>" + std::to_string(request.ssrc) + "</ssrc><transmission-priority>" +
+         std::to_string(request.priority) + "</transmission-priority><user-id>" + xml_escape(request.user_id) +
+         "</user-id><track-info><queueing-capability>" + std::to_string(request.track.queueing) +
+         "</queueing-capability><participant-type>" + xml_escape(request.track.participant_type) +
+         "</participant-type>";
+  for (const auto reference : request.track.references)
+    out += "<transmission-participant-reference>" + std::to_string(reference) + "</transmission-participant-reference>";
+  out += "</track-info><transmission-indicator>" + std::to_string(request.floor_indicator) +
+         "</transmission-indicator></transmission-request>";
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.281 annex F.5.2 and F.5.3: reads one <transmission-request>: the root element, or the first one under a
+// root of another name (the schema lets the element occur twice, which needs a wrapper the annex does not name).
+FloorRequestBody parse_transmission_request(std::string_view xml) {
+  using namespace protocol_detail;
+  auto doc = document(xml);
+  auto *root = xmlDocGetRootElement(doc.get());
+  if (root && !is(root, "transmission-request", transmission_request_ns)) {
+    xmlNode *inner = nullptr;
+    for (auto *child = root->children; child && !inner; child = child->next)
+      if (is(child, "transmission-request", transmission_request_ns)) inner = child;
+    root = inner;
+  }
+  if (!root) invalid("wrong transmission request root element");
+  const auto value = [&](xmlNode *parent, const char *name) {
+    return trim(text(unique_child(parent, name, transmission_request_ns)));
+  };
+  FloorRequestBody out;
+  out.ssrc = decimal<std::uint32_t>(value(root, "ssrc"), "ssrc");
+  out.priority = decimal<std::uint8_t>(value(root, "transmission-priority"), "transmission-priority");
+  out.user_id = value(root, "user-id");
+  if (out.user_id.empty()) invalid("empty transmission request user-id");
+  auto *track = unique_child(root, "track-info", transmission_request_ns);
+  out.track.queueing = decimal<std::uint8_t>(value(track, "queueing-capability"), "queueing-capability");
+  out.track.participant_type = value(track, "participant-type");
+  for (auto *child = track->children; child; child = child->next)
+    if (is(child, "transmission-participant-reference", transmission_request_ns))
+      out.track.references.push_back(
+          decimal<std::uint32_t>(trim(text(child)), "transmission-participant-reference"));
+  if (out.track.references.empty()) invalid("transmission request without a transmission-participant-reference");
+  out.floor_indicator = decimal<std::uint16_t>(value(root, "transmission-indicator"), "transmission-indicator");
+  return out;
+}
+
+//------------------------------------------------------------------------------
+NonControllingRelay::NonControllingRelay(std::uint32_t (*reference_source)()) : reference_source_(reference_source) {}
 
 //------------------------------------------------------------------------------
 // TS 24.380 clauses 6.5.2.2 step 2 and 6.5.2.3.2 step 3: a temporary identifier not in use, the negotiated
 // queueing, the participant type and privacy, and the participant interface's first state.
-void NonControllingFloor::add(const std::string &client, bool queueing, std::string participant_type, bool privacy,
+void NonControllingRelay::add(const std::string &client, bool queueing, std::string participant_type, bool privacy,
                               bool permitted, std::uint16_t sequence) {
   if (participants_.contains(client)) return;
   Participant participant;
@@ -184,14 +239,14 @@ void NonControllingFloor::add(const std::string &client, bool queueing, std::str
 
 //------------------------------------------------------------------------------
 // TS 24.380 clause 6.5.3: the client's state machine is released, and its request leaves the passive queue.
-void NonControllingFloor::remove(const std::string &client) {
+void NonControllingRelay::remove(const std::string &client) {
   participants_.erase(client);
   std::erase(passive_queue_, client);
 }
 
 //------------------------------------------------------------------------------
 // Helper: the participant with the temporary identifier, and its client.
-NonControllingFloor::Participant *NonControllingFloor::by_reference(std::uint32_t reference, std::string &client) {
+NonControllingRelay::Participant *NonControllingRelay::by_reference(std::uint32_t reference, std::string &client) {
   for (auto &[id, participant] : participants_)
     if (participant.reference == reference) {
       client = id;
@@ -240,7 +295,7 @@ void NonControllingFloor::deliver(Output &out, const std::string &client, Partic
                                   FloorPacket packet) {
   if (participant.state == State::Releasing) return; // clause 6.5.5.5.3 step 1
   sequence(participant, packet);
-  if (packet.ack_required && acknowledgeable(packet.type)) participant.expected_acks.insert(packet.type);
+  if (packet.ack_required && acknowledgeable(packet.type)) participant.expected_acks.insert(static_cast<int>(packet.type));
   if (packet.type == FloorType::Granted) participant.state = State::HasPermission;
   if (packet.type == FloorType::Idle) participant.state = State::NoPermission;
   if (packet.type == FloorType::Taken) {
@@ -296,7 +351,7 @@ NonControllingFloor::Output NonControllingFloor::from_client(const std::string &
     const auto *type = field_of(const_cast<FloorPacket &>(packet), FloorFieldId::MessageType);
     if (!type) break;
     const auto acknowledged = read_message_type(*type);
-    if (participant.expected_acks.erase(acknowledged)) out.upstream.push_back(upstream_copy(client, participant, packet));
+    if (participant.expected_acks.erase(static_cast<int>(acknowledged))) out.upstream.push_back(upstream_copy(client, participant, packet));
     break;
   }
   default: break;
@@ -390,7 +445,7 @@ NonControllingFloor::Output NonControllingFloor::state_to(const std::string &cli
 
 //------------------------------------------------------------------------------
 // TS 24.380 clauses 6.5.5.4.2 and 6.5.4.13: only a client in 'P: has permission' has its media forwarded.
-bool NonControllingFloor::permitted(const std::string &client) const {
+bool NonControllingRelay::permitted(const std::string &client) const {
   const auto found = participants_.find(client);
   return found != participants_.end() && found->second.state == State::HasPermission;
 }
@@ -407,19 +462,19 @@ std::optional<FloorPacket> NonControllingFloor::unpermitted_media(const std::str
 }
 
 //------------------------------------------------------------------------------
-std::optional<std::string> NonControllingFloor::talker() const {
+std::optional<std::string> NonControllingRelay::talker() const {
   for (const auto &[client, participant] : participants_)
     if (participant.state == State::HasPermission) return client;
   return std::nullopt;
 }
 
-std::optional<std::uint32_t> NonControllingFloor::reference(const std::string &client) const {
+std::optional<std::uint32_t> NonControllingRelay::reference(const std::string &client) const {
   const auto found = participants_.find(client);
   if (found == participants_.end()) return std::nullopt;
   return found->second.reference;
 }
 
-std::optional<NonControllingFloor::State> NonControllingFloor::state(const std::string &client) const {
+std::optional<NonControllingRelay::State> NonControllingRelay::state(const std::string &client) const {
   const auto found = participants_.find(client);
   if (found == participants_.end()) return std::nullopt;
   return found->second.state;
@@ -427,12 +482,12 @@ std::optional<NonControllingFloor::State> NonControllingFloor::state(const std::
 
 //------------------------------------------------------------------------------
 // TS 24.379 clause 6.3.4.1.3 step 3e to 3g: the client's queueing capability, participant type and reference.
-TrackInfo NonControllingFloor::track(const std::string &client) const {
+TrackInfo NonControllingRelay::track(const std::string &client) const {
   const auto &participant = participants_.at(client);
   return {participant.queueing ? std::uint8_t{1} : std::uint8_t{0}, participant.participant_type,
           {participant.reference}};
 }
 
-std::vector<std::string> NonControllingFloor::passive_queue() const { return passive_queue_; }
+std::vector<std::string> NonControllingRelay::passive_queue() const { return passive_queue_; }
 
 } // namespace mcx

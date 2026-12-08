@@ -49,6 +49,9 @@ def main():
         parser.error('the fixture must be prepared with --mcdata --protected')
     ids = {role: configs[role]['mcdata']['user_id'] for role in roles}
     group = configs['client-a']['mcdata']['group_id']
+    # With --mcdata-adhoc-security: the preconfigured group whose GMK protects the ad hoc groups (TS 24.282 clause
+    # 24.1).
+    adhoc_key_group = (configs['client-a']['mcdata'].get('adhoc_security_groups') or [''])[0]
     checks, observations, texts = [], {}, []
     result = dict(scenario='mcdata-protected-sds', passed=False, checks=checks, observations=observations, texts=texts)
 
@@ -141,6 +144,7 @@ def main():
                 and status(role).get('mcdata_affiliated')
                 and protection(role).get('enabled')
                 and protection(role).get('group_keys')
+                and (not adhoc_key_group or (status(role).get('mcdata_adhoc_key_ids') or {}).get(adhoc_key_group))
                 for role in roles
             ),
             120,
@@ -427,6 +431,219 @@ def main():
             ],
             40,
         )
+        # ------------------------------------------------------------------------------
+        # ---- Ad hoc group data communications (TS 24.282 clause 24) end-to-end protected under the GMK of a
+        # preconfigured group (clause 24.1, TS 33.180 clause 8.4), with --mcdata-adhoc-security.
+        observations['adhoc_key_group'] = adhoc_key_group
+        if adhoc_key_group:
+            # ------------------------------------------------------------------------------
+            # The GMK-ID the client holds of the preconfigured group.
+            def adhoc_key(role):
+                return (status(role).get('mcdata_adhoc_key_ids') or {}).get(adhoc_key_group)
+
+            # ------------------------------------------------------------------------------
+            # The preconfigured group the MCData server keeps for the ad hoc group.
+            def server_key_group(adhoc):
+                return (status('mcdata-server').get('adhoc_security_groups') or {}).get(adhoc)
+
+            adhoc_gmk = adhoc_key('client-a')
+            check(
+                'DH-01 every client holds the GMK of the preconfigured group, another key than the group\'s own',
+                adhoc_gmk is not None
+                and adhoc_gmk >> 28 == 0
+                and adhoc_gmk != gmk
+                and all(adhoc_key(role) == adhoc_gmk for role in roles),
+            )
+            members = f'{ids["client-b"]},{ids["client-c"]}'
+
+            # DH-02 ad hoc group determination (TS 24.282 clauses 24.2.7.2 and 24.4.7.2): the 200 (OK) names the ad
+            # hoc group and the preconfigured group.
+            command('client-a', f'mcdata-adhoc-determine {members}')
+            wait(
+                'DH-02 the determination is answered 200 with an ad hoc group and the preconfigured group',
+                lambda: (
+                    lambda determined: (
+                        determined.get('status') == 200
+                        and determined.get('group', '').startswith('sip:adhoc-')
+                        and determined.get('preconfigured_group') == adhoc_key_group
+                    )
+                )(status('client-a').get('mcdata_adhoc_determined') or {}),
+            )
+            determined = status('client-a')['mcdata_adhoc_determined']['group']
+            wait(
+                'DH-02 the server keeps the preconfigured group of the ad hoc group',
+                lambda: server_key_group(determined) == adhoc_key_group,
+            )
+
+            # DH-03 an ad hoc group SDS to the determined group (clause 9.2.2.2.1 3A): <preconfigured-group> named,
+            # the payload under the GMK of the preconfigured group; the recipients are told the group and open it.
+            text = unique('adhoc-determined')
+            sent = send('client-a', f'sds-adhoc group={determined}', text, 'DH-03 the protected ad hoc SDS is accepted')
+            check(
+                'DH-03 the payload is protected with the GMK-ID of the preconfigured group',
+                sent.get('dppk_id') == adhoc_gmk and sent.get('key_group') == adhoc_key_group,
+            )
+            for role in ('client-b', 'client-c'):
+                wait(
+                    f'DH-03 {role} is told the preconfigured group and decrypts with its GMK',
+                    lambda role=role: (
+                        inbox(role, text)
+                        and inbox(role, text)[0].get('protected')
+                        and inbox(role, text)[0].get('dppk_id') == adhoc_gmk
+                        and inbox(role, text)[0].get('key_group') == adhoc_key_group
+                        and inbox(role, text)[0].get('group') == determined
+                    ),
+                )
+            check('DH-03 a user outside the ad hoc group gets nothing', holds(lambda: not inbox('client-d', text), 1))
+
+            # DH-04 a participant replies to the ad hoc group with the preconfigured group it was told.
+            text = unique('adhoc-reply')
+            reply = send('client-b', f'sds-adhoc group={determined}', text, 'DH-04 the reply to the group is accepted')
+            check('DH-04 the reply is under the same GMK', reply.get('dppk_id') == adhoc_gmk)
+            for role in ('client-a', 'client-c'):
+                wait(
+                    f'DH-04 {role} decrypts the reply',
+                    lambda role=role: inbox(role, text) and inbox(role, text)[0].get('dppk_id') == adhoc_gmk,
+                )
+
+            # DH-05 an ad hoc group SDS to a list of users: the client determines the group first, then sends.
+            text = unique('adhoc-list')
+            listed = send('client-a', f'sds-adhoc {members}', text, 'DH-05 an ad hoc SDS to users is accepted')
+            check(
+                'DH-05 it went to a new determined ad hoc group, protected with the GMK of the preconfigured group',
+                listed.get('target', '').startswith('group=sip:adhoc-')
+                and listed.get('target') != f'group={determined}'
+                and listed.get('dppk_id') == adhoc_gmk,
+            )
+            for role in ('client-b', 'client-c'):
+                wait(
+                    f'DH-05 {role} decrypts it',
+                    lambda role=role: inbox(role, text) and inbox(role, text)[0].get('dppk_id') == adhoc_gmk,
+                )
+
+            # DH-06 a standalone SDS to an ad hoc group over the media plane (clause 24.2.2.1.1): the INVITE asks for
+            # <end-to-end-security>, the 200 (OK) and the invitations name the <preconfigured-group-id>.
+            text = unique('adhoc-media')
+            texts.append(text)
+            wait('DH-06 client-a is idle on the media plane', idle_media('client-a'), 30)
+            command('client-a', f'sds-media adhoc={members} {text}')
+            wait(
+                'DH-06 the 200 (OK) names an ad hoc group and the preconfigured group',
+                lambda: (
+                    media('client-a').get('status') == 200
+                    and media('client-a').get('group', '').startswith('sip:adhoc-')
+                    and media('client-a').get('key_group') == adhoc_key_group
+                ),
+            )
+            media_group = media('client-a')['group']
+            check(
+                'DH-06 the payload is protected with the GMK-ID of the preconfigured group',
+                media('client-a').get('protected') and media('client-a').get('dppk_id') == adhoc_gmk,
+            )
+            # A wait: the server's status is a periodic snapshot.
+            wait(
+                'DH-06 the server keeps the preconfigured group',
+                lambda: server_key_group(media_group) == adhoc_key_group,
+            )
+            for role in ('client-b', 'client-c'):
+                wait(
+                    f'DH-06 {role} is told the preconfigured group and decrypts the MSRP payload',
+                    lambda role=role: (
+                        media_received(role, text)
+                        and media_received(role, text)[0].get('protected')
+                        and media_received(role, text)[0].get('dppk_id') == adhoc_gmk
+                        and media_received(role, text)[0].get('key_group') == adhoc_key_group
+                    ),
+                )
+
+            # DH-07 an ad hoc group SDS session: every participant sends under the GMK of the preconfigured group.
+            wait(
+                'DH-07 the clients are idle on the media plane',
+                lambda: all(idle_media(role)() for role in ('client-a', 'client-b', 'client-c')),
+                40,
+            )
+            command('client-a', f'sds-session adhoc={members}')
+            wait(
+                'DH-07 the ad hoc SDS session opens at every participant',
+                lambda: (
+                    media('client-a').get('state') == 'open'
+                    and media('client-a').get('key_group') == adhoc_key_group
+                    and all(status(role).get('mcdata_media_session') for role in ('client-a', 'client-b', 'client-c'))
+                ),
+                30,
+            )
+            first, reply = unique('adhoc-session-a'), unique('adhoc-session-c')
+            texts.extend([first, reply])
+            command('client-a', f'sds-session send {first}')
+            for role in ('client-b', 'client-c'):
+                wait(
+                    f'DH-07 {role} decrypts the session message',
+                    lambda role=role: (
+                        media_received(role, first) and media_received(role, first)[0].get('dppk_id') == adhoc_gmk
+                    ),
+                )
+            command('client-c', f'sds-session send {reply}')
+            for role in ('client-a', 'client-b'):
+                wait(
+                    f'DH-07 {role} decrypts the reply of a participant',
+                    lambda role=role: (
+                        media_received(role, reply) and media_received(role, reply)[0].get('dppk_id') == adhoc_gmk
+                    ),
+                )
+            command('client-a', 'sds-session close')
+            wait(
+                'DH-07 the session closes at every participant',
+                lambda: not any(
+                    status(role).get('mcdata_media_session') for role in ('client-a', 'client-b', 'client-c')
+                ),
+                30,
+            )
+
+            # DH-08 a file to an ad hoc group over the media plane: a series of Protected Payload messages under the
+            # GMK of the preconfigured group; the participants store the clear file.
+            path, digest = make_file('client-a', 'adhoc-protected.bin', 200)
+            wait('DH-08 client-a is idle on the media plane', idle_media('client-a'), 30)
+            command('client-a', f'fd-media mandatory adhoc={members} {path}')
+            wait(
+                'DH-08 the ad hoc file offer is accepted with the preconfigured group',
+                lambda: (
+                    media('client-a').get('file')
+                    and media('client-a').get('status') == 200
+                    and media('client-a').get('key_group') == adhoc_key_group
+                ),
+            )
+            check(
+                'DH-08 the file is protected with the GMK of the preconfigured group',
+                media('client-a').get('protected')
+                and media('client-a').get('dppk_id') == adhoc_gmk
+                and media('client-a').get('bytes') > 200,
+            )
+            for role in ('client-b', 'client-c'):
+                wait(
+                    f'DH-08 {role} decrypts the file and stores the original',
+                    lambda role=role: [
+                        file
+                        for file in status(role).get('mcdata_media_files') or []
+                        if file.get('protected')
+                        and file.get('plain_sha256') == digest
+                        and file.get('state') == 'received'
+                    ],
+                    40,
+                )
+            check(
+                'DH-09 no payload of the ad hoc groups failed to open',
+                all(
+                    protection(role).get('failures', 0) == failures[role] + (1 if role == 'client-c' else 0)
+                    for role in roles
+                ),
+            )
+            observations['adhoc'] = dict(
+                gmk_id=hex(adhoc_gmk),
+                determined=determined,
+                media_group=media_group,
+                server=status('mcdata-server').get('adhoc_security_groups'),
+            )
+
         # DS-02 signalling bodies crossed sealed in both directions and nothing was refused.
         server = status('mcdata-server').get('signalling_protection') or {}
         check(

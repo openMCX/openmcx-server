@@ -46,6 +46,15 @@ SipResponse DataServer::message_from(const SipMessage &sip_request, User &user) 
       return emergency_alert(sip_request, user, alert_info);
     }
   }
+  if (parsed_info && parsed_info->request_type == "ad-hoc-group-determination") {
+    // TS 24.282 clauses 24.3.7.2 and 24.4.7.2: a "SIP MESSAGE request for ad hoc group determination", passed on by a
+    // participating function to its controlling function.
+    const auto &determination = *parsed_info;
+    if (!determination.calling_user.empty() && determination.calling_user != user.id)
+      return reject(403, "", user.id, "adhoc-determination");
+    if (auto relayed = relay_message(sip_request, user, determination, mcdata::MessageType{})) return *relayed;
+    return adhoc_determination(sip_request, user, determination);
+  }
   const bool file = accepts(sip_request, mcdata::fd_icsi);
   if (parsed_info) {
     // TS 24.282 clause 10.2.1.3.4: "SIP MESSAGE request for absolute URI discovery request".

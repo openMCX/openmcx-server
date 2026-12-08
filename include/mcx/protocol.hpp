@@ -83,6 +83,8 @@ struct McpttInfo {
   std::string organization;
   // TS 24.379 annex F.1.2 and F.1.3 13): <floor-state> ("floor-idle" or "floor-taken"), the state of the floor in a
   // non-controlling MCPTT function, in its 200 (OK) to the controlling MCPTT function (clause 6.3.4.2.2.2 step 8).
+  // MCVideo: the <transmission-state> of TS 24.281 clause 6.3.4.2.2.2 step 9 ("transmit-idle" or "transmit-taken",
+  // values of this implementation), in <anyExt>.
   std::string floor_state;
   std::string originated_by;
   std::optional<bool> alert_received;
@@ -150,6 +152,11 @@ struct McpttInfo {
   // <adhoc-alert-participant-not-ack-list> (those that have not acknowledged it), mcpttIdListType: the MCPTT IDs
   // (<uri-entry>) of their <entry> elements, absent or as received.
   std::optional<std::vector<std::string>> adhoc_alert_participants, adhoc_alert_not_acknowledged;
+  // TS 24.379 clause 6.3.3.3 and annex F.1.3 n) (TS 24.281 annex F.1.2): the <non-acknowledged-user> elements of the
+  // SIP INFO request to the originator of an acknowledged group call that went ahead without all required members:
+  // "the MCPTT IDs of invited members to a group call that have not sent a SIP 200 (OK) response", each a contentType
+  // (<mcpttURI>).
+  std::vector<std::string> non_acknowledged_users;
   // Plain-text <anyExt> elements of the private call services (TS 24.379
   // clauses 11.1.5 to 11.1.9), keyed by element name: request-type, response-type,
   // urgency-ind, time-of-request, notify-remote-user, ric-app-level-priority,

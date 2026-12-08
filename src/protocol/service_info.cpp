@@ -175,6 +175,10 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
     if (value) ext += std::string("<") + name + ">" + (*value ? "true" : "false") + "</" + name + ">";
   };
   if (!info.video_push_url.empty()) ext += "<video-push-url>" + xml_escape(info.video_push_url) + "</video-push-url>";
+  // TS 24.281 clause 6.3.4.2.2.2 step 9: the <transmission-state> of the non-controlling MCVideo function's 200 (OK).
+  // Annex F.1.2 declares no such element in <mcvideo-Params>: it is written in <anyExt>.
+  if (names.prefix == "mcvideo" && !info.floor_state.empty())
+    ext += "<transmission-state>" + xml_escape(info.floor_state) + "</transmission-state>";
   if (!info.participant_criteria.empty())
     ext += "<" + names.criteria + ">" + xml_escape(info.participant_criteria) + "</" + names.criteria + ">";
 
@@ -259,6 +263,10 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
     }
     ext += std::string("</") + name + ">";
   };
+  // TS 24.379 clause 6.3.3.3 and annex F.1.3 n): one <non-acknowledged-user> (contentType) per MCPTT ID. TS 24.281
+  // annex F.1.2 has no such element: not written for MCVideo.
+  if (names.prefix == "mcptt")
+    for (const auto &id : info.non_acknowledged_users) uri("non-acknowledged-user", id);
   id_list("adhoc-alert-participant-list", info.adhoc_alert_participants);
   id_list("adhoc-alert-participant-not-ack-list", info.adhoc_alert_not_acknowledged);
   if (!info.private_call_kms_uri.empty()) {
@@ -557,6 +565,12 @@ void parse_info_extensions(xmlNode *ext, const InfoNames &names, McpttInfo &out)
   };
   out.adhoc_alert_participants = id_list("adhoc-alert-participant-list");
   out.adhoc_alert_not_acknowledged = id_list("adhoc-alert-participant-not-ack-list");
+  // TS 24.379 annex F.1.3 n): "one or more <non-acknowledged-user> elements".
+  for (auto node = ext->children; node; node = node->next)
+    if (is(node, "non-acknowledged-user", info_ns)) {
+      out.non_acknowledged_users.push_back(content(node, names));
+      conference_uri(out.non_acknowledged_users.back());
+    }
   out.functional_alias = ext_uri(ext, "functional-alias-URI", names);
   out.called_functional_alias = ext_uri(ext, "called-functional-alias-URI", names);
   out.call_to_functional_alias = ext_flag(ext, "call-to-functional-alias-ind", info_ns);
@@ -635,6 +649,10 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
     // TS 24.281 clause 9.2.1.2.1.1 step 14 d) i) places <associated-group-id> in <anyExt>, while annex F.1 has it in
     // <mcvideo-Params> (written there): read either.
     if (out.associated_group.empty()) out.associated_group = associated_group_id(ext, names);
+    // TS 24.281 clause 6.3.4.2.2.2 step 9: <transmission-state>, written in <anyExt> (annex F.1.2 has no such
+    // element in <mcvideo-Params>).
+    if (names.prefix == "mcvideo")
+      if (auto node = unique_child(ext, "transmission-state", info_ns, false)) out.floor_state = scalar(node);
     // TS 24.379 annex F.1.2 and F.1.3 19) p), 2) d): <emergency-ind-rcvd> in <anyExt>, a contentType with
     // <mcpttBoolean>; a bare xs:boolean (the TS 24.282 annex D.1.2 form) is accepted too.
     if (!out.emergency_received)

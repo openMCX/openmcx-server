@@ -53,6 +53,11 @@ if(BUILD_TESTING)
     add_executable(test_media_rules tests/test_media_rules.cpp)
     target_include_directories(test_media_rules PRIVATE src/mcdata)
     add_test(NAME media_rules COMMAND test_media_rules)
+    # The end-to-end security of MCData ad hoc groups (src/mcdata/adhoc_security.hpp, header only).
+    add_executable(test_mcdata_adhoc_security tests/test_mcdata_adhoc_security.cpp)
+    target_include_directories(test_mcdata_adhoc_security PRIVATE src/mcdata include)
+    target_link_libraries(test_mcdata_adhoc_security PRIVATE mcx_core)
+    add_test(NAME mcdata_adhoc_security COMMAND test_mcdata_adhoc_security)
     # The latching of a client's media addresses (include/mcx/latching.hpp, header only; RFC 4961).
     add_executable(test_latching tests/test_latching.cpp)
     target_include_directories(test_latching PRIVATE include)
@@ -72,7 +77,7 @@ target_link_libraries(mcx_keying PUBLIC mcx_core)
 target_link_libraries(mcx-keytool PRIVATE mcx_core)
 target_compile_options(mcx_core PRIVATE -Wall -Wextra -Wpedantic)
 if(BUILD_TESTING)
-    foreach(component floor pre_established refer ice_sdp media video transmission protocol mcdata msrp ipconn http http_crl security protected_call private_call adhoc_call xml_security transport_keys location warning seal_location srtcp_index floor_rekey group_dynamic_data priority_receipt remote_floor non_controlling)
+    foreach(component floor pre_established refer ice_sdp media video transmission protocol mcdata msrp ipconn http http_crl security protected_call private_call adhoc_call xml_security transport_keys location warning seal_location srtcp_index floor_rekey group_dynamic_data priority_receipt remote_floor non_controlling acknowledged_call)
         add_executable(test_${component} tests/test_${component}.cpp)
         target_link_libraries(test_${component} PRIVATE mcx_core)
         add_test(NAME ${component} COMMAND test_${component})
@@ -279,6 +284,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
         src/mcvideo/main.cpp
         src/mcvideo/mcvideo_server.cpp
         src/mcvideo/recording.cpp
+        src/mcvideo/non_controlling.cpp
         src/mcvideo/transmission_control.cpp
         src/mcvideo/video_media.cpp
         src/mcvideo/video_push_pull.cpp)

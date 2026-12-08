@@ -78,6 +78,6 @@ The scenario makes 61 checks. Over TLS the wire checks (MV-PP-06) are skipped. T
 | Off-network | Off-network video pull and push (§12.3, §13.3): not in present edition |
 | Remotely initiated video push | The SIP flows of TS 23.281 §7.4.2.5 and §7.4.2.6 have no on-network stage-3 procedure in TS 24.281 |
 | Capability information sharing | §14.2 has no procedure |
-| Remote transmission across servers | The Track Info field for a non-controlling MCVideo function is not implemented |
+| Remote transmission across servers | Remote transmission requests are not relayed by a non-controlling MCVideo function ([temporary group calls](MCVIDEO_TEMPORARY_GROUP_TEST.md)) |
 | Security | Push to and pull from the server stay unprotected; protected one-to-one push and pull are not exercised |
 | Recordings | No deletion or retention policy; a pull accepts only this server's own URLs |

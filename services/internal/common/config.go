@@ -360,6 +360,9 @@ type GroupCallPolicy struct {
 	Imminent        bool   `json:"imminent,omitempty"`         // <allow-imminent-peril-call>
 	ImminentGroup   string `json:"imminent_group,omitempty"`   // <ImminentPerilCall>/<MCPTTGroupInitiation>
 	ImminentCancel  bool   `json:"imminent_cancel,omitempty"`  // <allow-cancel-imminent-peril>
+	// <allow-to-receive-non-acknowledged-users-information> (TS 24.484 clause 8.3.2.3; TS 24.379 clause 6.3.3.3): the
+	// originator of an acknowledged group call that went ahead without all required members is told who did not answer.
+	NonAcknowledgedUsers bool `json:"non_acknowledged_users,omitempty"`
 	// <allow-activate-emergency-alert> and <allow-cancel-emergency-alert>: one right each in the profile for group
 	// and private alerts; PrivateCall.Alert and PrivateCall.AlertCancel grant the same elements.
 	Alert       bool   `json:"alert,omitempty"`

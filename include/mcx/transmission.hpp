@@ -9,11 +9,14 @@
 // Specifications: TS 24.581 V19.2.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19), RFC 3550.
 #pragma once
 #include "mcx/floor.hpp"
+#include "mcx/non_controlling.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace mcx::transmission {
@@ -166,6 +169,70 @@ FloorField result_field(bool success);
 // TS 24.581 clause 9.2.3.17: reads the Result field; true when granted.
 bool read_result(const FloorField &field);
 
+
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 9.2.31, 9.2.3.12, 9.2.3.18 and 9.2.3.10: a Transmission control ack of the message of the given
+// type: the Source ('0' participant, '1' participating, '2' controlling, '3' non-controlling function), the Message
+// Name (MCV0, MCV1 or MCV2) and the Message Type (the message's subtype, its first bit zero).
+Packet transmission_ack(Type acknowledged, std::uint16_t source);
+
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 9.2.3.18 and 9.2.3.10: the message a Transmission control ack acknowledges, by its Message Name
+// and Message Type fields; without a Message Name field the server's table (MCV1) is taken, then MCV2 and MCV0.
+// None when the fields name no message.
+std::optional<Type> acknowledged_type(const Packet &ack);
+
+//------------------------------------------------------------------------------
+// TS 24.581 clause 6.5: the transmission control server interface of the non-controlling MCVideo function of an
+// MCVideo group, with a 'transmission participant interface state transition' state machine for each MCVideo client
+// of the group in the session (clause 6.5.5). It relays transmission control messages between the clients and the
+// controlling MCVideo function of the temporary group: towards the controlling function each message carries a Track
+// Info field ending with the client's temporary identifier (clauses 6.5.4.2 to 6.5.4.5); from it a message with a
+// Track Info field goes to the client the last reference names, without that reference (clauses 6.5.4.6, 6.5.4.7,
+// 6.5.4.8 1., 6.5.4.9 1., 6.5.4.10 and 6.5.4.11), and a Transmission Idle or Media Transmission Notification without
+// one to every client (clauses 6.5.4.8 2. and 6.5.4.9 2.), with a local Message Sequence Number. Transmission Granted
+// brings a Media Transmission Notification to the other clients (clause 6.5.4.6 step 2).
+//
+// Beyond the clause, which has no procedure for them: a Transmission End Request of a client (the message a TS 24.581
+// transmission participant ends or withdraws its transmission with, clauses 6.2.4.5.3 and 6.2.4.9.4) is relayed as a
+// Transmission Release is (clause 6.5.4.3), and the Transmission End Response of the controlling function goes to the
+// client its Track Info names. A Media Transmission Notification to a client says Reception Mode '0' (automatic,
+// clause 9.2.3.22): this function sends the media to every client of the group (clause 6.5.4.12), and the reception
+// control messages of a client have no procedure here and are discarded (clause 6.5.5.1). The caller sets the SSRC
+// of the packets it sends.
+class NonControllingTransmission final : public NonControllingRelay {
+public:
+  struct Output {
+    std::vector<Packet> upstream;                           // to the controlling MCVideo function
+    std::vector<std::pair<std::string, Packet>> downstream; // to the MCVideo client named
+  };
+
+  using NonControllingRelay::NonControllingRelay;
+
+  // TS 24.581 clauses 6.5.5.3 and 6.5.5.4 with 6.5.4.2 to 6.5.4.5: a transmission control message from a client.
+  Output from_client(const std::string &client, const Packet &packet);
+
+  // TS 24.581 clauses 6.5.4.6 to 6.5.4.11 with 6.5.5.3, 6.5.5.4 and 6.5.5.5.2: a transmission control message from
+  // the controlling MCVideo function.
+  Output from_controlling(const Packet &packet);
+
+  // TS 24.581 clause 6.5.5.2.2: a client that joined after the controlling function last told every client the
+  // transmission state (Transmission Idle or Media Transmission Notification without a Track Info field, or the
+  // notification a Transmission Granted brought) is told it too; nothing before any was given, or for the client
+  // permitted to send media.
+  Output state_to(const std::string &client);
+
+  // TS 24.581 clause 6.5.5.3.9: media of a client in 'P: has no permission': a Transmission Revoked with cause #3,
+  // once until its Transmission Release (or Transmission End Request).
+  std::optional<Packet> unpermitted_media(const std::string &client);
+
+private:
+  Packet upstream_copy(const std::string &client, const Participant &participant, Packet packet) const;
+  void deliver(Output &out, const std::string &client, Participant &participant, Packet packet);
+  void acknowledge(Output &out, const Packet &received);
+
+  std::optional<Packet> last_state_;
+};
 
 //------------------------------------------------------------------------------
 // TS 24.581 clause 6.2.4: the states of the 'Transmission participant state transition diagram for basic

@@ -104,6 +104,9 @@ enum class Warning {
   forwardings_exceeded, // code 174 in TS 24.379 table 4.4.2-2 (MCPTT only)
   // Added with the non-controlling function of a constituent group (TS 24.379 clause 10.1.1.5.2.3 step 2A).
   constituent_emergency, // code 166 in TS 24.379 table 4.4.2-2 (MCPTT only)
+  // Added with the acknowledged group call (TS 24.379 and TS 24.281 clause 6.3.3.3: the SIP 200 (OK) at the expiry of
+  // TNG1 with the action "proceed").
+  proceeded_without_required, // code 111 in TS 24.379 and TS 24.281 table 4.4.2-2
 };
 
 //------------------------------------------------------------------------------
@@ -223,6 +226,7 @@ constexpr WarningEntry mcptt_warning(Warning warning) {
     return {172, "functional alias not allowed to be called from this functional alias"};
   case Warning::forwardings_exceeded: return {174, "maximum number of allowed forwardings exceeded"};
   case Warning::constituent_emergency: return {166, "constituent group is in an emergency call state"};
+  case Warning::proceeded_without_required: return {111, "group call proceeded without all required group members"};
   }
   return {};
 }
@@ -329,6 +333,7 @@ constexpr WarningEntry mcvideo_warning(Warning warning) {
   // TS 24.281 has no private call forwarding.
   case Warning::forwardings_exceeded: return {};
   case Warning::constituent_emergency: return {};
+  case Warning::proceeded_without_required: return {111, "group call proceeded without all required group members"};
   }
   return {};
 }

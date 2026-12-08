@@ -150,6 +150,12 @@ def scenario_verifiers(scenario, flags):
             [['verify_remote_group_call.py', '--service', MCPTT, '--group', 'sip:operations@mcx.test']],
         ),
         'ambient_listening_scenario': ('mcptt-server', [['verify_ambient_listening.py', '--service', MCPTT]]),
+        # TS 24.379 clause 6.3.3.3: warnings 111 and 112, the SIP INFO request with the <non-acknowledged-user> list,
+        # the BYE and CANCEL of an abandoned call, and timer TNG1 between the INVITE and its answer.
+        'acknowledged_call_scenario': (
+            'mcptt-server',
+            [['verify_acknowledged_call.py', '--service', MCPTT, '--results', '{results}']],
+        ),
         # With --grant-in-answer the server grants by "mc_granted" in the 200 (OK) (TS 24.380 clause 14.3.4).
         'implicit_floor_scenario': (
             'mcptt-server',
@@ -226,6 +232,28 @@ def scenario_verifiers(scenario, flags):
                 ]
             ],
         ),
+        # TS 24.281 clauses 9.2.1.4.1.2 and 6.3.4.1.3, TS 24.581 clause 6.5: the INVITEs to the non-controlling MCVideo
+        # function of south, its SIP INFO transmission request and the Track Info of the relayed transmission control.
+        'mcvideo_temporary_group_merge_scenario': (
+            'mcvideo-server',
+            [
+                [
+                    'verify_mcvideo_temporary_group_merge.py',
+                    '--service',
+                    MCVIDEO,
+                    '--south',
+                    'sip:operations-south@mcx.test',
+                    '--new',
+                    'sip:operations-temp-new@mcx.test',
+                    '--merge',
+                    'sip:operations-temp-merge@mcx.test',
+                    '--carol',
+                    'sip:client-c.mcvideo@mcx.test',
+                    '--south-members',
+                    'sip:client-c.mcvideo@mcx.test,sip:client-d.mcvideo@mcx.test',
+                ]
+            ],
+        ),
         'location_scenario': ('mcptt-server', [['verify_location.py', '--service', MCPTT]]),
         'protected_private_scenario': ('mcptt-server', [['verify_protected_private.py']]),
         'register_authorisation_scenario': (
@@ -271,7 +299,11 @@ def scenario_verifiers(scenario, flags):
         # controlling one.
         'mcdata_split_scenario': (
             'mcdata-server',
-            [['verify_mcdata_split.py', '--service', MCDATA] + (['--protected'] if protected else [])],
+            [
+                ['verify_mcdata_split.py', '--service', MCDATA]
+                + (['--protected'] if protected else [])
+                + (['--adhoc-security', 'sip:adhoc-security@mcx.test'] if '--mcdata-adhoc-security' in flags else [])
+            ],
         ),
     }
     # TS 24.282 clause 8.3.2: the affiliation of other MCData users (the MCPTT part of the scenario runs in a split

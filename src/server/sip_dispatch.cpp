@@ -1975,9 +1975,12 @@ std::shared_ptr<McServer::Session> McServer::create_group_session(const User &us
   session->arbitrator = make_media_control(session->members, floor_options());
   // TS 24.380 clause 6.3.4.2.2 step 4: a call on a temporary group formed by the GMS (<on-network-temporary>, TS
   // 24.481) is a temporary group session; its general floor control enters 'G: Initialising' (clause 6.3.4.8.2) and
-  // leaves it when the constituent groups have answered (floor_initialising_check).
+  // leaves it when the constituent groups have answered (floor_initialising_check). TS 24.581 clause 6.3.4.2.2 step 3
+  // starts the general transmission control of a call that "is not a temporary group session" and has no step for
+  // one that is: the MCVideo server applies the 'G: Initialising' of TS 24.380 to it, so that the transmission
+  // request of a constituent group (TS 24.281 clause 6.3.4.1.3) is arbitrated with the initiator's implicit one.
   if (const auto held = regroups_.find(session->group);
-      svc_.service == Service::mcptt && held != regroups_.end() && held->second.temporary && held->second.controlling) {
+      held != regroups_.end() && held->second.temporary && held->second.controlling) {
     session->floor_initialising = session->temporary_group = true;
     session->arbitrator->initialise();
     event("floor_initialising", {{"session_uri", session->uri}, {"group_id", session->group}});

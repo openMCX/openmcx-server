@@ -68,6 +68,11 @@ def main():
     parser.add_argument('capture', type=Path)
     parser.add_argument('--service', required=True)
     parser.add_argument('--protected', action='store_true')
+    parser.add_argument(
+        '--adhoc-security',
+        default='',
+        help='the preconfigured group of the end-to-end protected ad hoc groups (a lab with --mcdata-adhoc-security)',
+    )
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     requests, seen = [], set()
@@ -219,6 +224,53 @@ def main():
                 and message['info'].get('mcdata-request-uri') != args.service
                 for message in down
             ),
+        )
+    if args.adhoc_security:
+        # TS 24.282 clauses 24.3.7.2 and 24.4.7.2 (determination), 9.2.2.2.1 3A) a) iv) A) and 24.1 (TS 33.180 clause
+        # 8.4): the end-to-end security of the ad hoc groups between the servers. Read from the raw bodies: the
+        # elements concerned are plain text also under XML protection (annex D.1: xs:string and xs:anyURI).
+        payload_type = b'application/vnd.3gpp.mcdata-payload'
+
+        # ------------------------------------------------------------------------------
+        def element(message, name):
+            found = re.search(rb'<' + name + rb'>([^<]*)</' + name + rb'>', message['raw'])
+            return found.group(1).decode().strip() if found else ''
+
+        # ------------------------------------------------------------------------------
+        def of_type(messages, request_type):
+            return [message for message in messages if element(message, b'request-type') == request_type]
+
+        # ------------------------------------------------------------------------------
+        def payload_header(message):
+            """The Protected Payload header of the message's DATA PAYLOAD (TS 33.180 table 8.5.4.1-1), inside the
+            signature wrapper of clause 8.5.5 if it is signed: its first 32 octets."""
+            at = message['raw'].find(payload_type)
+            start = message['raw'].find(b'\r\n\r\n', at) + 4 if at >= 0 else -1
+            if start < 4:
+                return b''
+            if message['raw'][start] & 0x80:
+                start += 4
+            return message['raw'][start : start + 32]
+
+        determinations = of_type(up, 'ad-hoc-group-determination')
+        check(
+            '24.3.7.2: the participating servers pass the ad hoc group determinations on, without a payload',
+            len(determinations) >= 2 and all(payload_type not in message['raw'] for message in determinations),
+        )
+        sent, delivered = of_type(up, 'ad-hoc-group-sds'), of_type(down, 'ad-hoc-group-sds')
+        check(
+            '9.2.2.2.1 3A) and 24.1: every ad hoc group SDS between the servers names the preconfigured group',
+            len(sent) >= 2
+            and len(delivered) >= 4
+            and all(element(message, b'preconfigured-group-id') == args.adhoc_security for message in sent + delivered),
+        )
+        headers = [payload_header(message) for message in sent + delivered]
+        check(
+            'TS 33.180 8.5.1 and 8.4: every ad hoc group payload is a Protected Payload message (bit 7) under one '
+            'GMK-ID (purpose tag 0), passed on with the header it was sent with',
+            all(len(octets) == 32 and octets[0] & 0x40 and octets[28] >> 4 == 0 for octets in headers)
+            and len({octets[28:32] for octets in headers}) == 1
+            and all(headers.count(octets) >= 2 for octets in headers),
         )
     report = dict(
         capture=str(args.capture),

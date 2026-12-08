@@ -471,6 +471,7 @@ func profileRights(user User) []profileRight {
 		mcptt(groupCall.EmergencyCancel, "allow-cancel-group-emergency")
 		mcptt(groupCall.Imminent, "allow-imminent-peril-call")
 		mcptt(groupCall.ImminentCancel, "allow-cancel-imminent-peril")
+		mcptt(groupCall.NonAcknowledgedUsers, "allow-to-receive-non-acknowledged-users-information")
 	}
 	// One element each for group and private emergency alerts (TS 24.379 clauses 6.3.3.1.13.1 and 6.3.3.1.13.3).
 	alert, alertCancel := user.alertRights()

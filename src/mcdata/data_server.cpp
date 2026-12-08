@@ -229,6 +229,10 @@ void DataServer::status_procedures() {
                                         {"remaining", process.remaining}};
   status_["adhoc_groups"] = Json::object();
   for (const auto &[id, group] : adhoc_groups_) status_["adhoc_groups"][id] = group.members;
+  // The preconfigured group of each end-to-end protected ad hoc group (TS 24.282 clause 24.4.2.2 step 14).
+  status_["adhoc_security_groups"] = Json::object();
+  for (const auto &[id, group] : adhoc_groups_)
+    if (!group.security_group.empty()) status_["adhoc_security_groups"][id] = group.security_group;
 }
 
 //------------------------------------------------------------------------------
