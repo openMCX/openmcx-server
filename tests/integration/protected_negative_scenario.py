@@ -10,7 +10,8 @@ packets: an SRTP media packet towards client-b and an SRTCP floor control packet
 and once tampered (a later sequence number or SRTCP index with one ciphertext bit flipped). Each must be rejected by the
 receiver's SRTP or SRTCP replay and authentication checks (TS 33.180 clause 7.5.2 for media, clause 9.4.7 for floor
 control signalling, both with the replay list of RFC 3711 section 3.3.2), counted in media_rejected_packets or
-floor_rejected_packets, while the valid speech continues.
+floor_rejected_packets (a media replay that a reordering client drops as a copy: in rtp_duplicates_dropped), while the
+valid speech continues.
 
 Requires image counters floor_rejected_packets/media_rejected_packets. Sends the packets with NET_RAW in the server
 namespace. Never accesses production containers or reads/exports cryptographic keys.
@@ -391,7 +392,17 @@ def main():
                         index = (int.from_bytes(payload[-8:-4], 'big') & 0x7FFFFFFF) + 1000
                         payload[-8:-4] = (0x80000000 | index).to_bytes(4, 'big')
                         payload[8] ^= 1
-                before = status(target_role).get(counter, 0)
+                # A client that reorders speech (media.reorder_ms) drops a replayed packet as a copy (RFC 3550) before the
+                # SRTP replay check. A tampered one is no copy: only the authentication check may count it.
+                counters = [counter]
+                if (channel, mode) == ('media', 'replay'):
+                    counters.append('rtp_duplicates_dropped')
+
+                def rejected(role=target_role, names=tuple(counters)):
+                    values = status(role)
+                    return sum(values.get(name, 0) for name in names)
+
+                before = rejected()
                 delivered = status('client-b').get('received_packets', 0)
                 if not status('client-a').get('talking'):
                     raise AssertionError('valid floor ended before negative injection')
@@ -422,14 +433,12 @@ def main():
                     raise AssertionError('raw packet injection incomplete')
                 wait(
                     channel + ' ' + mode + ' rejected',
-                    lambda role=target_role, name=counter, previous=before: status(role).get(name, 0) >= previous + 1,
+                    lambda count=rejected, previous=before: count() >= previous + 1,
                     6,
                 )
                 # The injected packet is the only one rejected: a valid call rejects nothing else meanwhile.
-                if not holds(
-                    lambda role=target_role, name=counter, previous=before: status(role).get(name, 0) == previous + 1, 1
-                ):
-                    raise AssertionError(f'{channel} {mode}: {counter} rose by more than the injected packet')
+                if not holds(lambda count=rejected, previous=before: count() == previous + 1, 1):
+                    raise AssertionError(f'{channel} {mode}: {"/".join(counters)} rose by more than the injected packet')
                 wait(
                     'valid speech continues after ' + channel + ' ' + mode,
                     lambda: (
@@ -449,8 +458,8 @@ def main():
                         source_port=packet['sport'],
                         destination_port=packet['dport'],
                         payload_sha256=hashlib.sha256(payload).hexdigest(),
-                        counter=counter,
-                        rejected_delta=status(target_role).get(counter, 0) - before,
+                        counter='/'.join(counters),
+                        rejected_delta=rejected() - before,
                         subsequent_speech_packets=status('client-b').get('received_packets', 0) - delivered,
                     )
                 )
