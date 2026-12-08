@@ -1907,15 +1907,20 @@ def add_crl_distribution_point(compose, fixture):
         (tls / f'{name}.csr').unlink()
         (tls / f'{name}.key').chmod(0o644)  # read by the check's tools container, as another user
     # TS 33.310 clause 6.1.3a: "Mandatory non-critical Distribution points: CRL distribution point": the CA signs each
-    # of its certificates again with the extension added (openssl x509 -CA keeps the others).
+    # of its certificates again with the extension added, through a request that carries the others (OpenSSL 3.0's
+    # x509 -CA refuses a certificate that is not self-signed).
     extension = point / 'distribution-point.ext'
     extension.write_text(f'crlDistributionPoints=URI:{CRL_DISTRIBUTION_POINT}\n')
     for certificate in sorted(tls.glob('*.crt')):
         if certificate.name == 'ca.crt':
             continue
         signed = certificate.with_suffix('.crt.new')
-        openssl('x509', '-in', certificate, '-CA', tls / 'ca.crt', '-CAkey', tls / 'ca.key', '-days', '30',
-                '-extfile', extension, '-out', signed)
+        request = certificate.with_suffix('.csr')
+        openssl('x509', '-x509toreq', '-copy_extensions', 'copyall', '-in', certificate,
+                '-signkey', certificate.with_suffix('.key'), '-out', request)
+        openssl('x509', '-req', '-copy_extensions', 'copyall', '-in', request, '-CA', tls / 'ca.crt',
+                '-CAkey', tls / 'ca.key', '-days', '30', '-extfile', extension, '-out', signed)
+        request.unlink()
         shutil.copymode(certificate, signed)
         signed.replace(certificate)
     extension.unlink()
