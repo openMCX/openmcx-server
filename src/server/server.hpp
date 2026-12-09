@@ -1836,6 +1836,9 @@ protected:
   void latch_source(Leg &leg, LatchStream stream, const Datagram &datagram);
 
   bool send_to_peer(Leg &leg, LatchStream stream, std::span<const std::uint8_t> bytes);
+  // RFC 8445 section 12: the selected pair's remote address of a stream of a completed pre-established session's ICE.
+  [[nodiscard]] std::optional<std::pair<std::string, std::uint16_t>> pre_session_ice_peer(const std::string &pre_session,
+                                                                                          LatchStream stream) const;
 
   bool media_keepalive(Leg &leg, LatchStream stream, const Datagram &datagram, std::uint8_t payload_type,
                        std::uint32_t sdp_ssrc);

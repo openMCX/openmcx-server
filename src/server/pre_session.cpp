@@ -512,8 +512,13 @@ void McServer::pre_session_send(PreSession &session, const PreEstablishedMessage
     if (const auto leg = legs_.find(session.call_leg); leg != legs_.end()) socket = leg->second->floor.get();
   if (const auto relay = pre_session_relay(session)) socket = relay->floor.get();
   if (socket == nullptr) throw std::runtime_error("pre-established session without its control socket");
+  // RFC 8445 section 12: once the session's ICE completed, to the control channel's selected pair (TS 24.379
+  // clause 4.9; behind a NAT the client's mapped address, which the SDP's default address is not).
+  auto destination = std::pair<std::string, std::uint16_t>{session.remote->floor_address, session.remote->floor_port};
+  if (session.ice && session.ice->state() == IceState::Completed)
+    if (const auto selected = session.ice->selected(IceStream::Control, 1)) destination = *selected;
   try {
-    socket->send(bytes, session.remote->floor_address, session.remote->floor_port);
+    socket->send(bytes, destination.first, destination.second);
   } catch (const std::exception &error) {
     // A send failure is the call's (the state machine's retransmissions and timers decide), not the server's.
     event("pre_session_control_send_failed", {{"user_id", session.user}, {"reason", error.what()}});

@@ -152,6 +152,11 @@ bool McServer::media_keepalive(Leg &leg, LatchStream stream, const Datagram &dat
 bool McServer::send_to_peer(Leg &leg, LatchStream stream, std::span<const std::uint8_t> bytes) {
   auto &socket = stream == LatchStream::control ? leg.floor : stream == LatchStream::video ? leg.video : leg.audio;
   if (!socket || !leg.remote) return false;
+  // RFC 8445 section 12: a call over a pre-established session whose ICE completed sends to the selected pair.
+  if (const auto selected = pre_session_ice_peer(leg.pre_session, stream)) {
+    socket->send(bytes, selected->first, selected->second);
+    return true;
+  }
   const auto [address, port] = sdp_peer(leg, stream);
   const auto peer = leg.latch.destination(stream, address, port);
   if (!peer) {
@@ -160,6 +165,20 @@ bool McServer::send_to_peer(Leg &leg, LatchStream stream, std::span<const std::u
   }
   socket->send(bytes, peer->first, peer->second);
   return true;
+}
+
+//------------------------------------------------------------------------------
+// RFC 8445 sections 8.1.1 and 12 (TS 24.379 clause 4.9): the remote address of the pair ICE selected for a stream of
+// the pre-established session a leg's call is over, once the session's ICE completed (speech: RTP component 1;
+// control: the media plane control channel); nullopt otherwise (no such session, no ICE, not completed, video). With
+// host candidates on both sides it is the SDP's address; behind a NAT, the client's mapped address (peer reflexive).
+std::optional<std::pair<std::string, std::uint16_t>> McServer::pre_session_ice_peer(const std::string &pre_session,
+                                                                                    LatchStream stream) const {
+  if (pre_session.empty() || stream == LatchStream::video) return std::nullopt;
+  const auto found = pre_sessions_.find(pre_session);
+  if (found == pre_sessions_.end() || !found->second->ice || found->second->ice->state() != IceState::Completed)
+    return std::nullopt;
+  return found->second->ice->selected(stream == LatchStream::control ? IceStream::Control : IceStream::Audio, 1);
 }
 
 //------------------------------------------------------------------------------
