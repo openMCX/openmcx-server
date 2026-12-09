@@ -1213,9 +1213,11 @@ void McServer::pre_session_answer(const std::shared_ptr<Leg> &leg, const SipResp
     state(leg->dialog, SipCallState::confirmed, 200);
     return;
   }
-  if (!session->adhoc_call) pre_session_priority_reinvite(*session, response);
   const bool key_reinvite =
       leg->session && leg->session->first_to_answer && response.local_media && !response.local_media->key_mgmt.empty();
+  // RFC 3261 section 14.1: one offer at a time in the session's dialog. The key re-INVITE of a first-to-answer call
+  // goes first; the priority re-INVITE follows its 2xx (below), else the key re-INVITE could not be sent.
+  if (!session->adhoc_call && !key_reinvite) pre_session_priority_reinvite(*session, response);
   if (session_type.empty() && leg->session)
     session_type = leg->session->private_call ? "private" : leg->session->chat ? "chat" : "prearranged";
   // TS 24.380 clause 8.3.3.3: an ambient listening call's Session Type is 'private' (TS 37.579-2 table 6.2.18.3.3-5).
@@ -1233,11 +1235,12 @@ void McServer::pre_session_answer(const std::shared_ptr<Leg> &leg, const SipResp
     offer.key_mgmt = response.local_media->key_mgmt;
     try {
       sip_.reinvite(session->dialog, offer, {},
-                    [this, dialog = session->dialog, id = leg->dialog, connect](const SipResponse &answer) {
+                    [this, dialog = session->dialog, id = leg->dialog, connect, response](const SipResponse &answer) {
                       const auto found = pre_sessions_.find(dialog);
                       if (found == pre_sessions_.end() || found->second->call_leg != id) return;
                       if (answer.status_code / 100 == 2) {
                         pre_session_send(*found->second, found->second->control->connect(connect, monotonic_ms()));
+                        pre_session_priority_reinvite(*found->second, response);
                         return;
                       }
                       pre_session_send(*found->second, found->second->control->disconnect(monotonic_ms(), std::nullopt,
