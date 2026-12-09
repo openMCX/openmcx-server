@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <arpa/inet.h>
+#include <cctype>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +27,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/socket.h>
+#include <vector>
 
 namespace {
 int failures = 0;
@@ -79,7 +81,10 @@ struct Pki {
       X509_EXTENSION_free(ext);
     };
     add(NID_basic_constraints, issuer ? "CA:FALSE" : "critical,CA:TRUE");
-    if (issuer) add(NID_subject_alt_name, "DNS:" + name);
+    // An address names an iPAddress subjectAltName (the host of an MSRP URI, RFC 4975 section 5.4).
+    unsigned char address[16];
+    const bool ip = inet_pton(AF_INET, name.c_str(), address) == 1;
+    if (issuer) add(NID_subject_alt_name, (ip ? "IP:" : "DNS:") + name);
     X509_sign(cert, issuer_key ? issuer_key : key, EVP_sha256());
     return cert;
   }
@@ -682,6 +687,84 @@ int main() {
         "an msrps peer without TLS configuration");
   }
 
+  // MSRP over TLS to an MCData client's MSRP URI, a literal address (TS 24.582 clause 6.1.1.2.1 2)b): the server
+  // connects to the passive client): RFC 4975 section 5.4, the certificate names that address (iPAddress
+  // subjectAltName); section 14.4, a certificate checked by the fingerprint of the peer's SDP, the subjectAltName not.
+  {
+    Pki pki("ue");
+    const auto server = pki.entity("mcdata-server.a.test");
+    const auto by_address = pki.entity("127.0.0.1");
+    const auto by_name = pki.entity("client-a");
+    const auto connect_to = [&](const mcx::msrp::TlsConfig &listener_tls, mcx::msrp::TlsConfig connector_tls,
+                                std::string &trouble, bool listen_first_with_tls = false) {
+      Endpoint passive, active;
+      std::vector<Message> received;
+      std::string listener_trouble; // the connector's reason is the one checked
+      const auto local = passive.listen("127.0.0.1",
+                                        {[&](const Message &message) { received.push_back(message); },
+                                         [&](std::string_view reason) { listener_trouble = reason; }},
+                                        &listener_tls);
+      // The MCData server's endpoint of the hook: listening (with TLS) for the answer, then connecting.
+      if (listen_first_with_tls) active.listen("127.0.0.1", {}, &server);
+      active.connect(local, Uri{"127.0.0.1", random_ident(), "tcp", 0, false},
+                     {{}, [&](std::string_view reason) { trouble = reason; }}, &connector_tls);
+      active.send("application/vnd.3gpp.mcdata-payload", "x");
+      for (int attempt = 0; attempt < 2000 && received.empty() && trouble.empty() && listener_trouble.empty();
+           ++attempt) {
+        active.poll();
+        passive.poll();
+      }
+      if (trouble.empty()) trouble = listener_trouble;
+      return received.size() == 1 && active.secure();
+    };
+    auto expect = server;
+    std::string trouble;
+    expect.expected_name = "127.0.0.1";
+    check(connect_to(by_address, expect, trouble), "a client's certificate naming its URI's address is accepted");
+    trouble.clear();
+    check(!connect_to(by_name, expect, trouble) && trouble.find("TLS handshake failed") != std::string::npos,
+          "a client's certificate without its URI's address is refused");
+    trouble.clear();
+    auto pinned = expect;
+    pinned.expected_fingerprint = certificate_fingerprint(by_name.cert_file);
+    check(pinned.expected_fingerprint.starts_with("sha-256 ") && pinned.expected_fingerprint.size() == 8 + 95,
+          "a SHA-256 fingerprint of 32 hex octets");
+    check(connect_to(by_name, pinned, trouble), "a client's certificate with its SDP fingerprint is accepted");
+    trouble.clear();
+    check(connect_to(by_name, pinned, trouble, true),
+          "an endpoint that listened with TLS connects to the client, checking the client's identity");
+    trouble.clear();
+    auto lowered = pinned;
+    for (auto &c : lowered.expected_fingerprint) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    check(connect_to(by_name, lowered, trouble), "a fingerprint compares case-insensitively");
+    trouble.clear();
+    auto other = expect;
+    other.expected_fingerprint = certificate_fingerprint(by_address.cert_file);
+    check(!connect_to(by_name, other, trouble) && trouble.find("fingerprint") != std::string::npos,
+          "a client's certificate without its SDP fingerprint is refused");
+    trouble.clear();
+    // A fingerprint does not replace the CA: a self-signed certificate of another PKI with the right fingerprint.
+    Pki stranger_pki("stranger");
+    auto stranger = stranger_pki.entity("client-a");
+    stranger.ca_file = server.ca_file;
+    auto stranger_pinned = expect;
+    stranger_pinned.expected_fingerprint = certificate_fingerprint(stranger.cert_file);
+    check(!connect_to(stranger, stranger_pinned, trouble), "a client's certificate from an untrusted CA is refused");
+    // The listening side checks a connector against the fingerprint of the connector's SDP.
+    trouble.clear();
+    auto listener_pinned = by_name;
+    listener_pinned.expected_fingerprint = certificate_fingerprint(by_address.cert_file);
+    auto to_name = server;
+    to_name.expected_name = "client-a";
+    check(!connect_to(listener_pinned, to_name, trouble), "a connector without its SDP fingerprint is refused");
+    trouble.clear();
+    listener_pinned.expected_fingerprint = certificate_fingerprint(server.cert_file);
+    check(connect_to(listener_pinned, to_name, trouble), "a connector with its SDP fingerprint is accepted");
+    check(same_fingerprint("SHA-256 AB:CD", "sha-256 ab:cd") && !same_fingerprint("sha-256 AB:CD", "sha-1 AB:CD") &&
+              !same_fingerprint("sha-256 AB:CD", "sha-256 AB:CE") && !same_fingerprint("", ""),
+          "fingerprint comparison (RFC 8122 section 5)");
+  }
+
   // TS 24.282 clause 9.2.3.2.1 and clause 9.2.3.2.2: the SDP offer and answer of the MCData media plane.
   {
     mcx::MsrpMedia offer;
@@ -711,6 +794,18 @@ int main() {
     check(answered.setup == "passive" && answered.direction == "recvonly" && answered.secure &&
               answered.file_selector == answer.file_selector && answered.file_transfer_id == "vBnG916S",
           "MSRP SDP answer with the file selector and the file transfer ID");
+    // RFC 8122 section 5 (RFC 4975 section 14.4): the certificate fingerprint of a TCP/TLS/MSRP endpoint, written at
+    // the media level, read at either level (the media's own first).
+    answer.fingerprint = "sha-256 AB:CD:EF";
+    const auto fingerprinted = mcx::msrp_sdp(answer, 46);
+    check(fingerprinted.find("a=fingerprint:sha-256 AB:CD:EF\r\n") != std::string::npos &&
+              mcx::parse_msrp_sdp(fingerprinted).fingerprint == "sha-256 AB:CD:EF",
+          "MSRP SDP fingerprint round trip");
+    auto session_level = mcx::msrp_sdp(offer, 47);
+    session_level.insert(session_level.find("m=message"), "a=fingerprint:sha-256 01:02\r\n");
+    check(mcx::parse_msrp_sdp(session_level).fingerprint == "sha-256 01:02", "a session-level MSRP SDP fingerprint");
+    session_level += "a=fingerprint:sha-256 03:04\r\n";
+    check(mcx::parse_msrp_sdp(session_level).fingerprint == "sha-256 03:04", "the media's own fingerprint first");
     // TS 24.282 clause 9.2.3.2.1 step 2: the PCK of a one-to-one offer in a=key-mgmt (RFC 4567).
     mcx::MsrpMedia keyed = offer;
     keyed.key_mgmt = "AQIDBAUG";

@@ -14,6 +14,8 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
 #include <openssl/rand.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -22,8 +24,10 @@
 
 #include <algorithm>
 #include <arpa/inet.h>
+#include <cctype>
 #include <cerrno>
 #include <csignal>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -335,6 +339,71 @@ std::string random_ident() {
 
 namespace {
 //------------------------------------------------------------------------------
+// Helper: whether a URI host is an IPv4 or IPv6 literal (RFC 4975 section 9 "host", RFC 3986 section 3.2.2).
+bool ip_literal(const std::string &host) {
+  unsigned char address[16];
+  return inet_pton(AF_INET, host.c_str(), address) == 1 || inet_pton(AF_INET6, host.c_str(), address) == 1;
+}
+
+//------------------------------------------------------------------------------
+// Helper: RFC 8122 section 5: the fingerprint of a certificate with the named hash function ("sha-256"), upper-case
+// hex octets separated by colons, after the function's name; empty for an unknown function.
+std::string fingerprint_of(X509 *cert, const std::string &function) {
+  std::string name;
+  for (const auto c : function)
+    if (c != '-') name += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  const EVP_MD *digest = EVP_get_digestbyname(name.c_str());
+  unsigned char bytes[EVP_MAX_MD_SIZE];
+  unsigned int length = 0;
+  if (!digest || X509_digest(cert, digest, bytes, &length) != 1) return {};
+  static constexpr char hex[] = "0123456789ABCDEF";
+  std::string out;
+  for (std::string::size_type c = 0; c < function.size(); ++c)
+    out += static_cast<char>(std::tolower(static_cast<unsigned char>(function[c])));
+  out += ' ';
+  for (unsigned int at = 0; at < length; ++at) {
+    if (at) out += ':';
+    out += hex[bytes[at] >> 4];
+    out += hex[bytes[at] & 0x0f];
+  }
+  return out;
+}
+} // namespace
+
+//------------------------------------------------------------------------------
+// RFC 8122 section 5: the SHA-256 fingerprint of this endpoint's own certificate, for its SDP.
+std::string certificate_fingerprint(const std::string &cert_file) {
+  FILE *file = std::fopen(cert_file.c_str(), "r");
+  if (!file) throw std::runtime_error("cannot read the certificate " + cert_file);
+  X509 *cert = PEM_read_X509(file, nullptr, nullptr, nullptr);
+  std::fclose(file);
+  if (!cert) throw std::runtime_error("no certificate in " + cert_file);
+  auto out = fingerprint_of(cert, "sha-256");
+  X509_free(cert);
+  return out;
+}
+
+//------------------------------------------------------------------------------
+// RFC 8122 section 5: hash function names and hex octets compare case-insensitively.
+bool same_fingerprint(std::string_view first, std::string_view second) {
+  const auto split = [](std::string_view value) {
+    while (!value.empty() && value.front() == ' ') value.remove_prefix(1);
+    while (!value.empty() && (value.back() == ' ' || value.back() == '\r')) value.remove_suffix(1);
+    return value;
+  };
+  first = split(first);
+  second = split(second);
+  const auto space = first.find(' ');
+  if (space == std::string_view::npos || first.size() != second.size() || second.find(' ') != space) return false;
+  if (first.size() <= space + 1) return false;
+  for (std::size_t at = 0; at < first.size(); ++at)
+    if (std::tolower(static_cast<unsigned char>(first[at])) != std::tolower(static_cast<unsigned char>(second[at])))
+      return false;
+  return true;
+}
+
+namespace {
+//------------------------------------------------------------------------------
 // Helper: runs an OpenSSL call that may write on the socket with SIGPIPE blocked in this thread, and discards the
 // SIGPIPE it raised. OpenSSL writes with write(), not send(MSG_NOSIGNAL): a peer that has closed its end would
 // otherwise stop the process instead of failing the call with EPIPE. The signal disposition of the process is left
@@ -373,7 +442,7 @@ struct Endpoint::State {
   SSL_CTX *tls = nullptr;
   SSL *session = nullptr;
   bool handshaken = false;
-  std::string expected_name;
+  std::string expected_name, expected_fingerprint;
 
   void configure(const TlsConfig &config) {
     tls = SSL_CTX_new(TLS_method());
@@ -387,6 +456,7 @@ struct Endpoint::State {
       throw std::runtime_error("MSRP TLS configuration failed");
     SSL_CTX_set_verify(tls, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
     expected_name = config.expected_name;
+    expected_fingerprint = config.expected_fingerprint;
   }
 
   void start_tls(bool server) {
@@ -395,11 +465,35 @@ struct Endpoint::State {
     if (server)
       SSL_set_accept_state(session);
     else {
-      if (expected_name.empty()) throw std::runtime_error("MSRP TLS needs the peer's expected name");
-      SSL_set_tlsext_host_name(session, expected_name.c_str());
-      if (SSL_set1_host(session, expected_name.c_str()) != 1) throw std::runtime_error("MSRP TLS host check failed");
+      // RFC 4975 section 14.4: a peer named by the fingerprint of its SDP is checked by that fingerprint (handshake),
+      // the chain still against the trusted CA; otherwise by the host of its MSRP URI (section 5.4).
+      if (expected_fingerprint.empty()) {
+        if (expected_name.empty()) throw std::runtime_error("MSRP TLS needs the peer's expected name");
+        auto *param = SSL_get0_param(session);
+        if (ip_literal(expected_name)) {
+          // RFC 6066 section 3: no literal IP address in the server name indication; the iPAddress subjectAltName.
+          if (X509_VERIFY_PARAM_set1_ip_asc(param, expected_name.c_str()) != 1)
+            throw std::runtime_error("MSRP TLS address check failed");
+        } else {
+          SSL_set_tlsext_host_name(session, expected_name.c_str());
+          if (SSL_set1_host(session, expected_name.c_str()) != 1)
+            throw std::runtime_error("MSRP TLS host check failed");
+        }
+      } else if (!expected_name.empty() && !ip_literal(expected_name)) {
+        SSL_set_tlsext_host_name(session, expected_name.c_str());
+      }
       SSL_set_connect_state(session);
     }
+  }
+
+  // RFC 4975 section 14.4 with RFC 8122 section 5: the peer's certificate has the fingerprint its SDP gave.
+  bool fingerprint_matches() const {
+    if (expected_fingerprint.empty()) return true;
+    X509 *peer_cert = SSL_get0_peer_certificate(session);
+    if (!peer_cert) return false;
+    const auto space = expected_fingerprint.find(' ');
+    if (space == std::string::npos) return false;
+    return same_fingerprint(expected_fingerprint, fingerprint_of(peer_cert, expected_fingerprint.substr(0, space)));
   }
 
   // Drives the handshake; true once it has completed.
@@ -407,6 +501,11 @@ struct Endpoint::State {
     if (!session || handshaken) return true;
     const auto result = without_sigpipe([&] { return SSL_do_handshake(session); });
     if (result == 1) {
+      if (!fingerprint_matches()) {
+        // RFC 4975 section 14.4: "the endpoint MUST tear down the media session immediately".
+        fail("MSRP TLS peer certificate does not match the SDP fingerprint");
+        return false;
+      }
       handshaken = true;
       return true;
     }
@@ -746,6 +845,11 @@ void Endpoint::connect(const Uri &peer, const Uri &local, Callbacks callbacks, c
   state_->callbacks = std::move(callbacks);
   if (peer.secure && !tls) throw std::runtime_error("an msrps peer needs TLS");
   if (peer.secure && !state_->tls) state_->configure(*tls);
+  if (peer.secure) {
+    // An endpoint that listened with TLS (its own certificate) connects instead: this peer's identity.
+    state_->expected_name = tls->expected_name;
+    state_->expected_fingerprint = tls->expected_fingerprint;
+  }
   state_->peer = peer;
   state_->local = local;
   if (state_->listener >= 0) {

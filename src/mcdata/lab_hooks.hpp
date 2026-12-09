@@ -65,6 +65,11 @@ public:
   //                       clause 6.2.7.5, for which TS 24.282 gives the server no procedure) is acted on and receipted;
   //   tdc3 <seconds>      the next release process over the media plane runs TDC3 for that long (13.2.4.4.1);
   //   session-expires <seconds>  the next INVITE to a client carries Session-Expires <seconds> (RFC 4028, >= 90);
+  //   invite-hold <MCData ID>  the user's next media plane INVITE is held with a 180 (Ringing);
+  //   msrp-active <MCData ID>  the user's next media plane INVITE is answered "a=setup:active", this server connecting
+  //       (with TLS for an msrps offer) to the client (TS 24.582 clauses 6.1.1.2.1 2)b), 6.1.2.2.1 2)b), 7.1.2.1 2)b));
+  //   msrp-active-pre <MCData ID>  the same for the user's next pre-established session (TS 24.582 clause 12): this
+  //       server connects to the client's session MSRP URI for each communication over the session;
   //   msrp-send <MCData ID> <success-report|payload-first|quoted-boundary>...  the next SDS SEND to that user over
   //       the media plane asks for a success report (RFC 4975 7.1.2), puts the DATA PAYLOAD body first, quotes the
   //       multipart boundary (TS 24.582 clause 6.4.1).
@@ -109,12 +114,15 @@ public:
     } else if (parsed.verb == "refuse-alert" || parsed.verb == "refuse-extension" || parsed.verb == "release-failed" ||
                parsed.verb == "pre-hold" || parsed.verb == "group-cancel") {
       if (!args.empty()) return refuse(parsed.verb + " takes no argument");
-    } else if (parsed.verb == "invite-hold" || parsed.verb == "msrp-active") {
+    } else if (parsed.verb == "invite-hold" || parsed.verb == "msrp-active" || parsed.verb == "msrp-active-pre") {
       // invite-hold <MCData ID>: the user's next media plane INVITE is held with a 180 (Ringing), never answered, until
       // the client cancels it (TS 24.282 clause 24.2.3.1.1 1): an ad hoc group session still being established).
       // msrp-active <MCData ID>: the user's next media plane INVITE is answered "a=setup:active" and this server
       // connects to the client's MSRP URI and binds the connection (TS 24.582 clauses 6.1.1.2.1 2)b), 6.1.2.2.1 2)b),
-      // 7.1.2.1 2)b): the client as the passive endpoint, RFC 6135).
+      // 7.1.2.1 2)b): the client as the passive endpoint, RFC 6135), over TLS when the client's offer is msrps.
+      // msrp-active-pre <MCData ID>: the user's next pre-established session INVITE (TS 24.282 clause 18.3.2.2) is
+      // answered "a=setup:active", and this server connects to the client's MSRP URI of the session for each MCData
+      // communication over it, that communication's data on the connection (TS 24.582 clauses 12.2 and 6.2).
       if (args.size() != 1) return refuse(parsed.verb + " <MCData ID>");
     } else if (parsed.verb == "release-bye") {
       if (args.empty()) return refuse("release-bye <leg dialog|communication key> [reason...]");

@@ -388,6 +388,10 @@ class DataServer {
     // The Call-ID of the client's REGISTER the session was established under (registration_call_ids_; empty when no
     // third-party REGISTER was received): another registration of the user is not the session's (pre_sessions_end).
     std::string registration;
+    // Lab only (lab_hooks.hpp msrp-active-pre): the session was answered "a=setup:active": this function connects to
+    // the client's MSRP URI of the session (client, its offer) for each communication over it (pre_session_attach).
+    bool active = false;
+    MsrpMedia client;
   };
 
   std::map<std::string, std::shared_ptr<PreSession>> pre_sessions_; // by dialog
@@ -421,6 +425,9 @@ class DataServer {
   std::shared_ptr<PreSession> pre_session_free(const std::string &user_id) const;
   MsrpMedia pre_session_media(const PreSession &pre) const;
   void pre_session_idle(PreSession &pre);
+  // TS 24.582 clause 12: a communication's leg takes the session's MSRP media: the session's listener, or (active) a
+  // new connection to the client.
+  void pre_session_attach(PreSession &pre, const std::shared_ptr<MediaSession> &leg);
   void end_media_leg(const std::string &dialog, const std::vector<SipHeader> &headers = {});
   void pre_session_state(const std::string &dialog, SipCallState state);
   // RFC 6665 section 4.2.2: a NOTIFY of this server failed (481, a timeout, ...: notify_failure_ends_subscription);
@@ -874,7 +881,13 @@ class DataServer {
 
   std::string media_address() const;
 
-  MsrpMedia media_offer(const std::shared_ptr<MediaSession> &session);
+  // client: the client's offer this is the answer to; an msrps offer is answered over TLS, this server's certificate
+  // fingerprint in the answer and the client's checked by the listener (RFC 4975 section 14.4).
+  MsrpMedia media_offer(const std::shared_ptr<MediaSession> &session, const MsrpMedia *client = nullptr);
+  // RFC 4975 section 14 with TS 24.582 clauses 6.1.1.2.1 and 12: this server's TLS for an msrps client (the
+  // configuration's CA, certificate and key), the client checked by its SDP fingerprint or else the host of its MSRP
+  // URI; empty when this server has no certificate (tls.cert_file, tls.key_file).
+  std::optional<msrp::TlsConfig> msrp_tls(const MsrpMedia &client) const;
   void media_connect_if_passive(const std::shared_ptr<MediaSession> &leg, const SipResponse &answer);
 
   SipResponse media_reinvite(const SipMessage &request, const std::shared_ptr<MediaSession> &leg);
@@ -938,7 +951,7 @@ class DataServer {
 
   // media_invite: the originating leg and this server's SDP answer, kept in media_.
   std::shared_ptr<MediaSession> media_invite_leg(const SipMessage &request, const User &user, const MediaInvite &invite,
-                                                 const std::string &level, MsrpMedia &answer);
+                                                 const std::string &level, const MsrpMedia &offer, MsrpMedia &answer);
 
   // media_invite: the queued invitation of every recipient of a session or file transfer.
   void media_invite_recipients(const User &user, const MediaInvite &invite, const MediaSession &leg,

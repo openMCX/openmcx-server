@@ -802,6 +802,9 @@ struct MsrpMedia {
   std::uint16_t port = 0;
   std::vector<std::string> accept_types;
   bool secure = false; // "TCP/TLS/MSRP"
+  // RFC 8122 section 5 (RFC 4975 section 14.4): "a=fingerprint", the certificate of a "TCP/TLS/MSRP" endpoint
+  // ("sha-256 AB:CD:..."), at the session or the media level.
+  std::string fingerprint;
   // RFC 5547 attributes of a file transfer (TS 24.282 clause 10.2.5.2.1 step 1g).
   std::string file_selector, file_date, file_description;
   // RFC 5547 clause 8.2.1: the offerer's "a=file-transfer-id" (the answer repeats it, clause 8.2.2).
