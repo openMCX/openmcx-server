@@ -110,6 +110,13 @@ std::pair<const std::string &, std::uint16_t> McServer::sdp_peer(const Leg &leg,
 LatchVerdict McServer::latch_check(const Leg &leg, LatchStream stream, const Datagram &datagram,
                                    bool needs_control) const {
   if (!leg.remote) return LatchVerdict::refused;
+  // RFC 8445 section 12: a leg over a pre-established session whose ICE completed takes the packets of the selected
+  // pair (behind a NAT the client's mapped address, which is not the SDP's), as it sends to it (send_to_peer).
+  if (const auto selected = pre_session_ice_peer(leg.pre_session, stream)) {
+    std::array<char, INET_ADDRSTRLEN> host{};
+    inet_ntop(AF_INET, &datagram.source.sin_addr, host.data(), host.size());
+    if (selected->first == host.data() && selected->second == ntohs(datagram.source.sin_port)) return LatchVerdict::peer;
+  }
   const auto [address, port] = sdp_peer(leg, stream);
   return leg.latch.check(stream, datagram.source, address, port, needs_control);
 }
