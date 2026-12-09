@@ -447,6 +447,11 @@ struct Endpoint::State {
 
   // TS 24.582 clause 12 (keep_listening): a persistent listener outlives its connections.
   bool persistent = false;
+  // expect_peer(): the peer's MSRP URI of the SDP; whether the current connection's first request matched it; the
+  // connections refused for not matching.
+  std::optional<Uri> expected;
+  bool bound = false;
+  std::size_t refused = 0;
 
   // Helper: the connection alone ends; the listener waits for the next one, whose binding SEND names the peer again
   // (RFC 6135). What was buffered for the ended connection goes with it.
@@ -465,6 +470,7 @@ struct Endpoint::State {
     outstanding.clear();
     binding.clear();
     waiting.clear();
+    bound = false;
   }
 
   void fail(const std::string &reason) {
@@ -578,6 +584,9 @@ struct Endpoint::State {
   void read() {
     char buffer[8192];
     if (session && !handshake()) return;
+    // The end of the connection is reported after what arrived before it is handled (a response, such as the 481 of a
+    // refused binding, followed by the close).
+    std::string ended;
     while (connection >= 0 && session) {
       // A read may write too (TLS 1.3 key update, alerts).
       const auto received = without_sigpipe([&] { return SSL_read(session, buffer, sizeof(buffer)); });
@@ -591,20 +600,20 @@ struct Endpoint::State {
       }
       const auto error = SSL_get_error(session, received);
       if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) break;
-      fail(error == SSL_ERROR_ZERO_RETURN ? "MSRP connection closed by the peer"
-                                          : "MSRP TLS connection lost while reading");
-      return;
+      ended = error == SSL_ERROR_ZERO_RETURN ? "MSRP connection closed by the peer"
+                                             : "MSRP TLS connection lost while reading";
+      break;
     }
     while (connection >= 0 && !session) {
       const auto received = ::recv(connection, buffer, sizeof(buffer), 0);
       if (received == 0) {
-        fail("MSRP connection closed by the peer");
-        return;
+        ended = "MSRP connection closed by the peer";
+        break;
       }
       if (received < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-        fail("MSRP connection lost while reading");
-        return;
+        ended = "MSRP connection lost while reading";
+        break;
       }
       incoming.append(buffer, static_cast<std::size_t>(received));
       if (incoming.size() > max_message) {
@@ -612,6 +621,13 @@ struct Endpoint::State {
         return;
       }
     }
+    const auto before = connection;
+    consume();
+    if (!ended.empty() && connection >= 0 && connection == before) fail(ended);
+  }
+
+  // RFC 4975 section 9: the complete messages received, handled in order.
+  void consume() {
     while (!incoming.empty()) {
       Message message;
       std::size_t used = 0;
@@ -661,6 +677,21 @@ struct Endpoint::State {
           callbacks.sent();
         }
         continue;
+      }
+      // RFC 4975 sections 5.4 and 7.3, RFC 6135 section 4 (expect_peer): the first request on an accepted connection
+      // binds it when it is a SEND for this session from the peer of the SDP; otherwise 481 and the connection closed.
+      if (expected && !bound) {
+        const bool matches = message.method == "SEND" && !message.to_path.empty() && !message.from_path.empty() &&
+                             message.to_path.front().session == local.session &&
+                             message.from_path.front().session == expected->session;
+        if (!matches) {
+          if (message.method == "SEND") respond(message, 481, "Session Does Not Exist");
+          flush();
+          ++refused;
+          drop_connection();
+          return;
+        }
+        bound = true;
       }
       // A listening endpoint learns the peer from the path of the first request,
       // which for an active peer is the empty SEND that binds the connection.
@@ -836,6 +867,24 @@ void Endpoint::keep_listening() { state_->persistent = true; }
 //------------------------------------------------------------------------------
 // Helper: the callbacks of the communication now using the endpoint.
 void Endpoint::set_callbacks(Callbacks callbacks) { state_->callbacks = std::move(callbacks); }
+
+//------------------------------------------------------------------------------
+// RFC 4975 sections 5.4 and 7.3, RFC 6135 section 4: the peer (from the SDP) whose first SEND binds an accepted
+// connection (State::read checks it).
+void Endpoint::expect_peer(const Uri &peer) { state_->expected = peer; }
+
+//------------------------------------------------------------------------------
+// Helper: the accepted connections refused because their first request did not match (expect_peer).
+std::size_t Endpoint::refused_connections() const { return state_->refused; }
+
+//------------------------------------------------------------------------------
+// TS 24.582 clause 12.1: the connection ends; a listener stays for the next one.
+void Endpoint::disconnect() {
+  if (state_->listener >= 0)
+    state_->drop_connection();
+  else
+    state_->shutdown();
+}
 
 //------------------------------------------------------------------------------
 // Helper: whether a message can be sent: the connection is up (and its TLS handshake complete) and the peer is known.

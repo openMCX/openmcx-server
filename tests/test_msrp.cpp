@@ -315,6 +315,58 @@ int main() {
           "each connection's message reaches the callbacks then in place");
   }
 
+  // RFC 4975 sections 5.4 and 7.3 with RFC 6135 section 4 (TS 24.582 clause 6.1.1.2.1 2.b): a passive endpoint that
+  // knows its peer from the SDP binds a connection only by a SEND from that peer to its own session: a connector from
+  // another session gets 481 and its connection closed, one to another session of this host too; the listener then
+  // takes the peer's connection, whose messages arrive. disconnect() then ends that connection alone.
+  {
+    Endpoint passive;
+    std::vector<Message> received;
+    const auto local = passive.listen("127.0.0.1", {[&](const Message &message) { received.push_back(message); }, {}});
+    const auto expected = Uri{"127.0.0.1", random_ident(), "tcp", 0, false};
+    passive.expect_peer(expected);
+    const auto refused_by = [&](const Uri &to, const Uri &from) {
+      Endpoint stranger;
+      std::string trouble;
+      stranger.connect(to, from, {{}, [&](std::string_view reason) { trouble = reason; }});
+      for (int attempt = 0; attempt < 400 && trouble.empty(); ++attempt) {
+        stranger.poll();
+        passive.poll();
+      }
+      return trouble;
+    };
+    const auto other_peer = refused_by(local, Uri{"127.0.0.1", random_ident(), "tcp", 0, false});
+    check(other_peer.find("481") != std::string::npos && passive.refused_connections() == 1 && !passive.connected(),
+          "a binding SEND from another session than the SDP's peer is answered 481 and its connection closed");
+    auto other_session = local;
+    other_session.session = random_ident();
+    const auto wrong_to = refused_by(other_session, expected);
+    check(wrong_to.find("481") != std::string::npos && passive.refused_connections() == 2,
+          "a binding SEND whose To-Path names another session is answered 481");
+    Endpoint peer;
+    std::string trouble;
+    peer.connect(local, expected, {{}, [&](std::string_view reason) { trouble = reason; }});
+    peer.send("application/vnd.3gpp.mcdata-payload", "hello");
+    for (int attempt = 0; attempt < 400 && received.empty() && trouble.empty(); ++attempt) {
+      peer.poll();
+      passive.poll();
+    }
+    check(trouble.empty() && received.size() == 1 && received.front().body == "hello" && passive.connected() &&
+              passive.refused_connections() == 2,
+          "the SDP's peer binds the connection and its message arrives");
+    passive.disconnect();
+    check(!passive.connected(), "disconnect() ends the connection");
+    received.clear();
+    Endpoint again;
+    again.connect(local, expected, {});
+    again.send("application/vnd.3gpp.mcdata-payload", "again");
+    for (int attempt = 0; attempt < 400 && received.empty(); ++attempt) {
+      again.poll();
+      passive.poll();
+    }
+    check(received.size() == 1 && received.front().body == "again", "after disconnect() the listener takes the next");
+  }
+
   // RFC 4975 section 7.1.1 with TS 24.582 clauses 6.1.1.2.1 5. and 7.1.2.1 4.: a non-200 response to a SEND the
   // endpoint issued fails that message: the `refused` callback gets its status and comment, `sent` does not follow
   // for it; a later accepted SEND completes the transfer.

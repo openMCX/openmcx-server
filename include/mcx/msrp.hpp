@@ -130,6 +130,17 @@ public:
   void keep_listening();
   // Replaces the callbacks given to listen() or connect(): the communication now using the endpoint.
   void set_callbacks(Callbacks callbacks);
+  // RFC 4975 sections 5.4 and 7.3 with RFC 6135 section 4 (TS 24.582 clauses 6.1.1.2.1 2.b, 6.1.1.3.1 2., 6.1.2.2.1
+  // 2.b, 7.1.2.1 2)b)): a listening endpoint whose peer is known from the SDP (its "a=path") takes a connection only
+  // when the first request on it is a SEND whose To-Path names this endpoint's session and whose From-Path names the
+  // peer's session (session matching by session-id); another first request is answered 481 (unless Failure-Report
+  // "no") and its connection closed, the listener waiting for the next one (refused_connections() counts them).
+  // Without it, the peer is learnt from the first request's From-Path.
+  void expect_peer(const Uri &peer);
+  std::size_t refused_connections() const;
+  // The connection alone ends; the listener, if there is one, waits for the next connection (TS 24.582 clause 12.1:
+  // the communication over a pre-established session ends, the session stays).
+  void disconnect();
   bool connected() const; // ready to send: connected, TLS handshake done, peer known
   bool secure() const;    // the connection runs over TLS and its handshake completed
   std::uint16_t port() const;
