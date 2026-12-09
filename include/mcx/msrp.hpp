@@ -149,8 +149,9 @@ public:
   // when the first request on it is a SEND whose To-Path names this endpoint's session and whose From-Path names the
   // peer's session (session matching by session-id); another first request is answered 481 (unless Failure-Report
   // "no") and its connection closed, the listener waiting for the next one (refused_connections() counts them).
-  // Without it, the peer is learnt from the first request's From-Path.
-  void expect_peer(const Uri &peer);
+  // Without it, the peer is learnt from the first request's From-Path. fingerprint: the "a=fingerprint" of the peer's
+  // SDP (RFC 4975 section 14.4, RFC 8122 section 5), which the certificate of an msrps connector must then have.
+  void expect_peer(const Uri &peer, const std::string &fingerprint = {});
   std::size_t refused_connections() const;
   // The connection alone ends; the listener, if there is one, waits for the next connection (TS 24.582 clause 12.1:
   // the communication over a pre-established session ends, the session stays).

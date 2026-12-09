@@ -975,7 +975,10 @@ void Endpoint::set_callbacks(Callbacks callbacks) { state_->callbacks = std::mov
 //------------------------------------------------------------------------------
 // RFC 4975 sections 5.4 and 7.3, RFC 6135 section 4: the peer (from the SDP) whose first SEND binds an accepted
 // connection (State::read checks it).
-void Endpoint::expect_peer(const Uri &peer) { state_->expected = peer; }
+void Endpoint::expect_peer(const Uri &peer, const std::string &fingerprint) {
+  state_->expected = peer;
+  if (!fingerprint.empty()) state_->expected_fingerprint = fingerprint;
+}
 
 //------------------------------------------------------------------------------
 // Helper: the accepted connections refused because their first request did not match (expect_peer).

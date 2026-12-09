@@ -679,6 +679,33 @@ int main() {
       check(received.empty() && refused.find("TLS handshake failed") != std::string::npos,
             "a connector with an untrusted certificate is refused");
     }
+    {
+      // RFC 4975 section 14.4: a listener told the connector's SDP fingerprint (expect_peer) takes only the connector
+      // whose certificate has it, then binds by the paths as without TLS.
+      const auto run_with = [&](const std::string &fingerprint) {
+        Endpoint passive, active;
+        std::vector<Message> received;
+        std::string passive_trouble;
+        const auto local = passive.listen("127.0.0.1",
+                                          {[&](const Message &message) { received.push_back(message); },
+                                           [&](std::string_view reason) { passive_trouble = reason; }},
+                                          &server);
+        const auto peer = Uri{"127.0.0.1", random_ident(), "tcp", 0, false};
+        passive.expect_peer(peer, fingerprint);
+        active.connect(local, peer, {}, &client);
+        active.send("application/vnd.3gpp.mcdata-payload", "pinned");
+        for (int attempt = 0; attempt < 2000 && received.empty() && passive_trouble.empty(); ++attempt) {
+          active.poll();
+          passive.poll();
+        }
+        return std::make_pair(received.size(), passive_trouble);
+      };
+      const auto right = run_with(certificate_fingerprint(client.cert_file));
+      check(right.first == 1 && right.second.empty(), "the connector with the SDP fingerprint is bound");
+      const auto wrong = run_with(certificate_fingerprint(server.cert_file));
+      check(wrong.first == 0 && wrong.second.find("fingerprint") != std::string::npos,
+            "a connector whose certificate does not have the SDP fingerprint is refused");
+    }
     rejects(
         [&] {
           Endpoint active;
