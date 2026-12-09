@@ -449,8 +449,7 @@ std::string DataServer::media_deliver(const std::string &originator, const std::
   const auto pre = !file && !adhoc ? pre_session_free(target) : nullptr;
   MsrpMedia offer;
   if (pre) {
-    leg->endpoint = pre->endpoint;
-    leg->endpoint->set_callbacks(media_callbacks(leg));
+    pre_session_attach(*pre, leg);
     offer = pre->local;
   } else {
     // TS 24.282 clauses 9.2.3.4.1, 9.2.4.4.1 and 10.2.5.4.1: the offer to a recipient is "a=setup:actpass"; this

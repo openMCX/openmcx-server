@@ -170,4 +170,37 @@ inline ReinviteKind reinvite_kind(bool has_info_body) {
   return has_info_body ? ReinviteKind::priority : ReinviteKind::refresh;
 }
 
+//------------------------------------------------------------------------------
+// RFC 4145 section 4.1, RFC 6135 section 4 and RFC 4975 section 14 with TS 24.582 clauses 6.1.1.2.1 2), 6.1.2.2.1 2),
+// 7.1.2.1 2) and 12: this function's MSRP end in its answer to a client's offer (an on-demand media-plane INVITE, or
+// the INVITE of a pre-established session). An offer that would listen ("passive") is refused, both sides would; so is
+// an msrps offer ("TCP/TLS/MSRP") when this function has no certificate. This function connects ("active") only when
+// it wants to (the lab hooks msrp-active and msrp-active-pre) and the offer listens too ("actpass" on a real port: an
+// "actpass" offer on port 9, RFC 6544 section 4.5, cannot be connected to); otherwise it listens ("passive"). The
+// connection runs over TLS exactly when the offer asked for it: the answer keeps the offer's transport (RFC 3264
+// section 6).
+struct MsrpAnswerPlan {
+  bool refused = false;
+  std::string reason; // why it is refused
+  std::string setup;  // "passive" or "active"
+  bool tls = false;
+};
+
+inline MsrpAnswerPlan msrp_answer_plan(std::string_view offer_setup, std::uint16_t offer_port, bool offer_secure,
+                                       bool tls_available, bool wants_to_connect) {
+  MsrpAnswerPlan plan;
+  if (offer_setup == "passive") {
+    plan.refused = true;
+    plan.reason = "an offer that listens: both sides would";
+  } else if (offer_secure && !tls_available) {
+    plan.refused = true;
+    plan.reason = "an msrps offer and no TLS certificate for the media plane";
+  }
+  if (plan.refused) return plan;
+  plan.tls = offer_secure;
+  plan.setup =
+      wants_to_connect && offer_setup == "actpass" && offer_port != 0 && offer_port != 9 ? "active" : "passive";
+  return plan;
+}
+
 } // namespace mcx

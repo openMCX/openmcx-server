@@ -245,8 +245,7 @@ SipResponse DataServer::pre_session_adhoc(const SipMessage &request, const User 
     return refused;
   }
   // TS 24.582 clause 12: the communication uses the session's MSRP media; the listener media_invite opened goes.
-  leg->endpoint = pre->endpoint;
-  leg->endpoint->set_callbacks(media_callbacks(leg));
+  pre_session_attach(*pre, leg);
   leg->sdp = pre->sdp;
   pre->identity = answer.contact_uri.empty() ? session_identity(leg->key) : answer.contact_uri;
   adhoc_session_groups_[leg->key] = leg->group;

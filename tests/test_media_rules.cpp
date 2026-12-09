@@ -148,7 +148,31 @@ static void Rfc_4028_RefreshReinviteIsNotAPriorityChange() {
   assert(reinvite_kind(true) == ReinviteKind::priority);
 }
 
+//------------------------------------------------------------------------------
+// RFC 4145 section 4.1 with TS 24.582 clauses 6.1.1.2.1 2)b) and 12: this function connects (the lab hooks msrp-active,
+// msrp-active-pre) only to an offer that listens; over TLS exactly when the offer is msrps, which needs a certificate.
+static void Rfc_4145_AnswerSetupAndTransport() {
+  auto plan = msrp_answer_plan("actpass", 40000, false, false, false);
+  assert(!plan.refused && plan.setup == "passive" && !plan.tls);
+  plan = msrp_answer_plan("actpass", 40000, false, false, true);
+  assert(!plan.refused && plan.setup == "active" && !plan.tls);
+  plan = msrp_answer_plan("actpass", 40000, true, true, true);
+  assert(!plan.refused && plan.setup == "active" && plan.tls);
+  plan = msrp_answer_plan("actpass", 40000, true, true, false);
+  assert(!plan.refused && plan.setup == "passive" && plan.tls);
+  // an offerer that only connects is listened for, the hook notwithstanding
+  plan = msrp_answer_plan("active", 9, false, false, true);
+  assert(!plan.refused && plan.setup == "passive");
+  plan = msrp_answer_plan("actpass", 9, false, false, true); // RFC 6544 section 4.5: port 9, nothing listening
+  assert(!plan.refused && plan.setup == "passive");
+  plan = msrp_answer_plan("passive", 40000, false, true, false);
+  assert(plan.refused);
+  plan = msrp_answer_plan("actpass", 40000, true, false, false); // msrps without a certificate
+  assert(plan.refused && plan.reason.find("TLS") != std::string::npos);
+}
+
 int main() {
+  Rfc_4145_AnswerSetupAndTransport();
   Clause_21_3_1_MediaPlaneFileCopy();
   Rfc_4028_RefreshReinviteIsNotAPriorityChange();
   Clause_6_3_7_1_1_GroupUpgradeRelaysTheAlert();
