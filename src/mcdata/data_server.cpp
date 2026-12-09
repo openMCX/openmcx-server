@@ -119,6 +119,12 @@ void DataServer::save_status() {
       if (const auto *held = other_affiliation_subscriptions_.find(dialog))
         status_["affiliation_subscriptions"].push_back(
             {{"served", held->served}, {"subscriber", held->subscriber}, {"expires", held->expires}});
+  // TS 24.282 clause 8.3.2.10: those forwarded to the server of the target.
+  status_["affiliation_subscription_relays"] = Json::array();
+  for (const auto &[dialog, relay] : subscription_relays_)
+    if (dialog == relay->downstream_dialog)
+      status_["affiliation_subscription_relays"].push_back(
+          {{"target", relay->target}, {"subscriber", relay->originator}, {"server", relay->peer}});
   status_["counters"] = counters_.json();
   Json subscriptions = Json::object();
   for (const auto &[group, sub] : group_subscriptions_) subscriptions[group] = sub.active;
@@ -203,6 +209,12 @@ void DataServer::status_communications() {
 // processes (TS 24.282 clause 13.2.6) and the ad hoc groups.
 void DataServer::status_procedures() {
   status_["functional_aliases"] = functional_aliases_.activations();
+  // A participating function (TS 24.282 clause 22.2.2.2.2): its served users' functional alias information entries.
+  if (aliases_owned_elsewhere()) {
+    status_["served_functional_aliases"] = Json::object();
+    for (const auto &[id, entries] : served_aliases_)
+      for (const auto &[alias, entry] : entries) status_["served_functional_aliases"][id][alias] = entry.status;
+  }
   status_["emergency_alerts"] = Json::object();
   for (const auto &[group, alerts] : emergency_alerts_)
     for (const auto &[originator, alert] : alerts) status_["emergency_alerts"][group].push_back(originator);

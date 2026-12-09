@@ -217,6 +217,9 @@ bool McServer::peer_request(const SipMessage &message, const std::string &peer, 
   // TS 24.379 clauses 10.1.1.5.2.2 and 10.1.1.5.2.3: the controlling function of a temporary group invites this
   // function as the non-controlling function of a constituent group.
   if (non_controlling_request(message, peer, response)) return true;
+  // TS 24.379 clauses 10.1.1.5.5 and 10.1.1.4.2 step 14 f): the non-controlling function of a constituent group
+  // passes on a call that one of the group's clients placed on a temporary group controlled here.
+  if (constituent_request(message, peer, response)) return true;
   if (terminating_request(message, peer, response)) return true;
   if (message.method == "PUBLISH" || (message.method == "SUBSCRIBE" && event_name != "conference")) {
     response.status_code = 403;
@@ -1464,6 +1467,8 @@ void McServer::invite_request(const SipMessage &message, User &user, SipResponse
     too_many_affiliations(response, user);
     return;
   }
+  // TS 24.379 clause 10.1.1.5.5: a call on a temporary group placed from a constituent group this server controls.
+  if (!legs_.contains(message.dialog_id) && temporary_origin_request(message, user, info, response)) return;
   if (!legs_.contains(message.dialog_id) && user.peer.empty() && invite_to_controller(message, user, info, response))
     return;
   if (!legs_.contains(message.dialog_id)) release_listened_to(user.id, ambient_reason("initiated-by"));
@@ -1548,6 +1553,9 @@ bool McServer::invite_to_controller(const SipMessage &message, User &user, const
     target = alias->second.remote;
   } else if (info.session_type == "prearranged" || info.session_type == "chat") {
     controller = group_controller(info.request_uri);
+    // TS 24.379 clause 10.1.1.3.1.1 ("If incoming SIP INVITE request contains an <associated-group-id> element"): the
+    // request goes to the non-controlling function of the constituent group (clause 10.1.1.5.5).
+    if (const auto function = constituent_function(info); !function.empty()) controller = function;
   } else
     controller = call_controller();
   if (!controller.empty()) {
@@ -1588,14 +1596,19 @@ void McServer::group_invite(const SipMessage &message, User &user, McpttInfo &in
   // TS 24.379 clause 10.1.1.4.2 (prearranged) and clause 10.1.2.4.1 (chat): the controlling function
   // receives a group call request.
   std::string calling_constituent;
-  if (!regroup_constituent_allowed(user, info, calling_constituent, response)) return;
+  // TS 24.379 clause 10.1.1.4.7: a re-INVITE in the dialog of a participant of a call on a group regroup or temporary
+  // group (an emergency or imminent peril upgrade or cancel) has no constituent group step; the constituent group and
+  // the affiliation were checked with its initial INVITE (a client sends <associated-group-id> only there).
+  const bool regroup_reinvite = legs_.contains(message.dialog_id) && regroups_.contains(info.request_uri);
+  if (!regroup_reinvite && !regroup_constituent_allowed(user, info, calling_constituent, response)) return;
   ImplicitAffiliation implicit;
   if (!user.groups.contains(info.request_uri) && !regroup_affiliated(user, info.request_uri) && user.peer.empty() &&
       chat_request && affiliation_limit_reached(user, info)) {
     too_many_affiliations(response, user);
     return;
   }
-  if (!group_call_affiliated(user, info, chat_request, calling_constituent, implicit, response)) return;
+  if (!regroup_reinvite && !group_call_affiliated(user, info, chat_request, calling_constituent, implicit, response))
+    return;
   if (!session_addressed && message.request_uri != service) {
     response.status_code = 404;
     return;

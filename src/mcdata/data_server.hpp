@@ -142,7 +142,9 @@ class DataServer {
 
   std::vector<BodyPart> encrypt_xml(const std::optional<xmlsec::Key> &key, std::vector<BodyPart> parts);
 
-  std::vector<BodyPart> decrypt_xml(const std::optional<xmlsec::Key> &key, std::vector<BodyPart> parts);
+  // from: the client the parts come from, whose replaced CSK still opens content that names it (receiving_csk).
+  std::vector<BodyPart> decrypt_xml(const std::optional<xmlsec::Key> &key, std::vector<BodyPart> parts,
+                                    const User *from = nullptr);
 
   // TS 24.282 clause 6.5.3 with TS 33.180 clause 9.3.5: integrity protection of the XML MIME bodies with clients, each
   // body signed under the client's CSK in an application/vnd.3gpp.mcptt-signed+xml body (TS 24.379 annex F.6).
@@ -180,7 +182,7 @@ class DataServer {
 
   std::vector<BodyPart> seal_for(const std::string &sip, std::vector<BodyPart> parts);
 
-  std::vector<BodyPart> open_from(const keying::KeyMessage &key, std::vector<BodyPart> parts);
+  std::vector<BodyPart> open_from(const User &user, std::vector<BodyPart> parts);
 
   static void require_key_in_use(const keying::KeyMessage &csk);
 
@@ -231,6 +233,25 @@ class DataServer {
   // each user was last offered for take-over (TS 24.282 clause 3.1).
   std::map<std::string, std::string> alias_subscriptions_;
   std::map<std::string, std::set<std::string>> alias_takeover_possible_;
+  // Separate participating and controlling functions. At the server serving the users (TS 24.282 clause 22.2.2.2.2):
+  // each served MCData ID's functional alias information entries (alias -> entry), and the subscriptions to a served
+  // user's status for one alias at the server owning it (clause 22.2.2.2.7), by dialog.
+  std::map<std::string, std::map<std::string, ServedAliasEntry>> served_aliases_;
+
+  struct AliasUpstream {
+    std::string user, alias;
+  };
+
+  std::map<std::string, AliasUpstream> alias_upstream_;
+
+  // At the server owning the aliases (TS 24.282 clause 22.2.2.3.4): the serving servers' subscriptions to one user's
+  // status for one alias, by dialog; `ended`: its final NOTIFY is due.
+  struct PeerAliasSubscription {
+    std::string alias, user;
+    bool ended = false;
+  };
+
+  std::map<std::string, PeerAliasSubscription> peer_alias_subscriptions_;
 
   //------------------------------------------------------------------------------
   // Outstanding MCData emergency alerts (TS 24.282 clause 16.2.3.1 step 4b iii A): group -> originator ->
@@ -527,14 +548,13 @@ class DataServer {
 
   std::optional<Json> alias_definition(const std::string &alias);
 
-  bool alias_active(const std::string &alias, const std::string &id) const {
-    return functional_aliases_.active(alias, id);
-  }
+  // Whether the user has activated the alias: at the server owning it, its activation; at a participating server,
+  // the served user's entry the owning server confirmed (TS 24.282 clause 22.2.2.2.7 step 1).
+  [[nodiscard]] bool alias_active(const std::string &alias, const std::string &id) const;
 
-  // TS 24.282 clause 22.2.2.2.8: the MCData IDs that have activated an alias, other than the sender.
-  std::vector<std::string> alias_users(const std::string &alias, const std::string &sender) const {
-    return functional_aliases_.users(alias, sender);
-  }
+  // TS 24.282 clause 22.2.2.2.8: the MCData IDs that have activated an alias, other than the sender; at a
+  // participating server, those of its own users (the server owning the alias resolves the communications to it).
+  [[nodiscard]] std::vector<std::string> alias_users(const std::string &alias, const std::string &sender) const;
 
   // TS 24.282 clause 22.2.2.3.6: the functional aliases of a user who logs off or whose authorisation expires are
   // deactivated.
@@ -547,6 +567,26 @@ class DataServer {
   void notify_alias_status(const std::string &id, const std::string &publish_id);
 
   void notify_alias_dialog(const std::string &dialog, const std::string &publish_id, bool ended);
+
+  // Separate participating and controlling functions (TS 24.282 clauses 22.2.2.2.6, 22.2.2.2.7 and 22.2.2.3.3 to
+  // 22.2.2.3.5): the server serving the user passes each status change on to the server owning the alias (the
+  // controlling function, mcdata.controller) and follows its outcome; the owning server decides and notifies.
+  [[nodiscard]] bool aliases_owned_elsewhere() const { return participating_only(); }
+
+  SipResponse served_alias_publish(const FunctionalAliasRequest &request, const User &user, bool deactivate);
+  void send_alias_onward(const std::string &id, const std::string &alias, bool activation);
+  void onward_alias_answered(const std::string &id, const std::string &alias, bool activation, const std::string &pid,
+                             int code);
+  bool alias_takeover_offered(const std::string &id, const std::string &alias);
+  void subscribe_alias_owner(const std::string &id, const std::string &alias);
+  void unsubscribe_alias_owner(const std::string &id, const std::string &alias);
+  SipResponse owner_alias_notify(const SipMessage &request);
+  void deactivate_served_aliases(const std::string &id);
+  SipResponse owned_alias_publish(const SipMessage &request, const std::string &peer);
+  SipResponse owned_alias_subscribe(const SipMessage &request, const std::string &peer);
+  void notify_peer_alias(const std::string &dialog, const std::string &publish_id = {});
+  void notify_alias_owners(const std::set<std::string> &users, const std::set<std::string> &aliases,
+                           const std::string &publisher, const std::string &publish_id);
 
   // ---- Users (data_server.hpp) ----
   // The service authorised user with the MCData ID (while its authorisation lasts), or nullptr.
@@ -630,26 +670,75 @@ class DataServer {
   // ServedUser::subscription); each lasts at most affiliation_subscription_max_s.
   AffiliationSubscriptions other_affiliation_subscriptions_;
   std::uint64_t affiliation_next_check_ = 0;
+  // Those of them another MCData server made for a user it serves (clause 8.3.2.4 at the terminating participating
+  // function, the originating MCData ID in <mcdata-calling-user-id>): their NOTIFY requests go to that server,
+  // protected as any body to it, not to a client under its CSK.
+  std::set<std::string> peer_affiliation_dialogs_;
+
+  // TS 24.282 clause 8.3.2.10: a subscription to the affiliation status of a user served elsewhere, forwarded: the
+  // dialog it came in (from the subscriber's client, `client` its public user identity, or from another server) and
+  // the dialog with the server it went to, by either; the NOTIFY requests received before the SUBSCRIBE is answered.
+  struct SubscriptionRelay {
+    struct Held {
+      std::string state, transaction;
+      std::vector<BodyPart> parts;
+    };
+
+    std::string downstream_dialog, upstream_dialog, peer, originator, target, client;
+    bool accepted = false;
+    std::vector<Held> pending;
+  };
+
+  std::map<std::string, std::shared_ptr<SubscriptionRelay>> subscription_relays_;
+
   // TS 24.484 tables 10.3.2.7-5 and 10.3.2.7-6: the user's MCData rights ({} without a profile).
   Json mcdata_rights(const std::string &id);
-  // TS 24.282 clause 8.3.2.4 for another MCData ID than the subscriber's, and clause 8.3.2.10 (no other server).
-  SipResponse other_affiliation_subscribe(const SipMessage &request, const User &subscriber, const std::string &served);
+  // TS 24.282 clauses 8.3.2.9 and 8.3.2.10 (their NOTE 4): where a request about the target's affiliation goes.
+  AffiliationRoute affiliation_route_of(const std::string &target, const std::string &from_peer);
+  // TS 24.282 clause 8.3.2.4 for another MCData ID than the subscriber's (`from_peer`: forwarded by that server), and
+  // clause 8.3.2.10.
+  SipResponse other_affiliation_subscribe(const SipMessage &request, const std::string &subscriber,
+                                          const std::string &served, const std::string &from_peer);
+  SipResponse peer_affiliation_subscribe(const SipMessage &request, const std::string &peer);
   // RFC 6665 section 4.2.1.2: a SUBSCRIBE in the dialog of such a subscription; false for any other dialog.
   bool other_affiliation_resubscribe(const SipMessage &request, SipResponse &response);
+  // Clause 8.3.2.10: the SUBSCRIBE forwarded, and the requests in the two dialogs of a forwarded subscription.
+  SipResponse relay_affiliation_subscribe(const SipMessage &request, const std::string &originator,
+                                          const std::string &target, const std::string &peer, std::uint64_t expires,
+                                          const std::string &client);
+  SipResponse relayed_affiliation_notify(const SipMessage &request, const std::shared_ptr<SubscriptionRelay> &relay);
+  SipResponse relayed_affiliation_resubscribe(const SipMessage &request,
+                                              const std::shared_ptr<SubscriptionRelay> &relay);
+  void forward_affiliation_notify(const std::shared_ptr<SubscriptionRelay> &relay,
+                                  const SubscriptionRelay::Held &held);
+  void end_subscription_relay(const std::shared_ptr<SubscriptionRelay> &relay, bool unsubscribe);
   // TS 24.282 clause 8.3.2.5: one NOTIFY of the served user's affiliation status, protected for `recipient` (the
-  // public user identity of the subscriber's client).
+  // public user identity of the subscriber's client; empty for a subscription another server holds).
   void send_affiliation_notify(const std::string &dialog, const User &served, const std::string &recipient,
                                const std::string &publication, const std::string &state);
+  // The same on the dialog of a subscription to another user's status, to the subscriber's client or server.
+  void notify_other_affiliation(const std::string &dialog, const User &served, const std::string &subscriber,
+                                const std::string &publication, const std::string &state);
   // RFC 6665 section 4.2.2: the subscriptions a user holds to others' status end with its binding.
   void end_other_affiliation_subscriptions(const User &user);
   // RFC 6665 section 4.2.2: the subscriptions whose duration is over end.
   void affiliation_subscription_tick(std::uint64_t now);
-  // TS 24.282 clause 8.3.2.3 steps 1 to 4 (clause 8.3.2.9): the served user a PUBLISH of `sender` changes (the sender
-  // itself, or an authorised sender's target), or the refusal.
-  std::optional<SipResponse> affiliation_target(const mcdata::Info &info, User &sender, User *&served);
-  // TS 24.282 clause 8.3.2.8 (annex D.3): an affiliation status change request in negotiated mode.
+  // TS 24.282 clause 8.3.2.3 steps 1 to 4: the served user a PUBLISH of the originating MCData ID changes (`own`:
+  // the sender itself, for its own; or an authorised originator's target), or the refusal.
+  std::optional<SipResponse> affiliation_target(const mcdata::Info &info, const std::string &originator, User *own,
+                                                User *&served);
+  // Clause 8.3.2.3 steps 4 to 19 for the served user, and clause 8.3.2.9: the PUBLISH forwarded, or received from
+  // another server.
+  SipResponse change_affiliations(const SipMessage &request, const mcdata::Info &info, const std::string &originator,
+                                  User *own);
+  SipResponse forward_affiliation_publish(const SipMessage &request, const std::string &originator, mcdata::Info info,
+                                          const std::string &peer);
+  SipResponse peer_affiliation_publish(const SipMessage &request, const std::string &peer);
+  [[nodiscard]] static bool per_group_affiliation(const SipMessage &request, const std::string &user);
+  // TS 24.282 clause 8.3.2.8 (annex D.3): an affiliation status change request in negotiated mode, of a served user
+  // or (`from_peer`) forwarded by another server.
   [[nodiscard]] static bool is_affiliation_command(const SipMessage &request);
-  SipResponse negotiated_affiliation(const SipMessage &request);
+  SipResponse negotiated_affiliation(const SipMessage &request, const std::string &from_peer = {});
 
   void implicit_affiliations(User &user);
 

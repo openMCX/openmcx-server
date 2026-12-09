@@ -1184,6 +1184,33 @@ void run_register_digest(const std::string &directory) {
 }
 
 //------------------------------------------------------------------------------
+// Role "register-network-auth", against the raw registrar of run_sip_tls.py (TS 33.203 clauses N.2.1.1 SM12 and
+// N.2.2.2): the registrar accepts the digest response but its 200 (OK) carries a wrong response digest, or none; the
+// registration fails ("the UE shall consider registration as failed") and is not refreshed.
+void run_register_network_auth(const std::string &directory) {
+  auto config = process_config(directory, 15062, "sip:registering@openmcx.test", "sip:127.0.0.1:15063;transport=tls");
+  if (std::getenv("OPENMCX_SIP_TEST_TCP")) config.core_uri = "sip:127.0.0.1:15063;transport=tcp";
+  config.username = "registering-user";
+  config.password = "registering-test-password";
+  std::string error;
+  mcx::SipCallbacks callbacks;
+  callbacks.on_error = [&](std::string_view text) { error = text; };
+  mcx::SipEngine engine(config, callbacks);
+  engine.start();
+  int status = 0, answers = 0;
+  engine.register_account(4, [&](const mcx::SipResponse &response) {
+    status = response.status_code;
+    ++answers;
+  });
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (answers == 0 && std::chrono::steady_clock::now() < deadline) engine.poll(std::chrono::milliseconds(10));
+  check(answers == 1 && status == 403, "a 2xx that does not authenticate the network fails the registration");
+  check(error.find("does not authenticate the network") != std::string::npos, "the failure is reported");
+  if (status != 403) std::cerr << "network authentication diagnostic: status=" << status << " error='" << error << "'\n";
+  engine.stop();
+}
+
+//------------------------------------------------------------------------------
 // Role "notify-first", against the raw notifier of run_sip_tls.py (RFC 6665 section 4.1.2.4: "the subscriber MUST be
 // prepared to receive NOTIFY requests before the SUBSCRIBE transaction has completed"): the NOTIFY comes on a
 // connection of the notifier's before the 200 to the SUBSCRIBE; it reaches the application in the subscription's
@@ -1384,6 +1411,8 @@ int main() {
         run_notify_first(certificate_directory);
       } else if (std::string_view(role) == "register-digest") {
         run_register_digest(certificate_directory);
+      } else if (std::string_view(role) == "register-network-auth") {
+        run_register_network_auth(certificate_directory);
       } else if (std::string_view(role) == "bye-auth-server") {
         run_bye_auth_server(certificate_directory);
       } else if (std::string_view(role) == "transaction-failure") {

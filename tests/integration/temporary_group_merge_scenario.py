@@ -53,6 +53,9 @@ def main():
     group_user = north.split(':', 1)[1].split('-north@', 1)[0]
     new_tgi = f'sip:{group_user}-temp-new@{domain}'
     merge_tgi = f'sip:{group_user}-temp-merge@{domain}'
+    ack_tgi = f'sip:{group_user}-temp-ack@{domain}'
+    south_tgi = f'sip:{group_user}-temp-south@{domain}'
+    peril_tgi = f'sip:{group_user}-temp-peril@{domain}'
     # The controlling function of north and the temporary groups: mcptt-server, or the controlling server of a split
     # lab (the one that is not mcptt-south and does not only participate).
     controller = 'mcptt-server'
@@ -68,11 +71,21 @@ def main():
             return {}
 
     # ------------------------------------------------------------------------------
+    def state(role):
+        """The role's call state."""
+        return status(role).get('call_state')
+
+    # ------------------------------------------------------------------------------
     def call_on(server, group):
         """The server's call on group, or an empty dict."""
         value = status(server).get('sessions') or []
         calls = list(value.values()) if isinstance(value, dict) else value
         return next((call for call in calls if call.get('group_id') == group), {})
+
+    # ------------------------------------------------------------------------------
+    def affiliations(server, user):
+        """The groups the server holds user affiliated to."""
+        return (status(server).get('affiliations') or {}).get(user) or []
 
     # ------------------------------------------------------------------------------
     def snapshot():
@@ -170,6 +183,18 @@ def main():
     def nc_call():
         """mcptt-south's call on south as the non-controlling function, or an empty dict."""
         return call_on('mcptt-south', south).get('non_controlling') or {}
+
+    # ------------------------------------------------------------------------------
+    def reselect_north(step):
+        """The members of north select north again (the regroup notice of a temporary group reaches the users
+        affiliated to its constituent groups)."""
+        for role in ('client-a', 'client-b'):
+            command(role, f'group {north}')
+        wait(
+            f'{step} the members of north select north again',
+            lambda: all(status(role).get('affiliated') and status(role).get('group_id') == north for role in roles[:2]),
+            40,
+        )
 
     # ------------------------------------------------------------------------------
     def link(tgi):
@@ -420,6 +445,373 @@ def main():
         command('client-c', 'hangup')
         command('client-d', 'hangup')
         wait('TM-04 the call of south ends', lambda: not call_on('mcptt-south', south), 40)
+
+        # TM-05 the acknowledged call through the non-controlling function: client-c is the <on-network-required>
+        # member of south, client-b that of the temporary group (TNG1 runs at mcptt-server).
+        wait('TM-05 no client is in a call', lambda: all(state(role) == 'idle' for role in roles), 40)
+        # The members of north still select the temporary group of TM-03, which is gone: they affiliate to north again,
+        # so that the regroup notice of the next temporary group reaches them.
+        reselect_north('TM-05')
+        answer = xcap('client-a', f'temporary-create temp-ack {ack_tgi} {north},{south}')
+        check('TM-05 a temporary group of north and south is formed', answer.get('status') == 200)
+        wait('TM-05 both functions hold it', lambda: formed(ack_tgi), 30)
+        for role in ('client-a', 'client-b'):
+            command(role, f'group {ack_tgi}')
+        wait(
+            'TM-05 the members of north use the temporary group',
+            lambda: all(
+                status(role).get('group_id') == ack_tgi and status(role).get('affiliated')
+                for role in ('client-a', 'client-b')
+            ),
+            40,
+        )
+        # Both required members answer by hand, so that the indication of mcptt-south is there before client-b's answer.
+        for role in ('client-b', 'client-c'):
+            command(role, 'answer-mode manual')
+        time.sleep(1.5)  # their settings PUBLISH reaches the server
+        indicated = len(events('mcptt-south', ['non_controlling_required_indicated']))
+        started = time.monotonic()
+        command('client-a', 'call')
+        wait(
+            'TM-05 client-d has answered, the required members client-b and client-c ring',
+            lambda: state('client-d') == 'active' and state('client-b') == 'ringing' and state('client-c') == 'ringing',
+            20,
+        )
+        wait(
+            'TM-05 the indication of required group members has reached mcptt-server',
+            lambda: any(
+                entry.get('group_id') == south and entry.get('awaited') is True
+                for entry in events(controller, ['non_controlling_required'])
+            ),
+            10,
+        )
+        command('client-b', 'answer')
+        wait('TM-05 client-b has answered', lambda: state('client-b') == 'active', 10)
+        time.sleep(1.0)
+        check(
+            'TM-05 mcptt-south sent a SIP 183 (Session Progress) with <required> (TS 24.379 clause 10.1.1.5.2.2 '
+            'step 10) and mcptt-server awaits its 200 (OK) while TNG1 runs (clause 10.1.1.4.2)',
+            len(events('mcptt-south', ['non_controlling_required_indicated'])) == indicated + 1
+            and any(
+                entry.get('group_id') == south and entry.get('awaited') is True
+                for entry in events(controller, ['non_controlling_required'])
+            ),
+        )
+        check(
+            'TM-05 client-a is not answered although every client mcptt-server invited has answered',
+            state('client-a') == 'calling' and not link(ack_tgi).get('active') and time.monotonic() - started < 7.5,  # TNG1 of mcptt-south, 8 s, has not expired
+        )
+        command('client-c', 'answer')
+        wait('TM-05 client-a is answered once client-c has', lambda: all(state(role) == 'active' for role in roles), 20)
+        elapsed = time.monotonic() - started
+        observations['TM-05 acknowledged'] = dict(
+            answer_after_s=round(elapsed, 2), acknowledged_call=status('client-a').get('acknowledged_call')
+        )
+        ended = events('mcptt-south', ['acknowledged_call_timer_ended'])
+        check(
+            'TM-05 mcptt-south answered when its required member did, before its TNG1 expired; no warning 111',
+            elapsed < 8
+            and bool(ended)
+            and ended[-1].get('outcome') == 'acknowledged'
+            and not (status('client-a').get('acknowledged_call') or {}).get('proceeded_without_required'),
+        )
+        command('client-a', 'hangup')
+        wait(
+            'TM-05 the call ends everywhere',
+            lambda: all(state(role) == 'idle' for role in roles) and not call_on('mcptt-south', south),
+            40,
+        )
+        # The required member of south does not answer: mcptt-south proceeds at the expiry of its TNG1 with warning
+        # 111 (local policy, clause 10.1.1.5.2.2 NOTE 4), which mcptt-server passes on to the originator.
+        started = time.monotonic()
+        command('client-a', 'call')
+        wait(
+            'TM-05 client-c rings again and does not answer',
+            lambda: state('client-c') == 'ringing' and state('client-b') == 'ringing',
+            20,
+        )
+        wait(
+            'TM-05 the indication of required group members has reached mcptt-server again',
+            lambda: len(events(controller, ['non_controlling_required'])) >= 2,
+            10,
+        )
+        command('client-b', 'answer')
+        wait('TM-05 client-a is answered', lambda: state('client-a') == 'active', 20)
+        elapsed = time.monotonic() - started
+        observations['TM-05 proceeded'] = dict(answer_after_s=round(elapsed, 2))
+        ended = events('mcptt-south', ['acknowledged_call_timer_ended'])
+        check(
+            'TM-05 mcptt-south answered at the expiry of its TNG1 (8 s), client-c missing',
+            7.5 <= elapsed <= 12
+            and ended[-1].get('outcome') == 'proceed'
+            and ended[-1].get('expired') is True
+            and ended[-1].get('missing') == [ids['client-c']],
+        )
+        wait(
+            'TM-05 warning 111 reaches client-a: the call proceeded without all required group members',
+            lambda: (status('client-a').get('acknowledged_call') or {}).get('proceeded_without_required'),
+            10,
+        )
+        command('client-c', 'reject')
+        command('client-a', 'hangup')
+        wait(
+            'TM-05 the call ends everywhere',
+            lambda: all(state(role) == 'idle' for role in roles) and not call_on('mcptt-south', south),
+            40,
+        )
+        for role in ('client-b', 'client-c'):
+            command(role, 'answer-mode auto')
+        time.sleep(1.5)
+        answer = xcap('client-a', 'temporary-delete temp-ack')
+        check('TM-05 the temporary group is torn down', answer.get('status') == 200)
+        wait(
+            'TM-05 the constituent groups are free',
+            lambda: not (status('mcptt-south').get('regrouped_groups') or {})
+            and not (status(controller).get('regrouped_groups') or {}),
+            30,
+        )
+
+        reselect_north('TM-06')
+
+        # TM-06 a member of south places the call on a temporary group: it goes through mcptt-south, the
+        # non-controlling function of south (TS 24.379 clause 10.1.1.5.5), which asks mcptt-server.
+        answer = xcap('client-a', f'temporary-create temp-south {south_tgi} {north},{south}')
+        check('TM-06 a temporary group of north and south is formed', answer.get('status') == 200)
+        wait('TM-06 both functions hold it', lambda: formed(south_tgi), 30)
+        for role in ('client-a', 'client-b', 'client-c'):
+            command(role, f'group {south_tgi}')
+        # Client-c uses the temporary group and stays affiliated to south, the group it places the call from.
+        command('client-c', f'monitor {south}')
+        wait(
+            'TM-06 the members of north and client-c use the temporary group',
+            lambda: all(
+                status(role).get('group_id') == south_tgi and status(role).get('affiliated')
+                for role in ('client-a', 'client-b', 'client-c')
+            ),
+            40,
+        )
+        wait(
+            'TM-06 client-c is still affiliated to south at mcptt-south',
+            lambda: south in affiliations('mcptt-south', ids['client-c']),
+            30,
+        )
+        fanned = len(events(controller, ['non_controlling_invited']))
+        command('client-c', 'call')
+        wait(
+            'TM-06 the call of client-c joins south at mcptt-south and north at mcptt-server',
+            lambda: (
+                all(state(role) == 'active' for role in roles)
+                and link(south_tgi).get('active')
+                and nc_call().get('temporary_group_id') == south_tgi
+                and nc_call().get('originated') is True
+            ),
+            40,
+        )
+        originated = events('mcptt-south', ['non_controlling_call_originated', 'non_controlling_origin_answered'])
+        check(
+            'TM-06 mcptt-south sends the INVITE to the controlling function and answers client-c after its 200 (OK) '
+            '(TS 24.379 clause 10.1.1.5.5)',
+            any(
+                entry.get('event') == 'non_controlling_call_originated'
+                and entry.get('user_id') == ids['client-c']
+                and entry.get('temporary_group_id') == south_tgi
+                and entry.get('required') is True
+                for entry in originated
+            )
+            and any(entry.get('event') == 'non_controlling_origin_answered' for entry in originated),
+        )
+        created = events(controller, ['constituent_call_created'])
+        check(
+            'TM-06 mcptt-server creates the temporary group session for south and does not invite south back '
+            '(clause 10.1.1.4.2 step 14 f))',
+            any(
+                entry.get('group_id') == south
+                and entry.get('temporary_group_id') == south_tgi
+                and entry.get('user_id') == ids['client-c']
+                for entry in created
+            )
+            and len(events(controller, ['non_controlling_invited'])) == fanned
+            and call_on(controller, south_tgi).get('initiator') == ids['client-c'],
+        )
+        before = {role: received(role) for role in ('client-a', 'client-b', 'client-d')}
+        command('client-c', 'ptt /artifacts/speech/bravo.wav')
+        wait(
+            'TM-06 client-c is granted the floor of the temporary group session through mcptt-south and is heard',
+            lambda: (
+                call_on(controller, south_tgi).get('floor_owner') == south
+                and link(south_tgi).get('talker') == ids['client-c']
+                and all(received(role) >= before[role] + 50 for role in before)
+            ),
+            30,
+        )
+        wait('TM-06 released', lambda: not call_on(controller, south_tgi).get('floor_owner'), 30)
+        before = {role: received(role) for role in ('client-b', 'client-c', 'client-d')}
+        command('client-a', 'ptt /artifacts/speech/alpha.wav')
+        wait(
+            'TM-06 a member of north talks and south hears it',
+            lambda: (
+                call_on(controller, south_tgi).get('floor_owner') == ids['client-a']
+                and all(received(role) >= before[role] + 50 for role in before)
+            ),
+            30,
+        )
+        wait('TM-06 released', lambda: not status('client-a').get('talking'), 30)
+        # The clients of south leave: mcptt-south ends its leg, and with it the session it asked for.
+        command('client-c', 'hangup')
+        command('client-d', 'hangup')
+        wait(
+            'TM-06 the temporary group session ends when the clients of south have left it',
+            lambda: (
+                all(state(role) == 'idle' for role in roles)
+                and not call_on('mcptt-south', south)
+                and not call_on(controller, south_tgi)
+            ),
+            40,
+        )
+        answer = xcap('client-a', 'temporary-delete temp-south')
+        check('TM-06 the temporary group is torn down', answer.get('status') == 200)
+        wait(
+            'TM-06 the constituent groups are free',
+            lambda: not (status('mcptt-south').get('regrouped_groups') or {})
+            and not (status(controller).get('regrouped_groups') or {}),
+            30,
+        )
+        command('client-c', 'monitor none')
+        for role in roles:
+            command(role, f'group {north if role in ("client-a", "client-b") else south}')
+        wait(
+            'TM-06 every client selects its own group again',
+            lambda: all(
+                status(role).get('affiliated')
+                and status(role).get('group_id') == (north if role in ('client-a', 'client-b') else south)
+                for role in roles
+            ),
+            40,
+        )
+
+        # TM-07 a constituent group in an emergency call state is not joined (clause 10.1.1.5.2.3 step 2A).
+        command('client-c', 'call emergency')
+        wait(
+            'TM-07 an emergency call of south is in progress at mcptt-south',
+            lambda: state('client-c') == 'active'
+            and state('client-d') == 'active'
+            and call_on('mcptt-south', south).get('priority') == 'emergency',
+            40,
+        )
+        south_session = status('client-c').get('session_uri')
+        answer = xcap('client-a', f'temporary-create temp-peril {peril_tgi} {north},{south}')
+        check('TM-07 a temporary group of north and south is formed meanwhile', answer.get('status') == 200)
+        wait('TM-07 both functions hold it', lambda: formed(peril_tgi), 30)
+        for role in ('client-a', 'client-b'):
+            command(role, f'group {peril_tgi}')
+        wait(
+            'TM-07 the members of north use the temporary group',
+            lambda: all(
+                status(role).get('group_id') == peril_tgi and status(role).get('affiliated')
+                for role in ('client-a', 'client-b')
+            ),
+            40,
+        )
+        refused = len(events('mcptt-south', ['non_controlling_refused']))
+        command('client-a', 'call')
+        wait(
+            'TM-07 the call on the temporary group joins the members of north',
+            lambda: state('client-a') == 'active' and state('client-b') == 'active',
+            40,
+        )
+        wait(
+            'TM-07 mcptt-south refuses to join the emergency call of south: 403 with warning 166',
+            lambda: len(events('mcptt-south', ['non_controlling_refused'])) == refused + 1
+            and any(
+                entry.get('user_id') == south and entry.get('status') == 403
+                for entry in events(controller, ['participant_left'])
+            ),
+            20,
+        )
+        check(
+            'TM-07 the emergency call of south goes on by itself, under its own floor control',
+            state('client-c') == 'active'
+            and state('client-d') == 'active'
+            and call_on('mcptt-south', south).get('session_uri') == south_session
+            and call_on('mcptt-south', south).get('priority') == 'emergency'
+            and not nc_call()
+            and not link(peril_tgi),
+        )
+        command('client-a', 'hangup')
+        command('client-c', 'hangup')
+        wait(
+            'TM-07 both calls end',
+            lambda: all(state(role) == 'idle' for role in roles) and not call_on('mcptt-south', south),
+            40,
+        )
+        command('client-c', 'emergency off')
+        wait(
+            'TM-07 south leaves the emergency state',
+            lambda: ((status('mcptt-south').get('group_priority') or {}).get(south) or {}).get('priority', 'normal')
+            == 'normal',
+            30,
+        )
+
+        # TM-07 an imminent peril, then an emergency call on the temporary group reaches south with its indication.
+        for kind in ('imminent', 'emergency'):
+            command('client-a', f'call {kind}')
+            wait(
+                f'TM-07 the {kind} call joins north directly and south through mcptt-south',
+                lambda: (
+                    all(state(role) == 'active' for role in roles)
+                    and link(peril_tgi).get('active')
+                    and nc_call().get('temporary_group_id') == peril_tgi
+                ),
+                40,
+            )
+            wait(
+                f'TM-07 the call is an {kind} call at both functions and at the clients of south (TS 24.379 clauses '
+                '10.1.1.4.1.2 and 6.3.4.1.2 step 6)',
+                lambda: (
+                    call_on(controller, peril_tgi).get('priority') == kind
+                    and call_on('mcptt-south', south).get('priority') == kind
+                    and all(status(role).get('priority') == kind for role in ('client-c', 'client-d'))
+                ),
+                20,
+            )
+            check(
+                f'TM-07 the INVITE to mcptt-south carried the {kind} state; south\'s own state is not changed',
+                events(controller, ['non_controlling_invited'])[-1].get('priority') == kind
+                and events('mcptt-south', ['non_controlling_call_created'])[-1].get('priority') == kind
+                and ((status('mcptt-south').get('group_priority') or {}).get(south) or {}).get('priority', 'normal')
+                == 'normal',
+            )
+            if kind == 'imminent':
+                command('client-a', 'imminent off')
+                wait(
+                    'TM-07 the imminent peril state is cancelled at mcptt-server',
+                    lambda: call_on(controller, peril_tgi).get('priority') == 'normal',
+                    20,
+                )
+            command('client-a', 'hangup')
+            wait(
+                f'TM-07 the {kind} call ends everywhere',
+                lambda: all(state(role) == 'idle' for role in roles) and not call_on('mcptt-south', south),
+                40,
+            )
+            if kind == 'emergency':
+                command('client-a', 'emergency off')
+                wait(
+                    'TM-07 the temporary group leaves the emergency state',
+                    lambda: ((status(controller).get('group_priority') or {}).get(peril_tgi) or {}).get(
+                        'priority', 'normal'
+                    )
+                    == 'normal',
+                    30,
+                )
+        answer = xcap('client-a', 'temporary-delete temp-peril')
+        check('TM-07 the temporary group is torn down', answer.get('status') == 200)
+        wait(
+            'TM-07 the constituent groups are free',
+            lambda: not (status('mcptt-south').get('regrouped_groups') or {})
+            and not (status(controller).get('regrouped_groups') or {}),
+            30,
+        )
         result['passed'] = True
     except (AssertionError, RuntimeError, subprocess.SubprocessError) as error:
         result['error'] = str(error)

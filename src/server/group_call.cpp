@@ -334,7 +334,9 @@ void McServer::invite_member(const std::shared_ptr<Session> &session, const std:
   }
   const auto profile = group_profile(session->group);
   negotiate_priority(*leg, profile, std::uint8_t{99});
-  const auto state = priorities_[session->group];
+  // At the non-controlling function of a constituent group: the state of the temporary group session, copied from
+  // the controlling function's INVITE (clause 6.3.4.1.2 step 6); otherwise the group's own.
+  const auto state = call_priority(*session);
   populate_priority(info, state);
   auto headers = priority_headers(profile.value("priority_policy", Json::object()), state);
   // TS 24.379 clause 10.1.1.3.2 steps 7 and 8: the member's own Answer-Mode Indication (group_answer_mode).
@@ -453,10 +455,21 @@ void McServer::invite_chat_members(const std::shared_ptr<Session> &session) {
 // the originator apart), the controlling function starts timer TNG1 (acknowledged call setup timer) "prior to sending
 // out SIP INVITE requests inviting group members". Its value (annex B.2.1) is the group document's
 // <on-network-timeout-for-acknowledgement-of-required-members> (call_policy acknowledgement_timeout_ms; without it
-// the setup timeout). A private, ad hoc or chat call has no required members, and the non-controlling function of a
-// constituent group does not run the timer (the <required> indication of clause 6.3.4.2.2.2 step 10 is not sent).
+// the setup timeout). A private, ad hoc or chat call has no required members.
+//
+// TS 24.379 clause 10.1.1.5.2.2 (TS 24.281 clause 9.2.1.5.2.2): the non-controlling function of a constituent group
+// starting the group's call for a temporary group session "shall wait until SIP 200 (OK) responses [...] have been
+// received from all the <on-network-required> MCPTT clients before sending a SIP 200 (OK) response back to the
+// controlling MCPTT function"; what it does when one does not answer "is beyond the scope of this specification and
+// left to implementation" (NOTE 4): here it runs TNG1 for its own group document as the controlling function of the
+// group would (complete_setup). A call joined to the session (clause 10.1.1.5.2.3) is answered at once.
 void McServer::start_acknowledged_setup(const std::shared_ptr<Session> &session, const std::string &origin) {
-  if (session->private_call || session->adhoc || session->chat || session->non_controlling) return;
+  if (session->private_call || session->adhoc || session->chat || session->nc_merged || session->nc_originated) return;
+  if (session->tng1_deadline != 0 || !session->required.empty()) return; // started already (non_controlling_invite)
+  // The timer is for the answer to the originator: none when it is answered already (a temporary group session
+  // placed through a non-controlling function, clauses 10.1.1.4.2 step 14 f) and 10.1.1.5.5).
+  const auto legs = session_legs(*session);
+  if (std::none_of(legs.begin(), legs.end(), [](const auto &leg) { return leg->awaiting_answer; })) return;
   for (const auto &id : session->policy.value("required_members", std::vector<std::string>{}))
     if (id != origin && std::find(session->members.begin(), session->members.end(), id) != session->members.end() &&
         affiliated(id, session->group))
@@ -479,8 +492,10 @@ void McServer::fanout(const std::shared_ptr<Session> &session, const std::string
   if (!current_session(session)) return;
   // TS 24.379 clause 10.1.1.4.1.2: the constituent groups controlled elsewhere through their non-controlling
   // functions, which invite their members.
-  if (session->temporary_group) invite_non_controlling(session);
+  // TNG1 starts "prior to sending out SIP INVITE requests" (clause 6.3.3.3): a non-controlling function's indication
+  // of required group members counts only while it runs (clause 10.1.1.4.2).
   start_acknowledged_setup(session, origin);
+  if (session->temporary_group) invite_non_controlling(session);
   auto invitees = session->members;
   const auto required = session->policy.value("required_members", std::vector<std::string>{});
   std::stable_sort(invitees.begin(), invitees.end(), [&](const auto &left, const auto &right) {
@@ -543,6 +558,12 @@ void McServer::complete_setup(const std::shared_ptr<Session> &session) {
       ++(pending_ids.contains(id) ? setup.required_outstanding : setup.required_refused);
     }
     decision = acknowledged_decision(setup);
+    // A constituent group's non-controlling function answered with warning 111: its call proceeded without all the
+    // required members of its group, and the originator is told as for the temporary group's own (local policy:
+    // clause 10.1.1.5.2.2 NOTE 4 leaves the case open).
+    if (decision == AcknowledgedDecision::answer && !session->non_controlling)
+      for (const auto &leg : session_legs(*session))
+        if (leg->function_link && leg->link_without_required) decision = AcknowledgedDecision::answer_without;
     admitted = decision == AcknowledgedDecision::answer || decision == AcknowledgedDecision::answer_without;
     if (decision != AcknowledgedDecision::wait) {
       // TNG1 is stopped (every required member answered, or the policy decided on a refusal) or has expired.
@@ -574,7 +595,9 @@ void McServer::complete_setup(const std::shared_ptr<Session> &session) {
     // with the members that have not answered follows the ACK (send_non_acknowledged).
     if (decision == AcknowledgedDecision::answer_without) {
       origin->answer.headers.push_back({"Warning", warning_value(warn(Warning::proceeded_without_required))});
-      session->proceeded_without = true;
+      // The list of the members that have not answered goes to a client, not to the controlling function of a
+      // temporary group session.
+      session->proceeded_without = !session->non_controlling;
     }
     grant_implicit_in_answer(origin, session, origin->answer);
     answer_leg(origin, origin->answer);

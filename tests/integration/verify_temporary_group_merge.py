@@ -20,6 +20,18 @@ The checks:
     the members of south are invited for the new call by mcptt-south with <mcptt-calling-group-id> the temporary group
     and <associated-group-id> south (clause 6.3.4.1.2 steps 6a and 6b; mcptt-server relays them as their
     participating function);
+  - with --ack, the two acknowledged calls (TM-05): mcptt-south answers the INVITE for south with a SIP 183 (Session
+    Progress) whose MCPTT information has <required> "true" (TS 24.379 clause 10.1.1.5.2.2 step 10), and the
+    originator's 200 (OK) comes after that of mcptt-south (clause 10.1.1.4.2); in the second, mcptt-south proceeds
+    without its required member and both 200 (OK) carry warning 111;
+  - with --origin, the call a member of south placed on a temporary group (TM-06): one INVITE from mcptt-south with
+    the isfocus media feature tag, <mcptt-request-uri> the temporary group, <mcptt-calling-group-id> south and
+    <mcptt-calling-user-id> the caller (clause 6.3.4.1.4), answered 200 (OK); no INVITE for south from mcptt-server;
+    where the caller's INVITE passes mcptt-server, its 200 (OK) carries warning 148 and comes afterwards (clause
+    10.1.1.5.5);
+  - with --peril (TM-07): the INVITE for south while it is in an emergency call state is answered 403 with warning 166
+    (clause 10.1.1.5.2.3 step 2A); the INVITEs of the imminent peril and emergency calls carry <imminentperil-ind> and
+    <emergency-ind> with the Resource-Priority header field of the state, and so do mcptt-south's invitations;
   - on the floor control channel of each link, the Floor Requests from mcptt-south carry a User ID and a Track Info
     field, and the Floor Granted and Floor Revoke answering them carry the Track Info back (TS 24.380 clauses 6.5.4.2,
     6.5.4.6 and 6.5.4.10, 8.2.3.13); the Floor Idle and Floor Taken to every client carry none.
@@ -73,6 +85,9 @@ def main():
     parser.add_argument('--merge', required=True, help='the temporary group of the joined call (TM-03)')
     parser.add_argument('--carol', required=True, help='the MCPTT ID of the member of south talking in TM-03')
     parser.add_argument('--south-members', required=True, type=lambda text: text.split(','), help='their MCPTT IDs')
+    parser.add_argument('--ack', help='the temporary group of the acknowledged calls (TM-05)')
+    parser.add_argument('--origin', help='the temporary group of the call placed from south (TM-06)')
+    parser.add_argument('--peril', help='the temporary group of the emergency state checks (TM-07)')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     messages, seen = [], set()
@@ -224,6 +239,188 @@ def main():
         '6.5.4.9)',
         broadcast and all(TRACK_INFO not in p[4] for p in broadcast),
     )
+
+    # ------------------------------------------------------------------------------
+    def provisional(message, status):
+        """The provisional responses with status to the request message."""
+        return [r for r in responses[(message['call_id'], header(message, 'cseq'))] if r['status'] == status]
+
+    # ------------------------------------------------------------------------------
+    def calls_on(tgi):
+        """The INVITEs of the originators of the calls on tgi and those sent for south to mcptt-south, in time order."""
+        origins = [
+            m
+            for m in initial
+            if m['info'].get('mcptt-request-uri') == tgi
+            and m['info'].get('session-type') == 'prearranged'
+            and 'isfocus' not in header(m, 'contact')
+        ]
+        south = [
+            m
+            for m in initial
+            if m['info'].get('mcptt-request-uri') == args.south
+            and m['info'].get('mcptt-calling-group-id') == tgi
+            and 'isfocus' in header(m, 'contact')
+        ]
+        return origins, south
+
+    # The acknowledged calls (TM-05): the indication of required group members and the wait for mcptt-south.
+    if args.ack:
+        origins, south = calls_on(args.ack)
+        observations['ack'] = dict(originator_invites=len(origins), south_invites=len(south))
+        check(f'{args.ack}: two calls, each with one INVITE for south', len(origins) == 2 and len(south) == 2)
+        if len(origins) == 2 and len(south) == 2:
+            progress = [provisional(invite, 183) for invite in south]
+            check(
+                'mcptt-south answers each with a SIP 183 (Session Progress) whose MCPTT information has <required> '
+                '"true" (TS 24.379 clause 10.1.1.5.2.2 step 10), its identity asserted (clause 6.3.4.2.2.1)',
+                all(
+                    found
+                    and found[0]['info'].get('required') == 'true'
+                    and header(found[0], 'p-asserted-identity')
+                    and 'application/sdp' not in found[0]['body']
+                    for found in progress
+                ),
+            )
+            finals = [(final(origin), final(link)) for origin, link in zip(origins, south)]
+            observations['ack_finals'] = [
+                [answer and dict(status=answer['status'], warning=header(answer, 'warning')) for answer in pair]
+                for pair in finals
+            ]
+            check(
+                'the originator is answered 200 (OK) only after the 200 (OK) of mcptt-south (clause 10.1.1.4.2)',
+                all(
+                    origin and link and origin['status'] == 200 and link['status'] == 200 and origin['time'] > link['time']
+                    for origin, link in finals
+                ),
+            )
+            check(
+                'first call: neither 200 (OK) carries warning 111',
+                all(answer and '111 ' not in header(answer, 'warning') for answer in finals[0]),
+            )
+            check(
+                'second call: mcptt-south proceeds without its required member and both 200 (OK) carry warning "111 '
+                'group call proceeded without all required group members"',
+                all(
+                    answer and '111 group call proceeded without all required group members' in header(answer, 'warning')
+                    for answer in finals[1]
+                ),
+            )
+
+    # The call a member of south placed on a temporary group (TM-06), through mcptt-south.
+    if args.origin:
+        asked = [
+            m
+            for m in initial
+            if m['info'].get('mcptt-request-uri') == args.origin
+            and m['info'].get('mcptt-calling-group-id') == args.south
+            and 'isfocus' in header(m, 'contact')
+        ]
+        observations['origin'] = dict(invites_from_south=len(asked))
+        check(
+            f'{args.origin}: one INVITE from mcptt-south to the controlling function with the isfocus media feature '
+            'tag, <mcptt-request-uri> the temporary group, <mcptt-calling-group-id> south, <mcptt-calling-user-id> the '
+            'caller, <session-type> prearranged and <required> (TS 24.379 clause 6.3.4.1.4)',
+            len(asked) == 1
+            and asked[0]['info'].get('mcptt-calling-user-id') == args.carol
+            and asked[0]['info'].get('session-type') == 'prearranged'
+            and asked[0]['info'].get('required') == 'true'
+            and '+g.3gpp.mcptt' in header(asked[0], 'contact')
+            and header(asked[0], 'p-asserted-identity') != ''
+            and floor_endpoint(asked[0]) is not None,
+        )
+        accepted = final(asked[0]) if asked else None
+        check(
+            'mcptt-server answers it 200 (OK) with an SDP answer (clause 10.1.1.4.2 step 14 f))',
+            accepted is not None and accepted['status'] == 200 and floor_endpoint(accepted) is not None,
+        )
+        check(
+            'mcptt-server sends no INVITE for south in that session (step 14 f) i): "except for the calling MCPTT group")',
+            not calls_on(args.origin)[1],
+        )
+        # The caller's own INVITE passes mcptt-server only where it is the caller's participating function.
+        own = [
+            m
+            for m in initial
+            if m['info'].get('mcptt-request-uri') == args.origin
+            and m['info'].get('associated-group-id') == args.south
+            and 'isfocus' not in header(m, 'contact')
+        ]
+        observations['origin']['caller_invites'] = len(own)
+        answers = [final(m) for m in own]
+        check(
+            'the caller is answered 200 (OK) with warning "148 group is regrouped" after the controlling function\'s '
+            '200 (OK) (clause 10.1.1.5.5, 2xx step 2); its INVITE carries no <mcptt-calling-group-id>',
+            all(
+                answer is not None
+                and answer['status'] == 200
+                and '148 group is regrouped' in header(answer, 'warning')
+                and accepted is not None
+                and answer['time'] > accepted['time']
+                for answer in answers
+            )
+            and all('mcptt-calling-group-id' not in m['info'] for m in own),
+        )
+
+    # The constituent group in an emergency call state, and the imminent peril and emergency calls (TM-07).
+    if args.peril:
+        _, south = calls_on(args.peril)
+        finals = [final(m) for m in south]
+        observations['peril'] = [
+            dict(
+                status=answer and answer['status'],
+                warning=answer and header(answer, 'warning'),
+                emergency=m['info'].get('emergency-ind'),
+                imminent=m['info'].get('imminentperil-ind'),
+                resource_priority=header(m, 'resource-priority'),
+            )
+            for m, answer in zip(south, finals)
+        ]
+        check(f'{args.peril}: three INVITEs for south, one for each call', len(south) == 3)
+        if len(south) == 3:
+            check(
+                'first call: south is in an emergency call state and mcptt-south answers 403 (Forbidden) with warning '
+                '"166 constituent group is in an emergency call state" (TS 24.379 clause 10.1.1.5.2.3 step 2A)',
+                finals[0] is not None
+                and finals[0]['status'] == 403
+                and '166 constituent group is in an emergency call state' in header(finals[0], 'warning')
+                and 'emergency-ind' not in south[0]['info'],
+            )
+            check(
+                'imminent peril call: the INVITE has <imminentperil-ind> "true" and the Resource-Priority of that state, '
+                'answered 200 (OK)',
+                south[1]['info'].get('imminentperil-ind') == 'true'
+                and header(south[1], 'resource-priority') == 'mcpttp.10'
+                and finals[1] is not None
+                and finals[1]['status'] == 200,
+            )
+            check(
+                'emergency call: the INVITE has <emergency-ind> "true", <alert-ind> and the Resource-Priority of that '
+                'state, answered 200 (OK)',
+                south[2]['info'].get('emergency-ind') == 'true'
+                and 'alert-ind' in south[2]['info']
+                and header(south[2], 'resource-priority') == 'mcpttp.15'
+                and finals[2] is not None
+                and finals[2]['status'] == 200,
+            )
+        members = [
+            m
+            for m in initial
+            if m['info'].get('mcptt-calling-group-id') == args.peril and m['info'].get('associated-group-id') == args.south
+        ]
+        observations['peril_member_invites'] = len(members)
+        check(
+            'mcptt-south invites the members of south with the indication it was given: <imminentperil-ind> and '
+            '<emergency-ind> "true" with the Resource-Priority of the state (clause 6.3.4.1.2 step 6)',
+            any(
+                m['info'].get('imminentperil-ind') == 'true' and header(m, 'resource-priority') == 'mcpttp.10'
+                for m in members
+            )
+            and any(
+                m['info'].get('emergency-ind') == 'true' and header(m, 'resource-priority') == 'mcpttp.15'
+                for m in members
+            ),
+        )
 
     result = dict(passed=not failures, checks=checks, failures=failures, observations=observations)
     args.output.write_text(json.dumps(result, indent=2) + '\n')

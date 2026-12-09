@@ -139,11 +139,20 @@ std::vector<BodyPart> DataServer::encrypt_xml(const std::optional<xmlsec::Key> &
 
 //------------------------------------------------------------------------------
 // TS 24.282 clauses 6.5.2.4.1 and 6.5.2.4.2: the protected XML bodies received are decrypted; protected XML without
-// a key is refused.
-std::vector<BodyPart> DataServer::decrypt_xml(const std::optional<xmlsec::Key> &key, std::vector<BodyPart> parts) {
+// a key is refused. Content that names the CSK a renewed service authorisation of the client replaced (its XPK-ID)
+// is opened with that one within its grace period (receiving_csk).
+std::vector<BodyPart> DataServer::decrypt_xml(const std::optional<xmlsec::Key> &key, std::vector<BodyPart> parts,
+                                              const User *from) {
   for (auto &part : parts) {
     if (!xml_part(part.content_type) || !xmlsec::is_protected(part.body)) continue;
     if (!key) throw std::runtime_error("encrypted XML from a client without an XPK");
+    if (const auto id = xmlsec::key_id(part.body); from && id && from->csk_replaced && *id != key->id)
+      if (const auto *replaced = receiving_csk(*from, *id, std::time(nullptr))) {
+        require_key_in_use(*replaced); // TS 33.180 annex E.6.10: refused (warning 140)
+        part.body = xmlsec::decrypt(part.body, xml_key_of(*replaced, from->id));
+        ++xml_decrypted_;
+        continue;
+      }
     require_xpk_in_use(*key); // TS 33.180 annex E.6.10: refused (warning 140)
     part.body = xmlsec::decrypt(part.body, *key);
     ++xml_decrypted_;
@@ -235,10 +244,11 @@ std::vector<BodyPart> DataServer::verify_incoming(const SipTransmission &transmi
   std::optional<xmlsec::Key> key;
   try {
     const auto id = xmlsec::signature_key_id(signatures->body);
+    // The CSK held, or the one a renewed service authorisation replaced, within its grace period (receiving_csk).
     for (const auto &[sip, user] : users_)
-      if (id && user.csk && user.csk->csb_id == *id) {
-        require_key_in_use(*user.csk); // TS 33.180 annex E.6.10: refused with warning 139
-        key = xml_key_of(*user.csk, user.id);
+      if (const auto *held = id ? receiving_csk(user, *id, std::time(nullptr)) : nullptr) {
+        require_key_in_use(*held); // TS 33.180 annex E.6.10: refused with warning 139
+        key = xml_key_of(*held, user.id);
       }
   } catch (const std::exception &error) {
     throw std::runtime_error(std::string("139 ") + error.what());
@@ -353,15 +363,20 @@ std::vector<BodyPart> DataServer::seal_for(const std::string &sip, std::vector<B
 
 //------------------------------------------------------------------------------
 // TS 24.282 clause 6.6.3.3 (TS 33.180 clause 8.5.4): the signalling bodies from a client with a CSK, opened. A
-// clear body from such a client, a body under another key or one that fails authentication is refused.
-std::vector<BodyPart> DataServer::open_from(const keying::KeyMessage &key, std::vector<BodyPart> parts) {
+// clear body from such a client, a body under another key or one that fails authentication is refused. A body under
+// the CSK a renewed service authorisation replaced (its DPPK-ID) is opened with that one within its grace period
+// (receiving_csk): an MSRP SEND request sent before the renewal can arrive after it.
+std::vector<BodyPart> DataServer::open_from(const User &user, std::vector<BodyPart> parts) {
   for (auto &part : parts) {
     if (part.content_type != mcdata::signalling_mime) continue;
-    require_key_in_use(key); // TS 33.180 annex E.6.10: refused past the CSK's Expiry time
+    if (user.csk) require_key_in_use(*user.csk); // TS 33.180 annex E.6.10: refused past the CSK's Expiry time
     if (part.body.empty() || !(static_cast<std::uint8_t>(part.body[0]) & 0x40))
       throw std::runtime_error("clear signalling from a client that protects its signalling");
     const std::span bytes(reinterpret_cast<const std::uint8_t *>(part.body.data()), part.body.size());
-    if (keying::payload_key_id(bytes) != key.csb_id) throw std::runtime_error("signalling under another key");
+    const auto *held = receiving_csk(user, keying::payload_key_id(bytes), std::time(nullptr));
+    if (!held) throw std::runtime_error("signalling under another key");
+    require_key_in_use(*held);
+    const auto &key = *held;
     // TS 33.180 annex F.1.5 (last paragraph): CSK signalling, the one use of DP_AES_256_GCM, accepted as well.
     const auto opened = keying::open_payload(bytes, key.key, payload_profile(), true);
     if (opened.plain.empty() || (opened.message_type & 0x3f) != (opened.plain[0] & 0x3f) || (opened.plain[0] & 0xc0))

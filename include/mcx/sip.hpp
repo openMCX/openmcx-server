@@ -234,6 +234,9 @@ struct SipResponse {
   // On a provisional answer to an initial INVITE, local_media may be absent: the
   // SDP answer is then given with the final SipEngine::answer.
   bool deferred = false;
+  // A provisional answer (other than 100) to an initial INVITE carries the parts as its body (without SDP); by
+  // default a provisional answer has no body, and the parts wait for the final answer.
+  bool provisional_parts = false;
   // As SipMessage::protection_error, for a received response.
   std::string protection_error;
   // Body parts of a 2xx INVITE answer that depend on the dialog, built once its

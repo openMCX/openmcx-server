@@ -94,7 +94,9 @@ bool McServer::ric_priority(const std::string &user, const std::string &target, 
 // Helper: the priority state of a call: a private or ad hoc call keeps its own (an ad hoc call may be an
 // emergency or imminent peril call, TS 24.379 clause 17.4.2.2 step 3A), a group call that of its group.
 const McServer::PriorityState &McServer::call_priority(const Session &session) {
-  if (session.private_call || session.adhoc) return session.priority;
+  // TS 24.379 clause 6.3.4.1.2 step 6: at the non-controlling function of a constituent group the call has the
+  // priority the controlling function of the temporary group session gave in its INVITE, not the group's own.
+  if (session.private_call || session.adhoc || !session.nc_temporary.empty()) return session.priority;
   return priorities_[session.group];
 }
 

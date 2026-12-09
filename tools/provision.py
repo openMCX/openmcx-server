@@ -152,7 +152,7 @@ def as_routes(servers, service_user, others):
     lines.append("#!else")
     for name, user in known:
         lines += [
-            f'    if ($tls_peer_subject_cn == "{name}") {{',
+            f'    if ($tls_peer_verified == 1 && $tls_peer_subject_cn == "{name}") {{',
             f'        dns_query("{name}", "as");',
             f'        if ($si == $dns(as=>addr[0])) {{ $var(from_as) = 1; $var(as_user) = "{user}"; return; }}',
             '    }',
@@ -649,13 +649,19 @@ TLS_CA = "/config/tls/ca.crt";
     for data_server in data_servers:
         save_mcdata_server(save, data_server, data_servers, mcdata_service, service, endpoints, site, message_store,
                            content_server)
+    # TS 33.203 clause O.2.1: the name under which the clients reach the SIP core when it asks them for no
+    # certificate ("sip_core": {"client_certificates": "none", "access_name": ...}; the tls.cfg below). It has to be
+    # a name of the SIP core's certificate (sip-core.<domain> is one) that the clients resolve.
+    access_name = source.get("sip_core", {}).get("access_name") or "sip-core"
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", access_name):
+        raise SystemExit('lab.json: "sip_core": {"access_name"} is a host name')
     for role in [*servers] + [source_user["role"] for source_user in source["users"]]:
         cfg = {
             "sip": {
                 "listen": "0.0.0.0",
                 "advertise": role,
                 "port": 5061,
-                "core_uri": "sip:sip-core:5061;transport=tls",
+                "core_uri": f"sip:{'sip-core' if role in servers else access_name}:5061;transport=tls",
             },
             "tls": {
                 "ca_file": "/config/tls/ca.crt",
@@ -825,7 +831,7 @@ TLS_CA = "/config/tls/ca.crt";
     # presence module checks its tables' versions at start-up (a race otherwise, the import going on while the
     # healthcheck already passes).
     sql += PRESENCE_TABLES
-    sql += "CREATE TABLE subscriber (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, username VARCHAR(64) NOT NULL, domain VARCHAR(64) NOT NULL, password VARCHAR(64) NOT NULL, ha1 VARCHAR(128) NOT NULL DEFAULT '', ha1b VARCHAR(128) NOT NULL DEFAULT '', UNIQUE(username,domain));\n"
+    sql += "CREATE TABLE subscriber (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, username VARCHAR(64) NOT NULL, domain VARCHAR(64) NOT NULL, password VARCHAR(64) NOT NULL, ha1 VARCHAR(128) NOT NULL DEFAULT '', ha1b VARCHAR(128) NOT NULL DEFAULT '', ha1_sha256 VARCHAR(128) NOT NULL DEFAULT '', ha1b_sha256 VARCHAR(128) NOT NULL DEFAULT '', UNIQUE(username,domain));\n"
     # The per-IMPI subscription (TS 29.228 clause 6.3.1 step 4): its public user identity, its authentication scheme
     # and, for IMS AKA, the K, OPc and AMF of the vectors (TS 33.102 clause 6.3.2). Identities not listed use SIP
     # digest from the subscriber table.
@@ -843,11 +849,14 @@ TLS_CA = "/config/tls/ca.crt";
             impu, default = (isim["impu"], f"'{user['sip_uri']}'") if "impu" in isim else (user["sip_uri"], "NULL")
             sql += f"INSERT INTO ims_subscription(impi,impu,default_impu,domain,auth_scheme,k,opc,amf) VALUES ('{isim['impi']}','{impu}',{default},'{domain}','aka',UNHEX('{isim['k']}'),UNHEX('{isim['opc']}'),UNHEX('{isim['amf']}'));\n"
             continue
-        # Digest hashes only (RFC 2617 section 3.2.2.2), the realm being the domain; the SIP
-        # password stays in the client's configuration.
-        ha1 = hashlib.md5(f"{user['username']}:{domain}:{user['sip_password']}".encode()).hexdigest()
-        ha1b = hashlib.md5(f"{user['username']}@{domain}:{domain}:{user['sip_password']}".encode()).hexdigest()
-        sql += f"INSERT INTO subscriber(username,domain,password,ha1,ha1b) VALUES ('{user['username']}','{domain}','','{ha1}','{ha1b}');\n"
+        # Digest hashes only (RFC 7616 section 3.4.2), the realm being the domain; the SIP password stays in the
+        # client's configuration. TS 33.203 clause N.2.1.1: H(A1) with SHA-256 and with MD5 (the SD-AV's two hashes),
+        # each also for the username given with its domain (ha1b).
+        plain = f"{user['username']}:{domain}:{user['sip_password']}".encode()
+        full = f"{user['username']}@{domain}:{domain}:{user['sip_password']}".encode()
+        hashes = [hashlib.md5(plain), hashlib.md5(full), hashlib.sha256(plain), hashlib.sha256(full)]
+        values = "','".join(value.hexdigest() for value in hashes)
+        sql += f"INSERT INTO subscriber(username,domain,password,ha1,ha1b,ha1_sha256,ha1b_sha256) VALUES ('{user['username']}','{domain}','','{values}');\n"
     for probe, isim in probe_isims.items():
         sql += f"INSERT INTO ims_subscription(impi,impu,domain,auth_scheme,k,opc,amf) VALUES ('{isim['impi']}','sip:{probe}@{domain}','{domain}','aka',UNHEX('{isim['k']}'),UNHEX('{isim['opc']}'),UNHEX('{isim['amf']}'));\n"
         save(f"aka-probe-{probe}.json", {"identity": f"sip:{probe}@{domain}", "isim": isim})
@@ -885,24 +894,52 @@ TLS_CA = "/config/tls/ca.crt";
     # A GMS-URI apart from the MCPTT PSI ("gms_user"), served by the MCPTT server (TS 24.481 clause 6.3.13.3.1).
     if source.get("gms_user"):
         template = "#!define GMS_PSI\n" + template
+    # TS 33.203 clause O.2.1: no certificate asked of the clients (see tls.cfg below).
+    if source.get("sip_core", {}).get("client_certificates") == "none":
+        template = "#!define NO_CLIENT_CERTIFICATES\n" + template
+    # The clients' name of the SIP core is one of its own: their preloaded Route names it (RFC 3261 section 16.4).
+    if access_name != "sip-core":
+        template = template.replace(f'alias="{domain}"\n', f'alias="{domain}"\nalias="{access_name}"\n', 1)
     # The S-CSCF procedures of IMS AKA, only in a lab with an IMS AKA identity.
     if aka:
         template = "#!define WITH_AKA\n" + template
     save("kamailio.cfg", template)
+    # TS 33.203 clause O.2.1: "The P-CSCF shall not request a certificate in a Server Hello Message from the UE."
+    # OpenMCX's default is the opposite: every peer of the SIP core, the clients included, presents a certificate of
+    # the system CA (the lab's, or the device certificate of the Credential Service, whose revocation list then closes
+    # SIP access for a revoked device). "sip_core": {"client_certificates": "none"} follows the annex: the SIP core's
+    # TLS asks for no certificate, except from a peer that names it "sip-core" (the server name indication of the
+    # application servers, the P-CSCF and the Credential Service, which stay mutually authenticated). The clients then
+    # reach it under another name of its certificate, "sip_core": {"access_name": ...} (the P-CSCF name they are
+    # given), and are authenticated by SIP digest alone; one that still says "sip-core" is asked as before.
+    sip_core = source.get("sip_core", {})
+    client_certificates = sip_core.get("client_certificates", "required")
+    if client_certificates not in ("required", "none"):
+        raise SystemExit('lab.json: "sip_core": {"client_certificates"} is "required" or "none"')
+    mutual = "verify_certificate = yes\nrequire_certificate = yes\n"
+    tls_common = f"method = TLSv1.2+\ncipher_list = {TLS12_CIPHERS}\n"
     if aka:
         # The P-CSCF: two pairs of protected ports per IMS AKA user, room for a re-registration's new security
-        # associations (TS 33.203 clause 7.4); TLS to the SIP core with its own certificate.
+        # associations (TS 33.203 clause 7.4); TLS to the SIP core with its own certificate (naming the SIP core
+        # "sip-core" when that selects the mutually authenticated side of it).
         pcscf = (ROOT / "docker/pcscf.cfg").read_text()
         pcscf = pcscf.replace("@IPSEC_MAX_CONN@", str(2 * len(isims) + 2)).replace("@IOI@", ioi).replace("@DOMAIN@", domain)
         save("pcscf.cfg", pcscf)
+        pcscf_keys = "private_key = /config/tls/pcscf.key\ncertificate = /config/tls/pcscf.crt\nca_list = /config/tls/ca.crt\n"
         save(
             "pcscf-tls.cfg",
-            f"[server:default]\nmethod = TLSv1.2+\ncipher_list = {TLS12_CIPHERS}\nverify_certificate = yes\nrequire_certificate = yes\nprivate_key = /config/tls/pcscf.key\ncertificate = /config/tls/pcscf.crt\nca_list = /config/tls/ca.crt\n[client:default]\nmethod = TLSv1.2+\ncipher_list = {TLS12_CIPHERS}\nverify_certificate = yes\nrequire_certificate = yes\nprivate_key = /config/tls/pcscf.key\ncertificate = /config/tls/pcscf.crt\nca_list = /config/tls/ca.crt\n",
+            f"[server:default]\n{tls_common}{mutual}{pcscf_keys}[client:default]\n{tls_common}{mutual}{pcscf_keys}"
+            + ("server_name = sip-core\n" if client_certificates == "none" else ""),
         )
-    save(
-        "tls.cfg",
-        f"[server:default]\nmethod = TLSv1.2+\ncipher_list = {TLS12_CIPHERS}\nverify_certificate = yes\nrequire_certificate = yes\nprivate_key = /config/tls/sip-core.key\ncertificate = /config/tls/sip-core.crt\nca_list = /config/tls/ca.crt\n[client:default]\nmethod = TLSv1.2+\ncipher_list = {TLS12_CIPHERS}\nverify_certificate = yes\nrequire_certificate = yes\nprivate_key = /config/tls/sip-core.key\ncertificate = /config/tls/sip-core.crt\nca_list = /config/tls/ca.crt\n",
-    )
+    core_keys = "private_key = /config/tls/sip-core.key\ncertificate = /config/tls/sip-core.crt\nca_list = /config/tls/ca.crt\n"
+    if client_certificates == "none":
+        core_tls = (
+            f"[server:default]\n{tls_common}verify_certificate = no\nrequire_certificate = no\n{core_keys}"
+            f"[server:any]\nserver_name = sip-core\n{tls_common}{mutual}{core_keys}"
+        )
+    else:
+        core_tls = f"[server:default]\n{tls_common}{mutual}{core_keys}"
+    save("tls.cfg", core_tls + f"[client:default]\n{tls_common}{mutual}{core_keys}")
     print(f"Provisioned {out}; credentials and CA expire after {args.certificate_days} days. Explicit clear media/floor lab policy.")
 
 

@@ -50,6 +50,12 @@ The affiliation of other users runs in `affiliation_other_scenario.py` in the `a
 | MD-05 | client-a's negotiated-mode request reaches client-c's client with client-a as requester, the 200 comes back, and client-c's acceptance affiliates it | Same |
 | MD-06 | client-a's de-subscription ends its subscription | Same |
 
+The `affiliation-other-mcdata-split` lab (`--mcdata --split-mcdata --remote-affiliation`) runs the same checks on separate MCData servers, with client-d (served by `mcdata-part-2`) as the target and client-c as the user without the rights, so that every request is forwarded by `mcdata-part-1` and `mcdata-server` (TS 24.282 clauses 8.3.2.9 and 8.3.2.10); the wire verifier `verify_mcdata_affiliation_split.py` reads the capture of `mcdata-server` over TCP:
+
+| ID | Scenario | Result evidence |
+|---|---|---|
+| MD-07 | Both forwarding servers forwarded the PUBLISH, the SUBSCRIBE and the negotiated-mode MESSAGE, their 200 and 403 responses and the NOTIFY requests; no forwarded subscription is left after its end; the 404 is decided by the controlling server | Scenario report (`artifacts/integration/affiliation-other-results.json`), wire report (`artifacts/integration/affiliation-other-wire.json`) |
+
 ## Coverage gaps
 
 | Area | Gap |

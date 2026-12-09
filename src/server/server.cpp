@@ -194,7 +194,7 @@ void McServer::leg_disconnected(const std::shared_ptr<Leg> &leg, const std::shar
                                 bool ended_here) {
   // TS 24.379 clause 6.3.3.3: the final SIP 4xx, 5xx or 6xx response of an invited member that had not accepted
   // (a required member's is forwarded to the originator with the policy to abandon, complete_setup).
-  if (!leg->active && !leg->origin && !ended_here && session->invited.contains(leg->user))
+  if (!leg->active && !leg->origin && !ended_here && (session->invited.contains(leg->user) || leg->link_required))
     session->refused[leg->user] = code >= 400 && code < 700 ? code : 480;
   leg->active = false;
   leg->answer_sent = false;
@@ -665,6 +665,7 @@ Json McServer::session_status(const std::string &group, const std::shared_ptr<Se
   if (session->non_controlling) {
     entry["non_controlling"] = {{"temporary_group_id", session->nc_temporary},
                                 {"merged", session->nc_merged},
+                                {"originated", session->nc_originated},
                                 {"talker", session->non_controlling->talker().value_or("")}};
     entry["floor_owner"] = session->non_controlling->talker().value_or("");
   }

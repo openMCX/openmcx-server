@@ -774,8 +774,13 @@ void SipEngine::Impl::answer_invite(Dialog &dialog, const SipResponse &response)
       extra.push_back({"Require", "100rel"});
       extra.push_back({"RSeq", std::to_string(++dialog.rseq)});
     }
+    // A provisional answer carries no SDP, and the application's body parts only when it asks for them
+    // (SipResponse::provisional_parts; TS 24.379 clause 10.1.1.5.2.2 step 10: the application/vnd.3gpp.mcptt-info+xml
+    // body of a SIP 183 (Session Progress)).
     answer.content_type.clear();
     answer.body.clear();
+    if (response.provisional_parts && !response.parts.empty())
+      std::tie(answer.content_type, answer.body) = message_body(response.parts, "mcx-" + resip_engine::random_hex(8));
     answer.parts.clear();
   }
   send_dialog_response(dialog, invite, answer, extra);

@@ -639,8 +639,12 @@ OpenMCX applies TS 33.180 in four layers. Where each applies in the request pipe
   and 9.2.1.4), with confidentiality protection enabled (clause 7.3.7); the new CSK lasts to the end of the key period
   that contains the old one's Expiry time (`KeyClient::make_csk`). The Linux client uploads a new CSK with each service
   authorisation (TS 24.379 clause 7.2.2 step 3) and renews its authorisation itself 30 s before the Expiry time of a CSK
-  the server has not renewed. The labs `csk-renewal` and `csk-renewal-integrity` run with a two-minute key period (the
-  KMS's `security.kms_key_period_seconds`, fixture flag `--kms-key-period`).
+  the server has not renewed. The MCData server sends no key download: the client's MCData authorisation carries a new
+  CSK each time (TS 24.282 clause 7.2.2 step 3), which replaces the one held (`DataServer::authorise`, `replace_csk` in
+  `src/server/parts/served_users.cpp`); the CSK replaced by a renewal still opens what the client sent under it for
+  `csk_replaced_grace_s` (30 s, `receiving_csk`). The labs `csk-renewal` and `csk-renewal-integrity` run with a
+  two-minute key period (the KMS's `security.kms_key_period_seconds`, fixture flag `--kms-key-period`) and cover the
+  three services.
 - **Wire profile.** TS 33.180 annex E.6 leaves the Key Parameters IEI unassigned; the protected labs use an explicitly
   configured value (`--key-parameters-iei 0x79` in `tools/regress.py`). See the [limitations](LIMITATIONS.md).
 

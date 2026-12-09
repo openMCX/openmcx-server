@@ -71,11 +71,15 @@ SipResponse DataServer::authorise(const SipMessage &request, bool from_register)
   // started again) replaces the binding the user's pre-established sessions were established under.
   if (existing != users_.end() && match.empty() && !existing->second.auth_etag.empty())
     pre_sessions_end(id, "service authorisation replaced");
+  // TS 24.282 clause 7.2.2 step 3 (TS 33.180 clause 9.2.1.2): each service authorisation of a client with protection
+  // uploads a new CSK. One that renews the authorisation in place (the publication named by SIP-If-Match) leaves the
+  // CSK it replaces to open, for a short time, what the client sent under it (replace_csk).
+  const bool renewal = existing != users_.end() && !match.empty() && !unknown_etag;
   auto &user = users_[asserted];
   user.id = id;
   user.client = info.client_id;
   user.sip = asserted;
-  if (csk) user.csk = csk;
+  if (csk) replace_csk(user, *csk, renewal, std::time(nullptr));
   user.expires = claims.at("exp").get<std::int64_t>();
   if (unknown_etag) return reject(412, "", asserted, "authorisation");
   user.auth_etag = random_id();
@@ -326,12 +330,10 @@ std::optional<SipResponse> DataServer::authorise_csk(const SipMessage &request, 
 
 //------------------------------------------------------------------------------
 // TS 24.282 clause 8.3.2.3: the MCData server receives an affiliation status change from the MCData client
-// (a SIP PUBLISH for presence with an MCData PIDF) and affiliates the served user to the listed groups: the sender's
-// own, or in mandatory mode (clause 8.2.2) those of another user the sender is authorised to change (steps 1 to 4,
-// affiliation_target). The PIDF must name the served user and its client (else 403: where step 9 answers 200 and
-// ignores it, a local choice shared with the MCPTT server).
+// (a SIP PUBLISH for presence with an MCData PIDF): the sender's own, or in mandatory mode (clause 8.2.2) that of
+// another user: one served here (change_affiliations), or one served elsewhere, forwarded towards its server (clause
+// 8.3.2.9, forward_affiliation_publish).
 SipResponse DataServer::affiliate(const SipMessage &request, User &sender) {
-  SipResponse response;
   const auto *info_part = part(request, mcdata::info_mime);
   const auto *pidf = part(request, "application/pidf+xml");
   const bool removing = get_header(request.headers, "Expires") == "0";
@@ -339,20 +341,38 @@ SipResponse DataServer::affiliate(const SipMessage &request, User &sender) {
   // TS 24.282 clause 8.2.2 NOTE 1: de-affiliation from every group needs no PIDF body.
   if (!info_part || (!pidf && !removing)) return reject(403, "", sender.id, "affiliation");
   const auto info = mcdata::parse_info(info_part->body);
+  if (!info.request_uri.empty() && info.request_uri != sender.id)
+    if (const auto route = affiliation_route_of(info.request_uri, {}); route.kind == AffiliationRoute::Kind::to_peer)
+      return forward_affiliation_publish(request, sender.id, info, route.peer);
+  return change_affiliations(request, info, sender.id, &sender);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 8.3.2.3 steps 4 to 19 for the served MCData ID in <mcdata-request-uri>: the originating MCData ID
+// (`own`: the sender, a served user; else the <mcdata-calling-user-id> of a PUBLISH another server forwarded) changes
+// its own affiliations, or in mandatory mode those of another user it is authorised to change (steps 1 to 4,
+// affiliation_target). The PIDF must name the served user and its client (else 403: where step 9 answers 200 and
+// ignores it, a local choice shared with the MCPTT server).
+SipResponse DataServer::change_affiliations(const SipMessage &request, const mcdata::Info &info,
+                                            const std::string &originator, User *own_user) {
+  SipResponse response;
+  const auto *pidf = part(request, "application/pidf+xml");
+  const bool removing = get_header(request.headers, "Expires") == "0";
+  if (!pidf && !removing) return reject(403, "", originator, "affiliation");
   User *served = nullptr;
-  if (auto refused = affiliation_target(info, sender, served)) return *refused;
+  if (auto refused = affiliation_target(info, originator, own_user, served)) return *refused;
   auto &user = *served;
-  const bool own = &user == &sender;
+  const bool own = &user == own_user;
   Affiliation affiliation;
   if (pidf) {
     affiliation = parse_affiliation(pidf->body);
     if (!affiliation.mcdata || affiliation.user_id != user.id || affiliation.client_id != user.client)
-      return reject(403, "", sender.id, "affiliation");
+      return reject(403, "", originator, "affiliation");
   }
 
   // TS 24.282 clause 8.3.2.3 step 5: an affiliation lasts until changed, so Expires is 4294967295 (or 0 to end it).
   if (const auto expires = get_header(request.headers, "Expires"); expires != "0" && expires != "4294967295") {
-    auto brief = reject(423, "", sender.id, "affiliation");
+    auto brief = reject(423, "", originator, "affiliation");
     brief.headers = {{"Min-Expires", "4294967295"}};
     return brief;
   }
@@ -363,7 +383,7 @@ SipResponse DataServer::affiliate(const SipMessage &request, User &sender) {
   // tag that is present and does not match is a 412, as in TS 24.282 clause 7.3.3. In mandatory mode the tag is the
   // served user's.
   const auto match = std::string(get_header(request.headers, "SIP-If-Match"));
-  if (!match.empty() && match != user.affiliation_etag) return reject(412, "", sender.id, "affiliation");
+  if (!match.empty() && match != user.affiliation_etag) return reject(412, "", originator, "affiliation");
   std::set<std::string> groups;
   if (!removing)
     for (const auto &group : affiliation.groups) {
@@ -386,7 +406,7 @@ SipResponse DataServer::affiliate(const SipMessage &request, User &sender) {
   response.headers = {{"Expires", removing ? "0" : "4294967295"}};
   if (!removing) response.headers.push_back({"SIP-ETag", user.affiliation_etag});
   Json fields{{"user_id", user.id}, {"groups", user.groups}};
-  if (!own) fields["by"] = sender.id;
+  if (!own) fields["by"] = originator;
   event(removing ? "mcdata_deaffiliated" : "mcdata_affiliated", fields);
   schedule_notify(user, affiliation.publication_id);
   for (const auto &group : user.groups)
@@ -410,16 +430,16 @@ void DataServer::notify_affiliation(const User &user, const std::string &publica
     send_affiliation_notify(user.subscription, user, user.sip, publication,
                             terminated ? "terminated;reason=noresource" : "active");
   const auto now = std::time(nullptr);
-  for (const auto &dialog : other_affiliation_subscriptions_.of_served(user.id, now)) {
-    const auto *held = other_affiliation_subscriptions_.find(dialog);
-    if (const auto *subscriber = held ? by_id(held->subscriber) : nullptr)
-      send_affiliation_notify(dialog, user, subscriber->sip, publication,
-                              terminated ? "terminated;reason=noresource"
-                                         : "active;expires=" + std::to_string(held->expires - now));
-  }
+  for (const auto &dialog : other_affiliation_subscriptions_.of_served(user.id, now))
+    if (const auto *held = other_affiliation_subscriptions_.find(dialog))
+      notify_other_affiliation(dialog, user, held->subscriber, publication,
+                               terminated ? "terminated;reason=noresource"
+                                          : "active;expires=" + std::to_string(held->expires - now));
   if (terminated)
-    for (const auto &dialog : other_affiliation_subscriptions_.of_served(user.id, 0))
+    for (const auto &dialog : other_affiliation_subscriptions_.of_served(user.id, 0)) {
       other_affiliation_subscriptions_.erase(dialog);
+      peer_affiliation_dialogs_.erase(dialog);
+    }
 }
 
 //------------------------------------------------------------------------------
@@ -443,7 +463,8 @@ SipResponse DataServer::affiliation_subscribe(const SipMessage &request, User &s
     const auto *info_part = part(request, mcdata::info_mime);
     if (!info_part) return reject(403, "", subscriber.id, "affiliation-subscription");
     const auto info = mcdata::parse_info(info_part->body);
-    if (info.request_uri != subscriber.id) return other_affiliation_subscribe(request, subscriber, info.request_uri);
+    if (info.request_uri != subscriber.id)
+      return other_affiliation_subscribe(request, subscriber.id, info.request_uri, {});
   }
   if (get_header(request.headers, "Expires") == "0") {
     // A de-subscription (in dialog) or a fetch of the current state (TS 24.282 clause 8.2.3 step 5):

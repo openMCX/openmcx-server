@@ -1571,6 +1571,11 @@ def add_regroup_policy(fixture, source):
         path.write_text(json.dumps(config, indent=2) + '\n')
 
 
+# The temporary groups of temporary_group_merge_scenario: the new call and the joined call (TM-02 to TM-04), the
+# acknowledged call (TM-05), the call started from south (TM-06) and the imminent peril and emergency calls (TM-07).
+TEMPORARY_MERGE_GROUPS = ('temp-merge', 'temp-new', 'temp-ack', 'temp-south', 'temp-peril')
+
+
 # ------------------------------------------------------------------------------
 def add_temporary_merge(fixture, source, servers):
     """The controlling functions of the temporary group merge lab (TS 24.379 clauses 10.1.1.4.1.2 and 10.1.1.5).
@@ -1582,7 +1587,41 @@ def add_temporary_merge(fixture, source, servers):
     south = f'sip:{group_user}-south@{domain}'
     owner = next(name for name in servers if name != 'mcptt-south' and json.loads(
         (fixture / f'generated/{name}.json').read_text())['mcptt'].get('role', 'both') != 'participating')
-    others = [f'sip:{group_user}-{name}@{domain}' for name in ('north', 'temp-merge', 'temp-new', 'preconf', 'chat-preconf')]
+    temporary = [f'sip:{group_user}-{name}@{domain}' for name in TEMPORARY_MERGE_GROUPS]
+    others = [f'sip:{group_user}-{name}@{domain}' for name in ('north', 'preconf', 'chat-preconf')] + temporary
+    north = f'sip:{group_user}-north@{domain}'
+    roles = ('client-a', 'client-b', 'client-c', 'client-d')
+    ids = {role: json.loads((fixture / f'generated/{role}.json').read_text())['mcptt']['user_id'] for role in roles}
+    # Emergency and imminent peril calls (TM-07): client-a on the temporary groups, which take the priority policy of
+    # north (their documents name none), and client-c on south, with the Resource-Priority values of each state.
+    resources = dict(normal='mcpttp.0', imminent='mcpttp.10', emergency='mcpttp.15')
+    permitted = [ids['client-a'], ids['client-c']]
+    priority = dict(
+        emergency_users=permitted,
+        emergency_cancel_users=permitted,
+        imminent_users=permitted,
+        imminent_cancel_users=permitted,
+        resource_priority=resources,
+        emergency_timeout_ms=300000,
+    )
+    # The acknowledged call through the non-controlling function (TS 24.379 clauses 10.1.1.5.2.2 step 10 and
+    # 10.1.1.4.2): client-c is the <on-network-required> member of south (TNG1 of 8 s at mcptt-south, which proceeds
+    # at its expiry), and client-b that of the temporary groups, whose documents have no call policy of their own and
+    # take the one of their controlling function (TNG1 of 16 s there, so that it runs while mcptt-south is awaited).
+    site_file = fixture / 'generated/site.json'
+    site = json.loads(site_file.read_text())
+    for group in site['groups']:
+        if group['id'] in (north, south):
+            group['priority_policy'] = dict(priority)
+        if group['id'] == south:
+            group['call_policy'] = dict(
+                group.get('call_policy', {}),
+                required_members=[ids['client-c']],
+                acknowledgement_timeout_ms=8000,
+                acknowledgement_action='proceed',
+                setup_timeout_ms=20000,
+            )
+    site_file.write_text(json.dumps(site, indent=2) + '\n')
     for name in servers:
         path = fixture / f'generated/{name}.json'
         cfg = json.loads(path.read_text())
@@ -1591,9 +1630,26 @@ def add_temporary_merge(fixture, source, servers):
         elif cfg['mcptt'].get('role') == 'participating':
             # The regroup notice of a temporary group reaches the members of south from mcptt-south; their
             # participating servers still send the calls and affiliations on the temporary groups to mcptt-server.
-            cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'} | {group: owner for group in others[1:3]}
+            cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'} | {group: owner for group in temporary}
         else:
             cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'}
+        cfg['mcptt'].setdefault('resource_priority', resources)
+        if name == owner:
+            cfg['mcptt']['call_policy'] = dict(
+                cfg['mcptt'].get('call_policy', {}),
+                required_members=[ids['client-b']],
+                acknowledgement_timeout_ms=16000,
+                acknowledgement_action='proceed',
+                # Longer than TNG1: a call that awaits a required member fails at the setup timeout (LIMITATIONS).
+                setup_timeout_ms=25000,
+            )
+        path.write_text(json.dumps(cfg, indent=2) + '\n')
+    for role in roles:
+        path = fixture / f'generated/{role}.json'
+        cfg = json.loads(path.read_text())
+        cfg['mcptt'].setdefault('resource_priority', resources)
+        # Synthetic TS 23.032 encoded fields for the isolated simulator only.
+        cfg['mcptt'].setdefault('emergency_location', dict(latitude=1, longitude=2))
         path.write_text(json.dumps(cfg, indent=2) + '\n')
 
 
@@ -2849,6 +2905,12 @@ def main():
         help='The four clients authorise in their REGISTER (TS 24.379 clause 7.2.1, a third-party REGISTER to the server)',
     )
     parser.add_argument(
+        '--no-client-certificates',
+        action='store_true',
+        help='TS 33.203 clause O.2.1: the SIP core asks the clients for no certificate ("sip_core": '
+        '{"client_certificates": "none"}); they reach it as sip-core.<domain>, the servers as sip-core',
+    )
+    parser.add_argument(
         '--admission-groups',
         action='store_true',
         help='Add groups refusing a group call: disabled (115), initiation (119), join (121), required member (112)',
@@ -3174,6 +3236,10 @@ def main():
     shutil.copyfile(ROOT / 'tools/provision.py', fixture / 'tools/provision.py')
     shutil.copyfile(ROOT / 'docker/kamailio.cfg', fixture / 'docker/kamailio.cfg')
     shutil.copyfile(ROOT / 'docker/pcscf.cfg', fixture / 'docker/pcscf.cfg')
+    if args.no_client_certificates:
+        source['sip_core'] = dict(
+            source.get('sip_core', {}), client_certificates='none', access_name='sip-core.' + source['domain']
+        )
     (fixture / 'lab.json').write_text(json.dumps(source, indent=2) + '\n')
     card_args = []
     if test_cards:
@@ -3606,6 +3672,9 @@ def main():
                 environment.append('MCX_LOG=debug')
             else:
                 environment['MCX_LOG'] = 'debug'
+    if args.no_client_certificates:
+        # The access name of the clients, resolved in the lab network (tools/provision.py: "access_name").
+        compose['services']['sip-core']['networks'] = {'mcx': {'aliases': ['sip-core.' + source['domain']]}}
     if args.tls_keylog and not args.debug_sip:
         core = compose['services']['sip-core']
         command = core.get('command') or ['-DD', '-E', '-f', '/config/kamailio.cfg']

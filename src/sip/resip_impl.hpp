@@ -161,6 +161,13 @@ struct SipEngine::Impl {
     SipResponseHandler handler;
     // The connection the last REGISTER's response came on (RFC 3261 section 18; TS 24.229 clause 5.1.1.7).
     std::optional<resip::Tuple> flow;
+    // TS 33.203 clause N.2.1.1 (SM12), RFC 7616 section 3.5: the response digest (rspauth) expected in the
+    // Authentication-Info of the 2xx to the last REGISTER sent with a digest response of qop "auth", with its cnonce
+    // and nonce count; none when that REGISTER carried no such response.
+    struct NetworkDigest {
+      std::string rspauth, cnonce, nc;
+    };
+    std::optional<NetworkDigest> network_digest;
   };
 
   // The engine's timers, each due once (SipEngine::poll fires them).
@@ -264,6 +271,7 @@ struct SipEngine::Impl {
   void register_digest(unsigned expires, std::string_view content_type, std::string_view body,
                        SipResponseHandler handler);
   void registration_result(const resip::SipMessage &message);
+  [[nodiscard]] bool network_authenticated(const resip::SipMessage &message) const;
   void end_registration();
   [[nodiscard]] std::string register_contact() const;
 

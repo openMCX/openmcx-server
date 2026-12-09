@@ -195,7 +195,10 @@ protected:
     // set when the members are invited; with any, TNG1 (acknowledged call setup timer) runs until tng1_deadline
     // (0: never started). invited: the members an invitation was sent to. refused: the final SIP 4xx, 5xx or 6xx
     // status of each invited member that sent one. proceeded_without: the SIP 200 (OK) to the originator carried
-    // warning 111, so that the SIP INFO request with the <non-acknowledged-user> elements follows its ACK.
+    // warning 111, so that the SIP INFO request with the <non-acknowledged-user> elements follows its ACK. At the
+    // controlling function of a temporary group session, required also holds each constituent group whose
+    // non-controlling function gave the indication of required group members while TNG1 ran (clause 10.1.1.4.2); the
+    // non-controlling function runs the timer for the required members of its own group (clause 10.1.1.5.2.2).
     std::set<std::string> required, invited;
     std::map<std::string, int> refused;
     std::uint64_t tng1_deadline = 0;
@@ -264,9 +267,13 @@ protected:
     // group's clients, and the arbitrator is not used. nc_merged: the group's call was ongoing and was joined to the
     // temporary group session (clause 10.1.1.5.2.3); it is split again when that session ends (clause 10.1.1.5.2.4).
     // nc_speaker: the current speaker, sent in a SIP INFO request once the ACK arrives (clause 10.1.1.5.2.3 step 9).
+    // nc_originated: the call was placed by a client of the group on the temporary group and this function sent the
+    // INVITE to the controlling function (clause 10.1.1.5.5); nc_origin_pending: that INVITE has no final response
+    // yet, and the client is answered when it comes. While nc_temporary is set, the call's priority is the one the
+    // controlling function gave in its INVITE (priority, call_priority), not the group's own.
     std::unique_ptr<NonControllingRelay> non_controlling;
     std::string nc_temporary, nc_link;
-    bool nc_merged = false;
+    bool nc_merged = false, nc_originated = false, nc_origin_pending = false;
     std::optional<FloorRequestBody> nc_speaker;
   };
 
@@ -300,7 +307,10 @@ protected:
     // returned with the arbitration's answer (TS 24.380 clauses 6.3.4.8.4 step 1c i and 6.5.4.6).
     // awaiting_floor_info: its 200 (OK) said "floor-taken", and the SIP INFO with the floor request is awaited
     // (TS 24.379 clause 10.1.1.4.1.2, 2xx step 3).
-    bool function_link = false, awaiting_floor_info = false;
+    // link_required (controlling function): its SIP 183 (Session Progress) carried the indication of required group
+    // members (<required>, TS 24.379 clause 10.1.1.4.2 item 4), so that its SIP 200 (OK) is awaited while TNG1 runs;
+    // link_without_required: its SIP 200 (OK) carried warning 111 (it proceeded without all its required members).
+    bool function_link = false, awaiting_floor_info = false, link_required = false, link_without_required = false;
     std::string link_peer; // the other function's server (peers_), for its SDP address
     std::string link_talker;
     std::optional<TrackInfo> link_track;
@@ -2368,6 +2378,18 @@ protected:
   bool non_controlling_request(const SipMessage &message, const std::string &peer, SipResponse &response);
   SipResponse non_controlling_invite(const SipMessage &message, const std::string &peer, const McpttInfo &info);
   // The leg between the functions confirmed (ACK or 2xx), or gone (TS 24.379 clause 10.1.1.5.2.4).
+  void link_progress(const std::shared_ptr<Leg> &leg, const SipResponse &answer);
+  // TS 24.379 clause 10.1.1.5.5 and 6.3.4.1.4: a call on a temporary group placed from a constituent group goes
+  // through that group's non-controlling function. constituent_function: the server of that function for the call
+  // request, when it is not the temporary group's controlling function (empty otherwise); temporary_origin_request:
+  // this server is that function; constituent_request, constituent_invite: the controlling function of the
+  // temporary group takes the non-controlling function's INVITE (clause 10.1.1.4.2 step 14 f)).
+  std::string constituent_function(const McpttInfo &info) const;
+  bool temporary_origin_request(const SipMessage &message, User &user, const McpttInfo &info, SipResponse &response);
+  void temporary_origin_answered(const std::shared_ptr<Leg> &link, const std::shared_ptr<Session> &session);
+  bool constituent_request(const SipMessage &message, const std::string &peer, SipResponse &response);
+  SipResponse constituent_invite(const SipMessage &message, const std::string &peer, const McpttInfo &info);
+  bool link_offer_refused(const SipMessage &message, SipResponse &response) const;
   void link_confirmed(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session);
   void link_gone(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session);
   // TS 24.380 clause 6.5.5.2.2: a client of the group joins the non-controlling function's floor participant
