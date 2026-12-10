@@ -533,8 +533,16 @@ struct Endpoint::State {
     if (tls) SSL_CTX_free(tls);
   }
 
+  // Helper: RFC 8446 section 6.1 (RFC 5246 section 7.2.1): a TLS connection this side closes ends with its
+  // close_notify alert, once, without waiting for the peer's (the connection is closed right after).
+  void close_notify() {
+    if (handshaken && connection >= 0) without_sigpipe([&] { return SSL_shutdown(session); });
+    ERR_clear_error();
+  }
+
   void shutdown() {
     if (session) {
+      close_notify();
       SSL_free(session);
       session = nullptr;
     }
@@ -551,6 +559,7 @@ struct Endpoint::State {
   // (RFC 6135). What was buffered for the ended connection goes with it.
   void drop_connection() {
     if (session) {
+      close_notify();
       SSL_free(session);
       session = nullptr;
     }
@@ -690,8 +699,14 @@ struct Endpoint::State {
       }
       const auto error = SSL_get_error(session, received);
       if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) break;
-      fail(error == SSL_ERROR_ZERO_RETURN ? "MSRP connection closed by the peer"
-                                          : "MSRP TLS connection lost while reading");
+      // A peer that closes its connection (RFC 4975 section 8; TS 24.582 clause 8: after the session's release)
+      // with close_notify, or with a bare TCP FIN (an "unexpected EOF" to OpenSSL 3; RFC 8446 section 6.1 lets a
+      // party close without it once it has nothing more to send), closes it as over TCP; any other error loses it.
+      const auto reason = ERR_peek_error();
+      const bool closed = error == SSL_ERROR_ZERO_RETURN || (error == SSL_ERROR_SYSCALL && reason == 0) ||
+                          (error == SSL_ERROR_SSL && ERR_GET_REASON(reason) == SSL_R_UNEXPECTED_EOF_WHILE_READING);
+      ERR_clear_error();
+      fail(closed ? "MSRP connection closed by the peer" : "MSRP TLS connection lost while reading");
       return;
     }
     while (connection >= 0 && !session) {
