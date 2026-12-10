@@ -11,11 +11,13 @@
 #include "mcx/protocol.hpp"
 
 #include <openssl/evp.h>
+#include <openssl/ssl.h>
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
 #include <unistd.h>
 
 #include <arpa/inet.h>
+#include <atomic>
 #include <cctype>
 #include <csignal>
 #include <cstdio>
@@ -26,6 +28,7 @@
 #include <netinet/in.h>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <sys/socket.h>
 #include <vector>
 
@@ -641,6 +644,73 @@ int main() {
       struct sigaction pipe_action{};
       check(sigaction(SIGPIPE, nullptr, &pipe_action) == 0 && pipe_action.sa_handler == SIG_DFL,
             "SIGPIPE keeps its default disposition");
+    }
+    {
+      // RFC 4975 section 8, TS 24.582 clause 8: a peer that closes its TLS connection (after the session's release)
+      // closes it, as over TCP, with close_notify (as an endpoint closing does) ...
+      Endpoint passive, active;
+      std::vector<Message> received;
+      std::string trouble, active_trouble;
+      const auto local = passive.listen("127.0.0.1",
+                                        {[&](const Message &message) { received.push_back(message); },
+                                         [&](std::string_view reason) { trouble = reason; }},
+                                        &server);
+      active.connect(local, Uri{"127.0.0.1", random_ident(), "tcp", 0, false},
+                     {{}, [&](std::string_view reason) { active_trouble = reason; }}, &client);
+      active.send("application/vnd.3gpp.mcdata-payload", "x");
+      run(passive, active, received, trouble);
+      active.close();
+      for (int attempt = 0; attempt < 2000 && trouble.empty(); ++attempt) passive.poll();
+      check(received.size() == 1 && trouble == "MSRP connection closed by the peer",
+            ("a TLS peer closing with close_notify closes the connection: " + trouble).c_str());
+    }
+    {
+      // ... or with a bare TCP FIN (no close_notify; RFC 8446 section 6.1): closed too, not lost.
+      Endpoint passive;
+      std::vector<Message> received;
+      std::string trouble;
+      const auto local = passive.listen("127.0.0.1",
+                                        {[&](const Message &message) { received.push_back(message); },
+                                         [&](std::string_view reason) { trouble = reason; }},
+                                        &server);
+      std::atomic<bool> sent{false};
+      std::thread peer([&] {
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_port = htons(local.port);
+        to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        SSL_CTX *context = SSL_CTX_new(TLS_client_method());
+        SSL_CTX_use_certificate_chain_file(context, client.cert_file.c_str());
+        SSL_CTX_use_PrivateKey_file(context, client.key_file.c_str(), SSL_FILETYPE_PEM);
+        SSL *tls = SSL_new(context);
+        if (::connect(fd, reinterpret_cast<sockaddr *>(&to), sizeof to) == 0 && SSL_set_fd(tls, fd) == 1 &&
+            SSL_connect(tls) == 1) {
+          Message bind;
+          bind.transaction = random_ident();
+          bind.method = "SEND";
+          bind.to_path = {local};
+          bind.from_path = {Uri{"127.0.0.1", random_ident(), "tcp", 0, true}};
+          bind.message_id = random_ident();
+          bind.content_type = "application/vnd.3gpp.mcdata-payload";
+          bind.body = "x";
+          const auto wire = encode(bind);
+          SSL_write(tls, wire.data(), static_cast<int>(wire.size()));
+          char answer[512];
+          SSL_read(tls, answer, sizeof answer); // the 200
+        }
+        sent = true;
+        ::close(fd); // no SSL_shutdown: the FIN alone
+        SSL_free(tls);
+        SSL_CTX_free(context);
+      });
+      for (int attempt = 0; attempt < 20000 && trouble.empty(); ++attempt) {
+        passive.poll();
+        if (!sent) usleep(100);
+      }
+      peer.join();
+      check(received.size() == 1 && trouble == "MSRP connection closed by the peer",
+            ("a TLS peer closing with a bare TCP FIN closes the connection: " + trouble).c_str());
     }
     {
       // The listener's certificate does not name the expected peer.
