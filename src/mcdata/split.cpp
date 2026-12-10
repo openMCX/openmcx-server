@@ -134,18 +134,49 @@ void DataServer::withdraw_affiliations(const User &user) {
 }
 
 //------------------------------------------------------------------------------
-// A request from a peer MCData server: a peer registration (TS 24.282 clause 8.3.3.3), a copy for the message store
+// A request from a peer MCData server: a peer registration (TS 24.282 clause 8.3.3.3), a functional alias status
+// change or subscription of a serving server (clauses 22.2.2.3.3 and 22.2.2.3.4), a request about the affiliation
+// of another user forwarded by its server (clauses 8.3.2.3, 8.3.2.4, 8.3.2.8 to 8.3.2.10), a copy for the message store
 // of a user served here (clause 21.3.1, peer_store_copy), an initial MESSAGE or INVITE
 // for a user served here (the terminating participating function) or of a user the peer serves (the controlling
 // function), or a request within a dialog (dispatch).
 SipResponse DataServer::peer_request(const SipMessage &request, const std::string &peer) {
-  if (request.method == "PUBLISH" && get_header(request.headers, "Event") == "presence")
+  const bool presence = get_header(request.headers, "Event") == "presence";
+  if (request.method == "PUBLISH" && presence) {
+    // TS 24.282 clause 22.2.2.3.3: a serving server's functional alias status change of one user for one alias.
+    if (std::any_of(request.parts.begin(), request.parts.end(), [](const BodyPart &body) {
+          return body.content_type == "application/pidf+xml" && is_functional_alias_pidf(body.body);
+        }))
+      return owned_alias_publish(request, peer);
+    // TS 24.282 clause 8.3.3.3: a group affiliation status change from a participating function (clause 8.3.2.6: the
+    // PIDF indicating per-group affiliation information of the user in <mcdata-calling-user-id>); otherwise another
+    // user's PUBLISH of mandatory mode that the originating participating function forwarded (clause 8.3.2.9 step
+    // 3c), with per-user affiliation information: clause 8.3.2.3 at the terminating participating function, or
+    // forwarded again.
+    std::string calling;
+    if (const auto *info_part = part(request, mcdata::info_mime))
+      calling = mcdata::parse_info(info_part->body).calling_user;
+    if (!calling.empty() && !per_group_affiliation(request, calling)) return peer_affiliation_publish(request, peer);
     return peer_registration_.receive(request, peer);
+  }
+  // TS 24.282 clause 22.2.2.3.4: a serving server's subscription to a user's status for an alias (told by its
+  // per-user filter), or a SUBSCRIBE in its dialog.
+  if (request.method == "SUBSCRIBE" && presence &&
+      (peer_alias_subscriptions_.contains(request.dialog_id) ||
+       std::any_of(request.parts.begin(), request.parts.end(),
+                   [](const BodyPart &body) { return body.content_type == simple_filter_mime; })))
+    return owned_alias_subscribe(request, peer);
+  // TS 24.282 clauses 8.3.2.4 and 8.3.2.10: a subscription to the affiliation status of a user, forwarded by the
+  // originating participating function, or a SUBSCRIBE in its dialog.
+  if (request.method == "SUBSCRIBE" && presence) return peer_affiliation_subscribe(request, peer);
   const bool initial = request.method == "MESSAGE" ||
                        (request.method == "INVITE" && !media_session(request.dialog_id) &&
                         !ipcons_.contains(request.dialog_id) && !dialog_relays_.contains(request.dialog_id));
   if (!initial) return dispatch(request);
   if (request.request_uri != service_uri_) return reject(404, "", {}, "from a peer");
+  // TS 24.282 clause 8.3.2.8: an affiliation status change request in negotiated mode that another MCData server
+  // forwarded, the originating MCData ID in <mcdata-calling-user-id> (step 2).
+  if (request.method == "MESSAGE" && is_affiliation_command(request)) return negotiated_affiliation(request, peer);
   // TS 24.282 clause 21.3.1: the copy of a communication over the media plane the controlling function hands over for
   // a user served here (message_store.cpp).
   if (request.method == "MESSAGE")

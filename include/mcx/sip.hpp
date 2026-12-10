@@ -33,6 +33,10 @@ struct SipTlsConfig {
   std::string ca_file;
   std::string cert_file;
   std::string key_file;
+  // TS 33.180 clause 6.1.1 with TS 33.310 clauses 6.1.1 and 6.1a: a PEM file of CRLs that check every certificate of
+  // the peer's chain, read again at each handshake (mcx/crl.hpp); empty: only the CRLs of the distribution points the
+  // certificates name.
+  std::string crl_file;
 };
 
 //------------------------------------------------------------------------------
@@ -234,6 +238,9 @@ struct SipResponse {
   // On a provisional answer to an initial INVITE, local_media may be absent: the
   // SDP answer is then given with the final SipEngine::answer.
   bool deferred = false;
+  // A provisional answer (other than 100) to an initial INVITE carries the parts as its body (without SDP); by
+  // default a provisional answer has no body, and the parts wait for the final answer.
+  bool provisional_parts = false;
   // As SipMessage::protection_error, for a received response.
   std::string protection_error;
   // Body parts of a 2xx INVITE answer that depend on the dialog, built once its
@@ -381,6 +388,12 @@ public:
   // A re-INVITE whose offer is supplied as SDP text (the MCData media plane).
   void reinvite_sdp(std::string_view dialog_id, std::string_view sdp, const std::vector<BodyPart> &parts,
                     SipResponseHandler handler = {}, const std::vector<SipHeader> &headers = {});
+  // RFC 3261 sections 14.1 and 13.2.1: a re-INVITE without an offer (the body only the parts, if any): the peer
+  // offers in its 2xx, and the ACK carries answer_sdp as the answer (RFC 3264 section 4); a 2xx without an offer is
+  // acknowledged without a body. TS 24.282 clause 9.2.5.1.2: the re-INVITEs in an MCData pre-established session.
+  void reinvite_without_offer(std::string_view dialog_id, std::string_view answer_sdp,
+                              const std::vector<BodyPart> &parts, SipResponseHandler handler = {},
+                              const std::vector<SipHeader> &headers = {});
   // Send the final response to a request whose handler returned deferred.
   // A response after the dialog has ended is dropped.
   void respond(std::string_view transaction_id, const SipResponse &response);

@@ -51,7 +51,7 @@ func TestCredentialService(test *testing.T) {
 		test.Fatal(err)
 	}
 	for _, stmt := range []string{"CREATE DATABASE " + name,
-		"CREATE TABLE " + name + ".subscriber (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, username VARCHAR(64) NOT NULL, domain VARCHAR(64) NOT NULL, password VARCHAR(64) NOT NULL, ha1 VARCHAR(128) NOT NULL DEFAULT '', ha1b VARCHAR(128) NOT NULL DEFAULT '', UNIQUE(username,domain))",
+		"CREATE TABLE " + name + ".subscriber (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, username VARCHAR(64) NOT NULL, domain VARCHAR(64) NOT NULL, password VARCHAR(64) NOT NULL, ha1 VARCHAR(128) NOT NULL DEFAULT '', ha1b VARCHAR(128) NOT NULL DEFAULT '', ha1_sha256 VARCHAR(128) NOT NULL DEFAULT '', ha1b_sha256 VARCHAR(128) NOT NULL DEFAULT '', UNIQUE(username,domain))",
 		"CREATE TABLE " + name + ".subscriber_suspended LIKE " + name + ".subscriber",
 		"CREATE TABLE " + name + ".ims_subscription (impi VARCHAR(128) PRIMARY KEY, impu VARCHAR(128) NOT NULL, domain VARCHAR(64) NOT NULL, " +
 			"auth_scheme ENUM('aka','digest') NOT NULL, k BINARY(16) NULL, opc BINARY(16) NULL, amf BINARY(2) NULL)",
@@ -96,8 +96,9 @@ func TestCredentialService(test *testing.T) {
 	defer closeQuietly(db)
 	// Only the digest hash is stored, never the password (RFC 2617 section 3.2.2.2).
 	count := func(table string) (rows int) {
-		_ = db.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE username = 'alice' AND password = '' AND ha1 = ?",
-			digestHA1("alice", "mcx.test", cred["password"])).Scan(&rows)
+		_ = db.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE username = 'alice' AND password = '' AND ha1 = ? AND ha1_sha256 = ? AND ha1b_sha256 = ?",
+			digestHA1("alice", "mcx.test", cred["password"]), digestHA1SHA256("alice", "mcx.test", cred["password"]),
+			digestHA1SHA256("alice@mcx.test", "mcx.test", cred["password"])).Scan(&rows)
 		return
 	}
 	if count("subscriber") != 1 {

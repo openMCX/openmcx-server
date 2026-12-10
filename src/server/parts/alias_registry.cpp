@@ -97,4 +97,35 @@ ServedAliasOutcome served_alias_owner_status(const std::string &status, bool lis
   return outcome;
 }
 
+//------------------------------------------------------------------------------
+// TS 24.282 clause 22.2.2.2.3 steps 12 to 15 (see the header).
+std::vector<std::pair<std::string, bool>> served_alias_candidates(std::map<std::string, ServedAliasEntry> &entries,
+                                                                  const std::vector<std::string> &listed,
+                                                                  bool deactivate, const std::string &publish_id,
+                                                                  bool take_over) {
+  std::vector<std::pair<std::string, bool>> onward;
+  const auto kept = [&](const std::string &alias) {
+    return !deactivate && std::find(listed.begin(), listed.end(), alias) != listed.end();
+  };
+  // Steps 12 b and 13, passed on as step 15 d (an entry still being activated is deactivated at the owning server
+  // too: its activation may have taken effect there).
+  for (auto &[alias, entry] : entries) {
+    if (kept(alias) || entry.status == "deactivating") continue;
+    entry.status = "deactivating";
+    entry.publish_id = publish_id;
+    onward.emplace_back(alias, false);
+  }
+  // Steps 12 a and 12 c, passed on as steps 15 a and 15 c.
+  if (!deactivate)
+    for (const auto &alias : listed) {
+      auto &entry = entries[alias];
+      if (entry.status == "activated" || entry.status == "activating") continue;
+      entry.status = "activating";
+      entry.publish_id = publish_id;
+      entry.take_over = take_over;
+      onward.emplace_back(alias, true);
+    }
+  return onward;
+}
+
 } // namespace mcx

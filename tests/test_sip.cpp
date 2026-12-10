@@ -618,7 +618,18 @@ void run_call_server(const std::string &directory) {
   bool reject_pending = false;
   std::chrono::steady_clock::time_point answer_at;
   mcx::SipCallbacks callbacks;
+  // RFC 3261 section 14.1: the client's re-INVITE without an offer, answered with one; its ACK carries the answer.
+  bool offerless_pending = false;
+  int offerless_acked = 0, offerless_media = 0;
+  callbacks.on_media = [&](std::string_view, const mcx::MediaDescription &) {
+    if (offerless_pending) ++offerless_media;
+  };
   callbacks.on_ack = [&](std::string_view id) {
+    if (offerless_pending) {
+      offerless_pending = false;
+      ++offerless_acked;
+      return;
+    }
     ++update_ack;
     // The first ACK completes initial admission; reverse only the update.
     if (update_ack == 2) reverse_dialog = id;
@@ -701,6 +712,15 @@ void run_call_server(const std::string &directory) {
     if (message.method == "INVITE") {
       if (mcx::get_header(message.headers, "X-Test-Change") == "reject") {
         response.status_code = 488;
+        return response;
+      }
+      if (mcx::get_header(message.headers, "X-Test-Change") == "offerless") {
+        // RFC 3261 section 13.3.1: a re-INVITE without an offer is answered with one in the 2xx.
+        check(!message.remote_media && message.body == "<offerless/>" &&
+                  message.content_type == "application/test+xml",
+              "a re-INVITE without an offer carries only its application body");
+        offerless_pending = true;
+        response.local_media = call_media(42000);
         return response;
       }
       if (mcx::get_header(message.headers, "X-Test-Change") == "emergency") {
@@ -820,6 +840,8 @@ void run_call_server(const std::string &directory) {
   check(update_ack == 4, "application observes deferred initial, two accepted and one deferred update ACK only");
   check(deferred_requests == 3, "out-of-dialog MESSAGE, in-dialog INFO and re-INVITE were deferred");
   check(reverse_result == 200, "reverse re-INVITE succeeds after receiving ACK");
+  check(offerless_acked == 1 && offerless_media == 1,
+        "the ACK of the 2xx to a re-INVITE without an offer carries the SDP answer (RFC 3264 section 4)");
   check(refer_received == 1, "the out-of-dialog REFER reached the application");
   check(update_result == 200 && update_answer_sdp, "the UPDATE is answered 200 (OK) with an SDP answer (RFC 3311)");
   // Two INFO requests are accepted; a third carries X-Test-Fail and is refused.
@@ -981,6 +1003,16 @@ void run_call_client(const std::string &directory) {
   for (int iteration = 0; iteration < 500 && !retried; ++iteration) engine.poll(std::chrono::milliseconds(10));
   check(retried == 200,
         "accepted re-INVITE after rejection clears pending transaction state, status=" + std::to_string(retried));
+  int offerless = 0;
+  engine.reinvite_without_offer(
+      dialog, mcx::make_sdp(call_media(43000), 7, 2), {{"application/test+xml", "<offerless/>"}},
+      [&](const mcx::SipResponse &response) {
+        offerless = response.status_code;
+        check(response.body.find("m=audio") != std::string::npos, "the 2xx to a re-INVITE without an offer offers");
+      },
+      {{"X-Test-Change", "offerless"}});
+  for (int iteration = 0; iteration < 500 && !offerless; ++iteration) engine.poll(std::chrono::milliseconds(10));
+  check(offerless == 200 && disconnected == 0, "a re-INVITE without an offer completes");
   int deferred_message = 0, deferred_info = 0, deferred_change = 0;
   auto deferred_reply = [](int &status) {
     return [&status](const mcx::SipResponse &response) {
@@ -1180,6 +1212,33 @@ void run_register_digest(const std::string &directory) {
   check(removed_status == 200, "the registration is removed with Expires 0");
   if (removed_status != 200) std::cerr << "registration diagnostic: registered=" << registered << " message="
                                        << message_status << " error='" << error << "'\n";
+  engine.stop();
+}
+
+//------------------------------------------------------------------------------
+// Role "register-network-auth", against the raw registrar of run_sip_tls.py (TS 33.203 clauses N.2.1.1 SM12 and
+// N.2.2.2): the registrar accepts the digest response but its 200 (OK) carries a wrong response digest, or none; the
+// registration fails ("the UE shall consider registration as failed") and is not refreshed.
+void run_register_network_auth(const std::string &directory) {
+  auto config = process_config(directory, 15062, "sip:registering@openmcx.test", "sip:127.0.0.1:15063;transport=tls");
+  if (std::getenv("OPENMCX_SIP_TEST_TCP")) config.core_uri = "sip:127.0.0.1:15063;transport=tcp";
+  config.username = "registering-user";
+  config.password = "registering-test-password";
+  std::string error;
+  mcx::SipCallbacks callbacks;
+  callbacks.on_error = [&](std::string_view text) { error = text; };
+  mcx::SipEngine engine(config, callbacks);
+  engine.start();
+  int status = 0, answers = 0;
+  engine.register_account(4, [&](const mcx::SipResponse &response) {
+    status = response.status_code;
+    ++answers;
+  });
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (answers == 0 && std::chrono::steady_clock::now() < deadline) engine.poll(std::chrono::milliseconds(10));
+  check(answers == 1 && status == 403, "a 2xx that does not authenticate the network fails the registration");
+  check(error.find("does not authenticate the network") != std::string::npos, "the failure is reported");
+  if (status != 403) std::cerr << "network authentication diagnostic: status=" << status << " error='" << error << "'\n";
   engine.stop();
 }
 
@@ -1384,6 +1443,8 @@ int main() {
         run_notify_first(certificate_directory);
       } else if (std::string_view(role) == "register-digest") {
         run_register_digest(certificate_directory);
+      } else if (std::string_view(role) == "register-network-auth") {
+        run_register_network_auth(certificate_directory);
       } else if (std::string_view(role) == "bye-auth-server") {
         run_bye_auth_server(certificate_directory);
       } else if (std::string_view(role) == "transaction-failure") {

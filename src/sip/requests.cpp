@@ -281,7 +281,25 @@ bool SipEngine::Impl::retry_with_credentials(const resip::SipMessage &challenge,
     report_error("SIP digest authentication: no challenge this endpoint can answer");
     return false;
   }
-  if (entry.purpose == Purpose::registration && registration) registration->cseq = cseq.sequence();
+  if (entry.purpose == Purpose::registration && registration) {
+    registration->cseq = cseq.sequence();
+    // TS 33.203 clause N.2.1.1 (SM12): what the home network's response digest in the 2xx has to be (RFC 7616
+    // section 3.5: the response with A2 = ":" request-uri), for a response made with qop "auth".
+    registration->network_digest.reset();
+    if (request->exists(resip::h_Authorizations) && !request->header(resip::h_Authorizations).empty()) {
+      const auto &sent = request->header(resip::h_Authorizations).back();
+      resip::DigestType type = resip::MD5;
+      if (sent.exists(resip::p_qop) && resip::isEqualNoCase(sent.param(resip::p_qop), resip::Symbols::auth) &&
+          resip::Helper::isDigestAlgorithmSupported(sent, type)) {
+        const auto rspauth = resip::Helper::makeResponseDigest(
+            resip::Data(config.username), resip::Data(config.password), sent.param(resip::p_realm), resip::Data::Empty,
+            sent.param(resip::p_uri), sent.param(resip::p_nonce), sent.param(resip::p_qop), sent.param(resip::p_cnonce),
+            sent.param(resip::p_nc), nullptr, type);
+        registration->network_digest = Registration::NetworkDigest{rspauth.c_str(), sent.param(resip::p_cnonce).c_str(),
+                                                                   sent.param(resip::p_nc).c_str()};
+      }
+    }
+  }
   // A request of a dialog: its CSeq is the dialog's next one; a retried INVITE or offer keeps the dialog's view.
   const auto purpose = entry.purpose;
   const auto dialog_id = entry.dialog_id;
@@ -440,6 +458,20 @@ void SipEngine::Impl::register_digest(unsigned expires, std::string_view content
 void SipEngine::Impl::registration_result(const resip::SipMessage &message) {
   if (!registration) return;
   const int status = status_of(message);
+  // TS 33.203 clauses N.2.1.1 (SM12) and N.2.2.2: "If the comparison fails the UE shall abort the communication";
+  // "the UE shall consider registration as failed". The registration is not refreshed, and the application gets a
+  // failure in place of the 2xx.
+  if (status / 100 == 2 && message.isFromWire() && !network_authenticated(message)) {
+    report_error("SIP digest: the registrar's 2xx does not authenticate the network (Authentication-Info, "
+                 "TS 33.203 clause N.2.1.1)");
+    const auto handler = std::move(registration->handler);
+    registration.reset();
+    SipResponse failure;
+    failure.status_code = 403;
+    failure.reason = "Network authentication failed";
+    dispatch_response(failure, handler);
+    return;
+  }
   if (status / 100 == 2 && registration->expires > 0) {
     unsigned granted = registration->expires;
     bool contact_found = false;
@@ -471,6 +503,49 @@ void SipEngine::Impl::registration_result(const resip::SipMessage &message) {
     response.reason = "Invalid SIP response";
   }
   dispatch_response(response, registration->handler);
+}
+
+//------------------------------------------------------------------------------
+// TS 33.203 clause N.2.1.1 (SM12), RFC 7616 section 3.5: whether the 2xx to a REGISTER authenticates the home network:
+// its Authentication-Info carries the response digest (rspauth) expected for the digest response the REGISTER was sent
+// with, and repeats its cnonce and nonce count. True as well when the REGISTER carried no response with qop "auth"
+// (a registrar that offers no qop, as OpenMCX 1.0.0 did, gives nothing to compare).
+bool SipEngine::Impl::network_authenticated(const resip::SipMessage &message) const {
+  if (!registration || !registration->network_digest) return true;
+  const auto &expected = *registration->network_digest;
+  std::string text;
+  try {
+    text = std::string(get_header(response_from(message).headers, "Authentication-Info"));
+  } catch (const std::exception &) {
+    return false;
+  }
+  // auth-param = name "=" ( token / quoted-string ), separated by commas (RFC 7616 section 3.5).
+  std::map<std::string, std::string> values;
+  for (std::size_t at = 0; at < text.size();) {
+    const auto equals = text.find('=', at);
+    if (equals == std::string::npos) break;
+    auto key = sip_detail::ascii_lower(text.substr(at, equals - at));
+    key.erase(0, key.find_first_not_of(" \t,"));
+    key.erase(key.find_last_not_of(" \t") + 1);
+    std::size_t end = 0;
+    std::string value;
+    if (equals + 1 < text.size() && text[equals + 1] == '"') {
+      end = text.find('"', equals + 2);
+      if (end == std::string::npos) break;
+      value = text.substr(equals + 2, end - equals - 2);
+      end = text.find(',', end);
+    } else {
+      end = text.find(',', equals);
+      value = text.substr(equals + 1, (end == std::string::npos ? text.size() : end) - equals - 1);
+      value.erase(0, value.find_first_not_of(" \t"));
+      value.erase(value.find_last_not_of(" \t") + 1);
+    }
+    values[key] = value;
+    if (end == std::string::npos) break;
+    at = end + 1;
+  }
+  return sip_detail::ascii_lower(values["rspauth"]) == sip_detail::ascii_lower(expected.rspauth) &&
+         values["cnonce"] == expected.cnonce && values["nc"] == expected.nc;
 }
 
 //------------------------------------------------------------------------------

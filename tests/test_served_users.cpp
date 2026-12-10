@@ -245,11 +245,42 @@ void Clause_9_2_1_4_CskRenewalDue() {
   assert(csk_renewal_due(csk, 1940, 600, 120));
   assert(!csk_renewal_due(std::nullopt, 5000, 600, 120));
 }
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 7.2.2 step 3 with TS 33.180 clause 9.2.1.2: the CSK of a renewed service authorisation replaces
+// the one held; the one replaced is found by its CSK-ID for received content during the grace period only, and a new
+// binding keeps no earlier CSK.
+void Clause_9_2_1_2_ReplacedCsk() {
+  ServedUser user;
+  keying::KeyMessage first, second, third;
+  first.csb_id = 0x20000001;
+  second.csb_id = 0x20000002;
+  third.csb_id = 0x20000003;
+  replace_csk(user, first, false, 1000);
+  assert(user.csk && user.csk->csb_id == first.csb_id && !user.csk_replaced);
+  assert(receiving_csk(user, first.csb_id, 1000) == &*user.csk);
+  assert(!receiving_csk(user, second.csb_id, 1000));
+  // A renewal: the new CSK is the one held, the old one opens received content for the grace period.
+  replace_csk(user, second, true, 2000);
+  assert(user.csk->csb_id == second.csb_id && user.csk_replaced && user.csk_replaced->csb_id == first.csb_id);
+  assert(receiving_csk(user, second.csb_id, 2000) == &*user.csk);
+  assert(receiving_csk(user, first.csb_id, 2000 + csk_replaced_grace_s) == &*user.csk_replaced);
+  assert(!receiving_csk(user, first.csb_id, 2001 + csk_replaced_grace_s));
+  assert(receiving_csk(user, second.csb_id, 2001 + csk_replaced_grace_s) == &*user.csk);
+  // The next renewal replaces the second; the first is gone.
+  replace_csk(user, third, true, 2010);
+  assert(user.csk_replaced->csb_id == second.csb_id && !receiving_csk(user, first.csb_id, 2010));
+  assert(receiving_csk(user, second.csb_id, 2010));
+  // A new binding (an initial publication): no earlier CSK is kept.
+  replace_csk(user, first, false, 2020);
+  assert(user.csk->csb_id == first.csb_id && !user.csk_replaced && !receiving_csk(user, third.csb_id, 2020));
+}
 } // namespace
 
 int main() {
   Clause_7_3_3_ByIdentity();
   Clause_9_2_1_4_CskRenewalDue();
+  Clause_9_2_1_2_ReplacedCsk();
   Clause_9_3_1_AffiliationDocuments();
   Listed();
   Clause_7_3_4_Dispatch();

@@ -91,9 +91,9 @@ std::optional<SipResponse> DataServer::open_signalling(const std::string &sip, S
       event("mcdata_csk_upload_opened_later", {{"user_id", found->second.id}, {"method", message.method}});
       return std::nullopt;
     }
-    if (key) parts = open_from(*key, std::move(parts));
+    if (key) parts = open_from(found->second, std::move(parts));
     try {
-      parts = decrypt_xml(xml, std::move(parts));
+      parts = decrypt_xml(xml, std::move(parts), &found->second);
     } catch (const std::exception &error) {
       // TS 24.282 clause 6.5.2.4.2 steps 1 and 3.
       ++xml_refused_;
@@ -131,11 +131,20 @@ SipResponse DataServer::dispatch(const SipMessage &request) {
     if (request.method == "OPTIONS") return response;
     // A request within a dialog of a communication this participating function relays (split.cpp).
     if (auto relayed = relay_in_dialog(request)) return *relayed;
+    // A request of the controlling function within a communication passed on from a pre-established session.
+    if (auto relayed = pre_relay_in_dialog(request)) return *relayed;
     if (request.method == "NOTIFY" && get_header(request.headers, "Event") == "xcap-diff") {
       if (auto notified = group_documents_notified(request)) return *notified;
       // TS 24.484 clause 6.3.13.2.3: a NOTIFY of the subscription to the MCData service configuration document.
       if (auto notified = service_config_client_.notified(request)) return *notified;
     }
+    // TS 24.282 clause 22.2.2.2.7: the NOTIFY of the server owning an alias, on this serving server's subscription.
+    if (request.method == "NOTIFY" && alias_upstream_.contains(request.dialog_id)) return owner_alias_notify(request);
+    // TS 24.282 clause 8.3.2.10: a NOTIFY on a subscription to another user's affiliation status forwarded from here.
+    if (request.method == "NOTIFY")
+      if (const auto relay = subscription_relays_.find(request.dialog_id);
+          relay != subscription_relays_.end() && relay->second->upstream_dialog == request.dialog_id)
+        return relayed_affiliation_notify(request, relay->second);
     const auto event_name = std::string(get_header(request.headers, "Event"));
     if (request.method == "PUBLISH" && event_name == "poc-settings") return authorise(request);
     // TS 24.282 clause 7.3.2: the SIP core's third-party REGISTER.
@@ -190,7 +199,8 @@ SipResponse DataServer::dispatch(const SipMessage &request) {
       if (is_gdd_subscribe(request)) return gdd_subscribe(request, *user);
       // An initial SUBSCRIBE targets the PSI; an in-dialog one the server's contact.
       if (request.request_uri != service_uri_ && request.dialog_id != user->subscription &&
-          !other_affiliation_subscriptions_.find(request.dialog_id))
+          !other_affiliation_subscriptions_.find(request.dialog_id) &&
+          !subscription_relays_.contains(request.dialog_id))
         return reject(404, "", asserted, "affiliation-subscription");
       return affiliation_subscribe(request, *user);
     }

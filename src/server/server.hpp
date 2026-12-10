@@ -195,7 +195,10 @@ protected:
     // set when the members are invited; with any, TNG1 (acknowledged call setup timer) runs until tng1_deadline
     // (0: never started). invited: the members an invitation was sent to. refused: the final SIP 4xx, 5xx or 6xx
     // status of each invited member that sent one. proceeded_without: the SIP 200 (OK) to the originator carried
-    // warning 111, so that the SIP INFO request with the <non-acknowledged-user> elements follows its ACK.
+    // warning 111, so that the SIP INFO request with the <non-acknowledged-user> elements follows its ACK. At the
+    // controlling function of a temporary group session, required also holds each constituent group whose
+    // non-controlling function gave the indication of required group members while TNG1 ran (clause 10.1.1.4.2); the
+    // non-controlling function runs the timer for the required members of its own group (clause 10.1.1.5.2.2).
     std::set<std::string> required, invited;
     std::map<std::string, int> refused;
     std::uint64_t tng1_deadline = 0;
@@ -264,10 +267,20 @@ protected:
     // group's clients, and the arbitrator is not used. nc_merged: the group's call was ongoing and was joined to the
     // temporary group session (clause 10.1.1.5.2.3); it is split again when that session ends (clause 10.1.1.5.2.4).
     // nc_speaker: the current speaker, sent in a SIP INFO request once the ACK arrives (clause 10.1.1.5.2.3 step 9).
+    // nc_originated: the call was placed by a client of the group on the temporary group and this function sent the
+    // INVITE to the controlling function (clause 10.1.1.5.5); nc_origin_pending: that INVITE has no final response
+    // yet, and the client is answered when it comes. While nc_temporary is set, the call's priority is the one the
+    // controlling function gave in its INVITE (priority, call_priority), not the group's own.
     std::unique_ptr<NonControllingRelay> non_controlling;
     std::string nc_temporary, nc_link;
-    bool nc_merged = false;
+    bool nc_merged = false, nc_originated = false, nc_origin_pending = false;
     std::optional<FloorRequestBody> nc_speaker;
+    // TS 24.380 clauses 6.5.2.3.2 and 6.5.2.3.3 step 2: the active floor request queue of a call joined to the
+    // temporary group session, kept at the switch (step 1), and sent to the controlling function as Floor Requests
+    // once the ACK came (nc_acked) and the controlling function has given the floor state over the link
+    // (nc_floor_heard): it discards floor control messages in 'G: Initialising' (clause 6.3.4.1).
+    std::vector<QueuedFloorRequest> nc_queue;
+    bool nc_acked = false, nc_floor_heard = false;
   };
 
   //------------------------------------------------------------------------------
@@ -300,10 +313,29 @@ protected:
     // returned with the arbitration's answer (TS 24.380 clauses 6.3.4.8.4 step 1c i and 6.5.4.6).
     // awaiting_floor_info: its 200 (OK) said "floor-taken", and the SIP INFO with the floor request is awaited
     // (TS 24.379 clause 10.1.1.4.1.2, 2xx step 3).
-    bool function_link = false, awaiting_floor_info = false;
+    // link_required (controlling function): its SIP 183 (Session Progress) carried the indication of required group
+    // members (<required>, TS 24.379 clause 10.1.1.4.2 item 4), so that its SIP 200 (OK) is awaited while TNG1 runs;
+    // link_without_required: its SIP 200 (OK) carried warning 111 (it proceeded without all its required members).
+    bool function_link = false, awaiting_floor_info = false, link_required = false, link_without_required = false;
     std::string link_peer; // the other function's server (peers_), for its SDP address
     std::string link_talker;
     std::optional<TrackInfo> link_track;
+
+    // At the controlling function: the Floor Requests of other clients behind the same non-controlling function, made
+    // while the constituent group's floor participant holds the floor or a queued request for another client (local
+    // policy, src/mcptt/floor_control.cpp); each is passed to the arbitration in turn once that one ends. Kept in
+    // arrival order. link_notice_track: the Track Info a notice to one of them carries (send_floor_notice).
+    struct LinkWaiting {
+      TrackInfo track;
+      std::string user;
+      std::uint8_t priority{};
+    };
+
+    std::vector<LinkWaiting> link_waiting;
+    std::optional<TrackInfo> link_notice_track;
+    // TS 24.380 clause 6.5.2.3.3 step 2a i: the client's last Floor Request, whose fields go to the controlling
+    // function if the request is queued when the call is joined to a temporary group session.
+    std::optional<FloorPacket> floor_request;
     // This server answered the user's INVITE with a 2xx and waits for its ACK: the user, which offered, is ready to
     // receive media (RFC 3264 section 5.1), and this server, having sent its answer, may send it media at once
     // (section 6.1). The leg receives the call's media from then on; it takes part in it once confirmed (active).
@@ -675,6 +707,14 @@ protected:
     return user.peer.empty() ? headers : route_to(user.peer, std::move(headers));
   }
 
+  // TS 24.379 clauses 10.1.1.4.1.1 step 2, 6.3.3.1.7 step 2 and 6.3.3.1.11 step 4 (and the other requests of the
+  // controlling function to a user): the Request-URI of a request to a user served by a peer is the PSI of that peer's
+  // participating function, the user being named in <mcptt-request-uri>; a user served here is reached at its public
+  // user identity. MCVideo (TS 24.281, the same clauses) still addresses the user's MC service ID to the peer.
+  std::string user_request_uri(const User &user) const {
+    return user.peer.empty() || svc_.service != Service::mcptt ? user.sip : peers_.at(user.peer).service_uri;
+  }
+
   std::string group_controller(const std::string &group) const;
 
   // Private, first-to-answer, ambient listening and ad hoc calls are controlled
@@ -704,6 +744,8 @@ protected:
 
   // The entry of a user served by a peer, learned from its affiliations and requests (split.cpp).
   User &peer_served(const std::string &id, const std::string &peer);
+  // The users served by peers from the configuration (<service>.participating_servers, split.cpp).
+  void configured_peer_users(const Json &servers);
 
   unsigned media_offset() const;
   // The media port pairs one server hands out from media.rtp_port (offsets 0 to 98 in steps of two): one per leg or
@@ -748,6 +790,8 @@ protected:
   // The user served here a peer's request is for: its public user identity, or its MC service ID (the Request-URI a
   // controlling server uses for a user served by a peer, peer_served); nullptr for none.
   User *served_target(const std::string &uri);
+  // The user served here that a peer's controlling function addressed at this function's PSI (psi_target, split.cpp).
+  User *psi_target(const SipMessage &message, const std::string &peer);
 
   std::string session_alias(const std::string &peer, const std::string &remote);
 
@@ -2397,6 +2441,18 @@ protected:
   bool non_controlling_request(const SipMessage &message, const std::string &peer, SipResponse &response);
   SipResponse non_controlling_invite(const SipMessage &message, const std::string &peer, const McpttInfo &info);
   // The leg between the functions confirmed (ACK or 2xx), or gone (TS 24.379 clause 10.1.1.5.2.4).
+  void link_progress(const std::shared_ptr<Leg> &leg, const SipResponse &answer);
+  // TS 24.379 clause 10.1.1.5.5 and 6.3.4.1.4: a call on a temporary group placed from a constituent group goes
+  // through that group's non-controlling function. constituent_function: the server of that function for the call
+  // request, when it is not the temporary group's controlling function (empty otherwise); temporary_origin_request:
+  // this server is that function; constituent_request, constituent_invite: the controlling function of the
+  // temporary group takes the non-controlling function's INVITE (clause 10.1.1.4.2 step 14 f)).
+  std::string constituent_function(const McpttInfo &info) const;
+  bool temporary_origin_request(const SipMessage &message, User &user, const McpttInfo &info, SipResponse &response);
+  void temporary_origin_answered(const std::shared_ptr<Leg> &link, const std::shared_ptr<Session> &session);
+  bool constituent_request(const SipMessage &message, const std::string &peer, SipResponse &response);
+  SipResponse constituent_invite(const SipMessage &message, const std::string &peer, const McpttInfo &info);
+  bool link_offer_refused(const SipMessage &message, SipResponse &response) const;
   void link_confirmed(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session);
   void link_gone(const std::shared_ptr<Leg> &leg, const std::shared_ptr<Session> &session);
   // TS 24.380 clause 6.5.5.2.2: a client of the group joins the non-controlling function's floor participant
@@ -2405,6 +2461,9 @@ protected:
   // TS 24.380 clauses 6.5.4 and 6.5.5: a floor control message at the non-controlling function, from a client
   // (from_client) or from the controlling function; the relayed messages are sent on.
   void non_controlling_floor(Leg &leg, const FloorPacket &packet);
+  // TS 24.380 clause 6.5.2.3.3 steps 2 and 3: the active floor request queue of a joined call goes to the controlling
+  // function, once it can take it (Session::nc_queue).
+  void move_floor_queue(Session &session);
   void non_controlling_output(const Session &session, NonControllingFloor::Output output);
   // TS 24.380 clauses 6.5.4.12 and 6.5.4.13: RTP media at the non-controlling function.
   void non_controlling_audio(Leg &leg, const Datagram &datagram);

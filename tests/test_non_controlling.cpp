@@ -215,6 +215,46 @@ void test_refusals_and_release() {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clauses 6.5.2.3.2 and 6.5.2.3.3 steps 2 and 3: the active floor request queue of a call joined to a
+// temporary group session goes up as Floor Requests in its order (the client's own fields, its temporary identifier in
+// a Track Info field, its User ID), without asking an acknowledgement, and the requests wait in the passive floor
+// request queue; the client holding the floor and an unknown one are skipped. The arbitration gives its queue in
+// grant order.
+void test_move_queue() {
+  FloorArbitratorOptions options;
+  options.queue_enabled = true;
+  FloorArbitrator arbitrator({carol, dave, "sip:erin@mcx.test"}, options);
+  arbitrator.request(carol, 0, 1, true);
+  arbitrator.request(dave, 0, 2, true);
+  arbitrator.request("sip:erin@mcx.test", 0, 7, true);
+  const auto queued = arbitrator.queued_requests();
+  check(queued.size() == 2 && queued[0] == QueuedFloorRequest{"sip:erin@mcx.test", 7, 0} &&
+            queued[1] == QueuedFloorRequest{dave, 2, 0},
+        "active floor request queue in grant order");
+
+  NonControllingFloor floor(next_reference);
+  floor.add(carol, true, "unknown", false, true);
+  floor.add(dave, true);
+  floor.add("sip:erin@mcx.test", true, "dispatcher", true);
+  const auto dave_ref = *floor.reference(dave), erin_ref = *floor.reference("sip:erin@mcx.test");
+  auto out = floor.move_queue({{"sip:erin@mcx.test", {FloorType::Request, true, 5, {priority_field(7)}}},
+                               {dave, {FloorType::Request, false, 0, {priority_field(2)}}},
+                               {carol, {FloorType::Request, false, 0, {priority_field(1)}}},
+                               {"sip:frank@mcx.test", {FloorType::Request, false, 0, {}}}});
+  check(out.upstream.size() == 2 && out.downstream.empty(), "one Floor Request per queued client, none to clients");
+  check(read_track_info(*field(out.upstream[0], FloorFieldId::TrackInfo)) == TrackInfo{1, "dispatcher", {erin_ref}} &&
+            read_priority(*field(out.upstream[0], FloorFieldId::FloorPriority)) == 7 && !out.upstream[0].ack_required &&
+            !field(out.upstream[0], FloorFieldId::UserId),
+        "first queued request with its Track Info, no User ID under privacy");
+  check(read_track_info(*field(out.upstream[1], FloorFieldId::TrackInfo)).references ==
+                std::vector<std::uint32_t>{dave_ref} &&
+            read_user_id(*field(out.upstream[1], FloorFieldId::UserId)) == dave,
+        "second queued request with the User ID");
+  check(floor.passive_queue() == std::vector<std::string>{"sip:erin@mcx.test", dave}, "passive queue in order");
+  check(floor.move_queue({}).upstream.empty(), "no active queue, nothing sent");
+}
+
+//------------------------------------------------------------------------------
 // Helper: temporary identifiers 101, 102, ... for the MCVideo cases.
 std::uint32_t video_reference() {
   static std::uint32_t next = 100;
@@ -496,6 +536,7 @@ int main() {
   test_floor_request_body();
   test_relay();
   test_refusals_and_release();
+  test_move_queue();
   test_transmission_request_body();
   test_transmission_ack();
   test_transmission_relay();

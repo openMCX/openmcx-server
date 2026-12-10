@@ -176,6 +176,13 @@ public:
   // TS 24.380 clauses 6.5.5.3 and 6.5.5.4 with 6.5.4.2 to 6.5.4.5: a floor control message from a client.
   Output from_client(const std::string &client, const FloorPacket &packet);
 
+  // TS 24.380 clause 6.5.2.3.3 steps 2 and 3: the active floor request queue the function built up while it acted as
+  // the floor control server, first to be granted first: for each client's queued request (the Floor Request it sent,
+  // or one with only the Floor Priority it was queued with) a Floor Request to the controlling MCPTT function as
+  // clause 6.5.4.2 step 1 has it, and the request in the passive floor request queue. A client without a floor
+  // participant interface, or holding the permission to send media, is skipped.
+  Output move_queue(const std::vector<std::pair<std::string, FloorPacket>> &requests);
+
   // TS 24.380 clauses 6.5.4.6 to 6.5.4.11 and 6.5.4.17 with 6.5.5.3, 6.5.5.4 and 6.5.5.5.2: a floor control message
   // from the controlling MCPTT function.
   Output from_controlling(const FloorPacket &packet);

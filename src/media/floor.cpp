@@ -1391,6 +1391,14 @@ std::vector<FloorNotice> FloorArbitrator::release(std::string_view participant, 
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 6.5.2.3.3 step 2: the queued floor requests in the order they would be granted.
+std::vector<QueuedFloorRequest> FloorArbitrator::queued_requests() const {
+  std::vector<QueuedFloorRequest> out;
+  for (const auto &entry : queue_) out.push_back({entry.participant, entry.priority, entry.preemptive});
+  return out;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.380 clause 6.3.4.4.13: a Cancel Request on an empty queue gets '2' (step 1a ii); otherwise the queued floor
 // requests of the users listed, or all of them without a list, are removed (step 2a) with result '0', '3' (none of
 // the users listed queued) or '5' (some not queued) (step 2c ii); a removal cannot fail here, so neither '4' nor a

@@ -38,6 +38,12 @@ client-a and client-b hold pre-established sessions with the combined MCData ser
   - MDPE-07 client-a releases its session (clause 18.3.3.1.1); an SDS then goes on demand, with no REFER;
   - MDPE-08 the participating function releases client-b's session (clause 18.3.3.2.2: "pre-session-release").
 
+With separate participating and controlling MCData servers (the lab prepared with --split-mcdata too), the sessions are
+held by the participating servers (client-a's by mcdata-part-1, client-b's by mcdata-part-2), which pass the
+communications the clients start over them on to mcdata-server (clause 9.2.5.2.2.1 steps 11 to 14, the INVITE of clause
+9.2.5.1.1); a communication offered to a client goes on demand there, its session left free (clauses 9.2.5.2.2.2 and
+9.2.5.3.2.2 are not done with separate servers), which MDPE-02, -03, -05, -09 and -12 check instead.
+
 Specifications: TS 24.282 V19.7.0 (Rel-19), TS 24.582 V19.0.0 (Rel-19), RFC 3515, RFC 4488.
 """
 
@@ -68,7 +74,14 @@ def main():
     configs = {role: json.loads((generated / f'{role}.json').read_text()) for role in ROLES}
     ids = {role: configs[role]['mcdata']['user_id'] for role in ROLES}
     group = configs['client-a']['mcdata']['group_id']
-    server_cfg = json.loads((generated / 'mcdata-server.json').read_text())
+    # Separate participating and controlling MCData servers (--split-mcdata): each client's sessions are held by its
+    # participating server (client-a and client-c: mcdata-part-1; client-b and client-d: mcdata-part-2).
+    split = (generated / 'mcdata-part-1.json').exists()
+    serving = {
+        role: (('mcdata-part-1' if role in ('client-a', 'client-c') else 'mcdata-part-2') if split else 'mcdata-server')
+        for role in ROLES
+    }
+    server_cfg = json.loads((generated / f'{serving["client-a"]}.json').read_text())
     if server_cfg.get('mcdata', {}).get('resource_sharing', 'none') == 'none':
         parser.error('the fixture must be prepared with --mcdata --mcdata-pre-established')
     checks = []
@@ -85,7 +98,7 @@ def main():
     # ------------------------------------------------------------------------------
     def command(role, text):
         """Run one command in the role's container (the MCData server's or mcx-client's)."""
-        binary = 'openmcx-mcdata-server' if role == 'mcdata-server' else 'mcx-client'
+        binary = 'openmcx-mcdata-server' if role.startswith('mcdata-') else 'mcx-client'
         run = subprocess.run(
             cli + ['exec', '-T', role, binary, '--config', f'/config/{role}.json', '--command', text],
             capture_output=True,
@@ -114,7 +127,7 @@ def main():
 
     # ------------------------------------------------------------------------------
     def snapshot():
-        return {role: status(role) for role in ROLES + ['mcdata-server']}
+        return {role: status(role) for role in ROLES + sorted(set(serving.values()) | {'mcdata-server'})}
 
     # ------------------------------------------------------------------------------
     def wait(label, predicate, timeout=30):
@@ -143,7 +156,7 @@ def main():
     # ------------------------------------------------------------------------------
     def server_pre(role):
         """The MCData server's record of the role's session, or {}."""
-        for entry in status('mcdata-server').get('pre_sessions') or []:
+        for entry in status(serving[role]).get('pre_sessions') or []:
             if entry.get('user_id') == ids[role]:
                 return entry
         return {}
@@ -176,11 +189,12 @@ def main():
         return status(role).get('mcdata_media_result') or {}
 
     # ------------------------------------------------------------------------------
-    def server_count(name, **fields):
+    def server_count(name, service=None, **fields):
+        """The events of the participating server (client-a's unless service names another)."""
         return len(
             [
                 entry
-                for entry in events('mcdata-server', name)
+                for entry in events(service or serving['client-a'], name)
                 if all(entry.get(key) == value for key, value in fields.items())
             ]
         )
@@ -199,6 +213,18 @@ def main():
     def server_group():
         """The in-progress emergency or imminent peril state the server holds for the group."""
         return (status('mcdata-server').get('group_priority') or {}).get(group) or {}
+
+    # ------------------------------------------------------------------------------
+    def offered_to_b(label, before, extra=lambda: True):
+        """client-b is offered the communication over its session (combined server); with separate servers it is
+        offered on demand, its session left free (a communication offered over a session is not done there)."""
+        if split:
+            wait(
+                f'{label} client-b is offered it on demand (split: its session stays free)',
+                lambda: pre('client-b').get('established', 0) == before and free('client-b') and extra(),
+            )
+        else:
+            wait(f'{label} client-b is offered it over its session', lambda: pre('client-b').get('established', 0) > before and extra())
 
     # ------------------------------------------------------------------------------
     def close_session(role, label):
@@ -242,10 +268,7 @@ def main():
             'MDPE-09 every other member enters the in-progress emergency state',
             lambda: all(group_state(role).startswith('MDEG 2') for role in ('client-b', 'client-c', 'client-d')),
         )
-        check(
-            'MDPE-09 client-b is offered the communication over its session',
-            pre('client-b').get('established', 0) > b_offered,
-        )
+        offered_to_b('MDPE-09', b_offered)
         wait('MDPE-09 the server records the group\'s emergency state', lambda: server_group().get('emergency'))
         urgent = f'pre-urgent-{secrets.token_hex(3)}'
         command('client-a', f'sds-session send {urgent}')
@@ -329,12 +352,7 @@ def main():
             ),
         )
         check('MDPE-12 with a Resource-Priority', bool(media('client-a').get('resource_priority')))
-        wait(
-            'MDPE-12 client-b is offered the emergency communication over its session',
-            lambda: (
-                pre('client-b').get('established', 0) > b_offered and status('client-b').get('mcdata_session_emergency')
-            ),
-        )
+        offered_to_b('MDPE-12', b_offered, lambda: status('client-b').get('mcdata_session_emergency'))
         urgent = f'pre-urgent-1to1-{secrets.token_hex(3)}'
         command('client-a', f'sds-session send {urgent}')
         wait('MDPE-12 the emergency session carries the message', lambda: received('client-b', urgent))
@@ -408,12 +426,20 @@ def main():
         # MDPE-02 one-to-one standalone SDS: client-a over its session, client-b over its own.
         text = f'pre-1to1-{secrets.token_hex(3)}'
         a_done, b_done = pre('client-a').get('terminated', 0), pre('client-b').get('terminated', 0)
+        b_offered = pre('client-b').get('established', 0)
         refers = server_count('mcdata_pre_refer', user_id=ids['client-a'])
+        relayed = server_count('mcdata_pre_relayed_to_controller', user_id=ids['client-a'])
         command('client-a', f'sds-media {ids["client-b"]} {text}')
         wait(
             'MDPE-02 client-a\'s REFER reaches the participating function',
             lambda: server_count('mcdata_pre_refer', user_id=ids['client-a']) > refers,
         )
+        if split:
+            # TS 24.282 clause 9.2.5.2.2.1 steps 11 to 14: the INVITE of clause 9.2.5.1.1 to the controlling server.
+            wait(
+                'MDPE-02 mcdata-part-1 passes the communication on to the controlling server (clause 9.2.5.1.1)',
+                lambda: server_count('mcdata_pre_relayed_to_controller', user_id=ids['client-a']) > relayed,
+            )
         wait(
             'MDPE-02 client-b receives the SDS over the media plane from client-a',
             lambda: received('client-b', text) and received('client-b', text)[0].get('from') == ids['client-a'],
@@ -422,13 +448,16 @@ def main():
             'MDPE-02 client-a\'s communication ends with "terminated" (REFER "BYE", clause 9.2.5.4.2.1)',
             lambda: pre('client-a').get('terminated', 0) > a_done and pre('client-a').get('last_state') == 'terminated',
         )
-        wait(
-            'MDPE-02 client-b\'s communication is released with "terminate-request" (clause 9.2.5.4.2.2)',
-            lambda: (
-                pre('client-b').get('terminated', 0) > b_done
-                and pre('client-b').get('last_state') == 'terminate-request'
-            ),
-        )
+        if split:
+            offered_to_b('MDPE-02', b_offered)
+        else:
+            wait(
+                'MDPE-02 client-b\'s communication is released with "terminate-request" (clause 9.2.5.4.2.2)',
+                lambda: (
+                    pre('client-b').get('terminated', 0) > b_done
+                    and pre('client-b').get('last_state') == 'terminate-request'
+                ),
+            )
         check('MDPE-02 client-a\'s SDS was delivered', media('client-a').get('pre_established') is True)
         wait('MDPE-02 both sessions are free again', lambda: free('client-a') and free('client-b'))
 
@@ -441,7 +470,7 @@ def main():
                 f'MDPE-03 {role} receives the group SDS with the group named',
                 lambda role=role: received(role, text) and received(role, text)[0].get('group') == group,
             )
-        check('MDPE-03 client-b received it over its session', pre('client-b').get('established', 0) > b_offered)
+        offered_to_b('MDPE-03', b_offered)
         check('MDPE-03 client-a is not offered its own message', not received('client-a', text))
         wait('MDPE-03 both sessions are free again', lambda: free('client-a') and free('client-b'))
 
@@ -480,14 +509,24 @@ def main():
         # MDPE-05 an SDS session client-c opens with client-a, offered over client-a's session.
         a_offered, a_done = pre('client-a').get('established', 0), pre('client-a').get('terminated', 0)
         command('client-c', f'sds-session {ids["client-a"]}')
-        wait(
-            'MDPE-05 client-a is offered the SDS session over its session ("establish-request")',
-            lambda: (
-                pre('client-a').get('established', 0) > a_offered
-                and pre('client-a').get('last_state') == 'establish-request'
-                and status('client-a').get('mcdata_media_session')
-            ),
-        )
+        if split:
+            wait(
+                'MDPE-05 client-a is offered the SDS session on demand (split: its session stays free)',
+                lambda: (
+                    status('client-a').get('mcdata_media_session')
+                    and pre('client-a').get('established', 0) == a_offered
+                    and free('client-a')
+                ),
+            )
+        else:
+            wait(
+                'MDPE-05 client-a is offered the SDS session over its session ("establish-request")',
+                lambda: (
+                    pre('client-a').get('established', 0) > a_offered
+                    and pre('client-a').get('last_state') == 'establish-request'
+                    and status('client-a').get('mcdata_media_session')
+                ),
+            )
         first = f'pre-ct-c-{secrets.token_hex(3)}'
         command('client-c', f'sds-session send {first}')
         wait(
@@ -502,10 +541,11 @@ def main():
         )
         command('client-c', 'sds-session close')
         wait(
-            'MDPE-05 client-c leaves; the server releases client-a\'s part with "terminate-request"',
+            'MDPE-05 client-c leaves; the server releases client-a\'s part'
+            + (' (on demand)' if split else ' with "terminate-request"'),
             lambda: (
-                pre('client-a').get('terminated', 0) > a_done
-                and pre('client-a').get('last_state') == 'terminate-request'
+                (split or pre('client-a').get('terminated', 0) > a_done)
+                and (split or pre('client-a').get('last_state') == 'terminate-request')
                 and not status('client-a').get('mcdata_media_session')
             ),
         )
@@ -521,7 +561,7 @@ def main():
 
         # MDPE-06 the participating function's modification.
         modified = server_count('mcdata_pre_session_modified_by_server', user_id=ids['client-a'], status=200)
-        command('mcdata-server', f'pre-session-modify {ids["client-a"]}')
+        command(serving['client-a'], f'pre-session-modify {ids["client-a"]}')
         wait(
             'MDPE-06 the participating function\'s re-INVITE is answered 200',
             lambda: (
@@ -549,7 +589,7 @@ def main():
         )
 
         # MDPE-08 the participating function's release.
-        command('mcdata-server', f'pre-session-release {ids["client-b"]}')
+        command(serving['client-b'], f'pre-session-release {ids["client-b"]}')
         wait(
             'MDPE-08 the participating function releases client-b\'s session and client-b has none',
             lambda: status('client-b').get('mcdata_pre_session') is None and not server_pre('client-b'),

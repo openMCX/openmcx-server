@@ -53,6 +53,12 @@ the raw requests of affiliation_other_probe.py --service mcdata:
     5) with client-a as the requester, its 200 (OK) comes back to client-a, and client-c's acceptance (clause 8.2.5)
     affiliates it to operations-nosds, which client-a's subscription reports;
   - MD-06 client-a's de-subscription ends its subscription at mcdata-server.
+On separate MCData servers (--split-mcdata: client-a and client-c at mcdata-part-1, client-b and client-d at
+mcdata-part-2, mcdata-server controlling) the target is client-d and the user without the rights client-c, so that
+every request above is forwarded by mcdata-part-1 and mcdata-server to mcdata-part-2 (TS 24.282 clauses 8.3.2.9 and
+8.3.2.10; the MESSAGE of negotiated mode likewise), which decides; then:
+  - MD-07 both forwarding servers logged each request forwarded and each final response and NOTIFY forwarded back,
+    keep no forwarded subscription after its end, and the 404 was decided by the controlling server.
 
 Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 24.484 (Rel-19), RFC 3903, RFC 6665.
 """
@@ -87,6 +93,7 @@ def main():
     # A split lab has an MCData server too, without the MCData groups of --mcdata: the MCData part runs on one server.
     split = 'mcptt-part-1' in services
     mcdata = 'mcdata-server' in services and not split
+    split_data = mcdata and 'mcdata-part-1' in services
     if not split and not mcdata:
         parser.error('this scenario needs a split lab or a lab with MCData')
     tls = '--disable-tls' not in ' '.join(str(part) for part in services.get('client-a', {}).get('command', []))
@@ -202,33 +209,40 @@ def main():
         group = configs['client-a']['mcdata']['group_id']
         group_user, domain = group.split(':', 1)[1].split('@', 1)
         extra = f'sip:{group_user}-nosds@{domain}'
-        target = data['client-c']
+        # On separate MCData servers (--split-mcdata: client-a and the target at mcdata-part-1, client-b and client-d
+        # at mcdata-part-2 under the controlling mcdata-server) the target is served by the other participating
+        # server than the requester, and the user without the rights by the requester's: every request goes through
+        # mcdata-part-1 and mcdata-server to mcdata-part-2 (TS 24.282 clauses 8.3.2.9 and 8.3.2.10).
+        target_role, other_role = ('client-d', 'client-c') if split_data else ('client-c', 'client-b')
+        home = 'mcdata-part-2' if split_data else 'mcdata-server'
+        servers = ('mcdata-part-1', 'mcdata-server', 'mcdata-part-2') if split_data else ('mcdata-server',)
+        target = data[target_role]
         both = {group, extra}
         unknown = 'sip:nobody-served.mcdata@' + domain
         # For verify_mcdata_affiliation_other.py.
         observations['mcdata_ids'] = dict(requester=data['client-a'], target=target, unknown=unknown)
 
         def served():
-            """mcdata-server's record of client-c."""
-            return status('mcdata-server').get('users', {}).get(target, {})
+            """The record of the target at the MCData server serving it."""
+            return status(home).get('users', {}).get(target, {})
 
         def server_groups():
             return set(served().get('groups', []))
 
         def own_groups():
-            """The groups client-c's own client counts itself affiliated to (its own NOTIFY)."""
-            return set(status('client-c').get('mcdata_affiliations') or [])
+            """The groups the target's own client counts itself affiliated to (its own NOTIFY)."""
+            return set(status(target_role).get('mcdata_affiliations') or [])
 
         def seen_by_a():
-            """client-c's affiliation as client-a's subscription reports it."""
+            """the target's affiliation as client-a's subscription reports it."""
             return (status('client-a').get('mcdata_target_affiliations') or {}).get(target, {})
 
         def subscriptions():
-            return status('mcdata-server').get('affiliation_subscriptions', [])
+            return status(home).get('affiliation_subscriptions', [])
 
         def snapshot():
-            return dict(server=served(), own=status('client-c').get('mcdata_affiliations'), seen_by_a=seen_by_a(),
-                        subscriptions=subscriptions(), command=status('client-c').get('mcdata_affiliation_command'))
+            return dict(server=served(), own=status(target_role).get('mcdata_affiliations'), seen_by_a=seen_by_a(),
+                        subscriptions=subscriptions(), command=status(target_role).get('mcdata_affiliation_command'))
 
         def probe(name, sender, user, groups, if_match=None, subscribe=False):
             """affiliation_other_probe.py --service mcdata in sender's container; records and returns [status, ...]."""
@@ -248,38 +262,43 @@ def main():
         for role in ids:
             wait(f'MD-00 {role} MCData-authorised and affiliated',
                  lambda role=role: status(role).get('mcdata_authorized') and status(role).get('mcdata_affiliated'), 90)
-        wait(f'MD-00 client-c affiliated to {group} alone at mcdata-server and in its client',
-             lambda: server_groups() == {group} and own_groups() == {group}, 30, snapshot)
-        for role in ('client-a', 'client-b'):
+        # The target's starting groups: client-c's is the group alone; client-d of a split lab has the alert-only
+        # group too (its configuration in the split labs).
+        wait(f'MD-00 the target affiliated to {group} (and not {extra}) at its MCData server as in its client',
+             lambda: group in server_groups() and extra not in server_groups() and own_groups() == server_groups(),
+             30, snapshot)
+        alone = server_groups()
+        both = alone | {extra}
+        for role in ('client-a', other_role):
             for name in ('affiliation_probe.py', 'affiliation_other_probe.py', 'sip_negative.py'):
                 subprocess.run(cli + ['cp', str(HERE / name), f'{role}:/tmp/{name}'], check=True, capture_output=True)
 
         # MD-01 clauses 8.2.3, 8.3.2.4 and 8.3.2.5.
         command('client-a', f'mcdata-affiliation-subscribe {target}')
-        wait('MD-01 client-a\'s subscription to client-c\'s status accepted at mcdata-server, at most 3600 s',
+        wait('MD-01 client-a\'s subscription to client-c\'s status accepted at its MCData server, at most 3600 s',
              lambda: any(entry.get('served') == target and entry.get('subscriber') == data['client-a']
                          and entry.get('expires', 0) <= time.time() + 3600 for entry in subscriptions()), 20, snapshot)
         wait('MD-01 its NOTIFY gives client-a client-c\'s client and groups',
              lambda: seen_by_a().get('client_id') == served().get('client_id')
-             and set(seen_by_a().get('groups', [])) == {group}, 20, snapshot)
+             and set(seen_by_a().get('groups', [])) == alone, 20, snapshot)
 
         # MD-02 clause 8.2.2 in mandatory mode, clause 8.3.2.3.
         command('client-a', f'mcdata-affiliate-remote {target} {extra} affiliate mandatory')
-        wait(f'MD-02 client-c affiliated to {extra} by client-a at mcdata-server, in its own client and as client-a '
+        wait(f'MD-02 the target affiliated to {extra} by client-a at its MCData server, in its own client and as client-a '
              'sees it', lambda: server_groups() == both and own_groups() == both
              and set(seen_by_a().get('groups', [])) == both, 30, snapshot)
-        changed = [entry for entry in events('mcdata-server', {'mcdata_affiliated'})
+        changed = [entry for entry in events(home, {'mcdata_affiliated'})
                    if entry.get('user_id') == target and entry.get('by') == data['client-a']]
-        expect('MD-02 mcdata-server logged the change of client-c as client-a\'s', changed,
-               events('mcdata-server', {'mcdata_affiliated'})[-4:])
+        expect('MD-02 its MCData server logged the change of the target as client-a\'s', changed,
+               events(home, {'mcdata_affiliated'})[-4:])
 
-        # MD-03 RFC 3903 section 6: client-c's own entity tag is still the current one.
-        refusals_before = len([entry for entry in events('mcdata-server', {'mcdata_rejected'})
+        # MD-03 RFC 3903 section 6: the target's own entity tag is still the current one.
+        refusals_before = len([entry for entry in events(home, {'mcdata_rejected'})
                                if entry.get('request') == 'affiliation' and entry.get('status') == 412])
-        command('client-c', f'mcdata-deaffiliate {extra}')
-        wait(f'MD-03 client-c left {extra} by its own PUBLISH', lambda: server_groups() == {group}
-             and own_groups() == {group} and set(seen_by_a().get('groups', [])) == {group}, 30, snapshot)
-        refusals = [entry for entry in events('mcdata-server', {'mcdata_rejected'})
+        command(target_role, f'mcdata-deaffiliate {extra}')
+        wait(f'MD-03 the target left {extra} by its own PUBLISH', lambda: server_groups() == alone
+             and own_groups() == alone and set(seen_by_a().get('groups', [])) == alone, 30, snapshot)
+        refusals = [entry for entry in events(home, {'mcdata_rejected'})
                     if entry.get('request') == 'affiliation' and entry.get('status') == 412]
         expect('MD-03 client-c\'s PUBLISH with its own entity tag was not refused 412',
                len(refusals) == refusals_before,
@@ -288,27 +307,27 @@ def main():
         # MD-04 the refusals.
         answer = probe('stale_etag', 'client-a', target, [group, extra], 'never-issued-etag')
         expect('MD-04 SIP-If-Match never issued -> 412', answer[0] == 412, answer)
-        answer = probe('b_for_c', 'client-b', target, [group, extra])
-        expect('MD-04 client-b (not authorised) affiliating client-c -> 403', answer[0] == 403, answer)
-        answer = probe('b_subscribes_c', 'client-b', target, [], subscribe=True)
-        expect('MD-04 client-b (not authorised) subscribing to client-c\'s status -> 403', answer[0] == 403, answer)
-        command('client-b', f'mcdata-affiliate-remote {target} {extra} affiliate negotiated')
-        wait('MD-04 client-b\'s request in negotiated mode refused 403 at mcdata-server',
-             lambda: any(entry.get('user_id') == data['client-b'] and entry.get('target') == target
+        answer = probe('b_for_c', other_role, target, [group, extra])
+        expect('MD-04 a user without the rights affiliating the target -> 403', answer[0] == 403, answer)
+        answer = probe('b_subscribes_c', other_role, target, [], subscribe=True)
+        expect('MD-04 a user without the rights subscribing to client-c\'s status -> 403', answer[0] == 403, answer)
+        command(other_role, f'mcdata-affiliate-remote {target} {extra} affiliate negotiated')
+        wait('MD-04 client-b\'s request in negotiated mode refused 403 at its MCData server',
+             lambda: any(entry.get('user_id') == data[other_role] and entry.get('target') == target
                          and entry.get('status') == 403
-                         for entry in events('mcdata-server', {'mcdata_negotiated_affiliation_rejected'})), 20)
+                         for entry in events(home, {'mcdata_negotiated_affiliation_rejected'})), 20)
         answer = probe('unknown_target', 'client-a', unknown, [group])
         expect('MD-04 client-a affiliating an MCData ID not served -> 404', answer[0] == 404, answer)
         time.sleep(2)
-        expect('MD-04 client-c still affiliated to its group alone and asked nothing',
-               server_groups() == {group} and own_groups() == {group}
-               and not status('client-c').get('mcdata_affiliation_command'), snapshot())
-        rejected = events('mcdata-server',
-                          {'mcdata_affiliation_change_rejected', 'mcdata_affiliation_subscription_rejected'})
-        expect('MD-04 mcdata-server logged the 403s and the 404',
-               any(entry.get('user_id') == data['client-b'] and entry.get('status') == 403
+        expect('MD-04 the target still affiliated to its groups alone and asked nothing',
+               server_groups() == alone and own_groups() == alone
+               and not status(target_role).get('mcdata_affiliation_command'), snapshot())
+        rejected = [entry for server in servers for entry in events(
+            server, {'mcdata_affiliation_change_rejected', 'mcdata_affiliation_subscription_rejected'})]
+        expect('MD-04 its MCData server logged the 403s and the 404',
+               any(entry.get('user_id') == data[other_role] and entry.get('status') == 403
                    and entry['event'] == 'mcdata_affiliation_change_rejected' for entry in rejected)
-               and any(entry.get('user_id') == data['client-b'] and entry.get('status') == 403
+               and any(entry.get('user_id') == data[other_role] and entry.get('status') == 403
                        and entry['event'] == 'mcdata_affiliation_subscription_rejected' for entry in rejected)
                and any(entry.get('target') == unknown and entry.get('status') == 404 for entry in rejected),
                rejected[-6:])
@@ -316,24 +335,62 @@ def main():
         # MD-05 clauses 8.2.4, 8.3.2.8 and 8.2.5.
         command('client-a', f'mcdata-affiliate-remote {target} {extra} affiliate negotiated')
         wait('MD-05 client-c\'s client received client-a\'s request to affiliate to ' + extra,
-             lambda: (status('client-c').get('mcdata_affiliation_command') or {}).get('affiliate') == [extra], 20,
+             lambda: (status(target_role).get('mcdata_affiliation_command') or {}).get('affiliate') == [extra], 20,
              snapshot)
-        wait('MD-05 mcdata-server passed it on and the 200 (OK) of client-c came back',
+        wait('MD-05 its MCData server passed it on and the 200 (OK) of the target came back',
              lambda: any(entry.get('user_id') == data['client-a'] and entry.get('target') == target
                          and entry.get('status') == 200
-                         for entry in events('mcdata-server', {'mcdata_negotiated_affiliation_answered'})), 20)
-        expect('MD-05 client-c not affiliated before it accepts', server_groups() == {group}, snapshot())
-        command('client-c', 'mcdata-affiliation-accept')
-        wait(f'MD-05 client-c accepted: affiliated to {extra} by its own PUBLISH, reported to client-a',
+                         for entry in events(home, {'mcdata_negotiated_affiliation_answered'})), 20)
+        expect('MD-05 the target not affiliated before it accepts', server_groups() == alone, snapshot())
+        command(target_role, 'mcdata-affiliation-accept')
+        wait(f'MD-05 the target accepted: affiliated to {extra} by its own PUBLISH, reported to client-a',
              lambda: server_groups() == both and own_groups() == both and set(seen_by_a().get('groups', [])) == both,
              30, snapshot)
-        command('client-c', f'mcdata-deaffiliate {extra}')
-        wait(f'MD-05 client-c back to {group} alone', lambda: server_groups() == {group}, 30, snapshot)
+        command(target_role, f'mcdata-deaffiliate {extra}')
+        wait(f'MD-05 the target back to {sorted(alone)}', lambda: server_groups() == alone, 30, snapshot)
 
         # MD-06 RFC 6665 section 4.2.1.2.
         command('client-a', f'mcdata-affiliation-unsubscribe {target}')
-        wait('MD-06 client-a\'s subscription to client-c\'s status ended at mcdata-server',
+        wait('MD-06 client-a\'s subscription to client-c\'s status ended at its MCData server',
              lambda: not any(entry.get('subscriber') == data['client-a'] for entry in subscriptions()), 20, snapshot)
+        if not split_data:
+            return
+
+        # MD-07 clauses 8.3.2.9 and 8.3.2.10 (and the MESSAGE of clause 8.3.2.8 likewise): each request went from the
+        # requester's participating server to the controlling server and on to the target's participating server.
+        def relayed(server, name, user, status=None):
+            return [entry for entry in events(server, {name}) if entry.get('target') == target
+                    and entry.get('user_id') == user and (status is None or entry.get('status') == status)]
+
+        for server, onward in (('mcdata-part-1', 'mcdata-server'), ('mcdata-server', 'mcdata-part-2')):
+            for what, name in (('PUBLISH', 'mcdata_affiliation_change_relayed'),
+                               ('SUBSCRIBE', 'mcdata_affiliation_subscription_relayed'),
+                               ('MESSAGE', 'mcdata_negotiated_affiliation_relayed')):
+                found = relayed(server, name, data['client-a'])
+                expect(f'MD-07 {server} forwarded client-a\'s {what} for the target to {onward}',
+                       found and all(entry.get('server') == onward for entry in found), events(server, {name})[-4:])
+            expect(f'MD-07 {server} forwarded the 200 (OK) of the PUBLISH, the SUBSCRIBE and the MESSAGE back, and the '
+                   '403 of each for the user without the rights',
+                   all(relayed(server, name, data['client-a'], 200) and relayed(server, name, data[other_role], 403)
+                       for name in ('mcdata_affiliation_change_relay_answered',
+                                    'mcdata_affiliation_subscription_relay_answered',
+                                    'mcdata_negotiated_affiliation_relay_answered')),
+                   [entry for name in ('mcdata_affiliation_change_relay_answered',
+                                       'mcdata_affiliation_subscription_relay_answered',
+                                       'mcdata_negotiated_affiliation_relay_answered')
+                    for entry in events(server, {name})][-12:])
+            notified = [entry for entry in events(server, {'mcdata_affiliation_notify_relayed'})
+                        if entry.get('target') == target and entry.get('user_id') == data['client-a']]
+            expect(f'MD-07 {server} forwarded the NOTIFY requests of the subscription, the last one "terminated"',
+                   len(notified) >= 3 and any(entry.get('state', '').startswith('terminated') for entry in notified),
+                   notified[-6:])
+            expect(f'MD-07 {server} keeps no forwarded subscription after its end',
+                   not status(server).get('affiliation_subscription_relays'),
+                   status(server).get('affiliation_subscription_relays'))
+        expect('MD-07 the 404 for the MCData ID no server serves was decided by the controlling server',
+               any(entry.get('target') == unknown and entry.get('status') == 404
+                   for entry in events('mcdata-server', {'mcdata_affiliation_change_rejected'})),
+               events('mcdata-server', {'mcdata_affiliation_change_rejected'})[-4:])
 
     try:
         for role in ids:

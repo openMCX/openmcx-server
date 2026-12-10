@@ -61,8 +61,9 @@ Every OpenMCX program checks the certificates of its TLS peers against the CRL o
 (TS 33.310 clauses 6.3.1, 7.1 and 7.6): an `http://` URI in the certificate's CRL distribution points extension, whose
 CRL is fetched over plain HTTP, cached until its nextUpdate (refreshed after an hour) and refused when it lists the
 certificate. No key turns it on: the certificates decide. A certificate without a distribution point is not checked,
-except by the Linux client's HTTPS client with `tls.crl_file` (a PEM file of CRLs that every certificate of the
-server's chain needs one of). A distribution point that cannot be reached makes the handshake fail, so serve it where
+except by the Linux client with `tls.crl_file` (a PEM file of CRLs that every certificate of the HTTPS servers' and
+the SIP core's chains needs one of, read again for each request and handshake; `crl_file_failed` event when it cannot
+be read). The Android client checks its TLS peers by their distribution points as well. A distribution point that cannot be reached makes the handshake fail, so serve it where
 the programs reach it. The limits (5 s per fetch, 1 MiB per CRL, 32 cached distribution points) are fixed; the
 programs report each fetch as a `crl_fetched` or `crl_fetch_failed` event. The SIP core reads the Credential Service's
 CRL file instead. `tools/prepare-prearranged-test.py --crl-distribution-point` builds a lab whose certificates name
@@ -167,6 +168,28 @@ the user's SIP identity and client; a Keycloak token has the claims of annex B.2
 
 The tests are described in the [MCPTT](../tests/MCPTT_TEST.md), [MCData](../tests/MCDATA_TEST.md) and
 [MCVideo](../tests/MCVIDEO_TEST.md) test indexes.
+
+### SIP core access without client certificates
+
+By default the SIP core asks every TLS peer for a certificate of the system CA: the servers, and the clients too (the
+lab's certificates, or the device certificate a client gets from the Credential Service, whose revocation closes its
+SIP access). TS 33.203 clause O.2.1 has the UE authenticated by SIP digest alone ("The P-CSCF shall not request a
+certificate in a Server Hello Message from the UE"). To follow it, set in `config/lab.json` before
+`tools/mcx provision`:
+
+```json
+"sip_core": {"client_certificates": "none", "access_name": "sip-core.example.org"}
+```
+
+- `client_certificates`: `"required"` (the default) or `"none"`. With `"none"` the SIP core's TLS asks for no
+  certificate, except from a peer whose TLS server name is `sip-core`: the application servers, the P-CSCF and the
+  Credential Service use that name and stay mutually authenticated.
+- `access_name`: the host name the clients are given for the SIP core (their `sip.core_uri`). It has to be a name of
+  the SIP core's certificate (`sip-core.<domain>` is one) that the clients resolve to it. A client that still names
+  `sip-core` (a 1.0.0 client) is asked for its certificate as before, and works.
+
+`tools/prepare-prearranged-test.py --no-client-certificates` prepares a lab that way (the regression lab
+`digest-access`). Device revocation by certificate has no effect on SIP access then.
 
 ### The reg event package: network-initiated re-authentication and deregistration
 

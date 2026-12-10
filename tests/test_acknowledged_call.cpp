@@ -149,7 +149,58 @@ static void NonAcknowledgedUsersRoundTrip() {
   assert(refused);
 }
 
+//------------------------------------------------------------------------------
+// TS 24.379 annex F.1.3 7) (TS 24.281 annex F.1.2): the <required> element of the SIP 183 (Session Progress) of a
+// non-controlling function whose group document has <on-network-required> members (TS 24.379 clauses 10.1.1.5.2.2
+// step 10 and 10.1.1.4.2 item 4): a contentType with the service's boolean, after the calling group identity and
+// before <emergency-ind> (annex F.1.2); read back, and absent unless set.
+static void RequiredIndicationRoundTrip() {
+  McpttInfo info;
+  info.required = true;
+  info.emergency = false;
+  const auto xml = service_info_xml(info, mcptt_service);
+  const auto at = xml.find("<required type=\"Normal\"><mcpttBoolean>true</mcpttBoolean></required>");
+  assert(at != std::string::npos && at < xml.find("<emergency-ind"));
+  assert(parse_service_info(xml, mcptt_service).required == true);
+  assert(service_info_xml(info, mcvideo_service)
+             .find("<required type=\"Normal\"><mcvideoBoolean>true</mcvideoBoolean></required>") != std::string::npos);
+  assert(parse_service_info(service_info_xml(info, mcvideo_service), mcvideo_service).required == true);
+  McpttInfo plain;
+  plain.calling_group = "sip:group@example.test";
+  assert(service_info_xml(plain, mcptt_service).find("<required") == std::string::npos);
+  assert(!parse_service_info(service_info_xml(plain, mcptt_service), mcptt_service).required.has_value());
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 10.1.1.4.2: a non-controlling function that gave the indication of required group members counts
+// as a required member whose SIP 200 (OK) is outstanding while TNG1 runs: the originator is not answered although
+// every client the controlling function invited itself has answered; its SIP 200 (OK) stops the wait; at the expiry,
+// or on its final failure response, clause 6.3.3.3 applies as for a required member.
+static void RequiredConstituentGroupIsAwaited() {
+  AcknowledgedSetup setup;
+  setup.minimum = 1;
+  setup.answered = 1;            // the temporary group's own required member answered
+  setup.required_outstanding = 1; // the constituent group's non-controlling function has not
+  setup.others_pending = true;
+  assert(acknowledged_decision(setup) == AcknowledgedDecision::wait);
+  setup.required_outstanding = 0;
+  setup.others_pending = false;
+  setup.answered = 2;
+  assert(acknowledged_decision(setup) == AcknowledgedDecision::answer);
+  setup.required_outstanding = 1;
+  setup.expired = true;
+  setup.abandon = false;
+  assert(acknowledged_decision(setup) == AcknowledgedDecision::answer_without);
+  setup.expired = false;
+  setup.required_outstanding = 0;
+  setup.required_refused = 1; // the non-controlling function abandoned its call (480 with warning 112)
+  setup.abandon = true;
+  assert(acknowledged_decision(setup) == AcknowledgedDecision::forward_refusal);
+}
+
 int main() {
+  RequiredIndicationRoundTrip();
+  RequiredConstituentGroupIsAwaited();
   AllRequiredAnsweredAnswersAtTheMinimum();
   ExpiryProceedsOrAbandonsOnceTheMinimumIsReached();
   RefusalBeforeExpiryFollowsThePolicy();

@@ -9,9 +9,10 @@ Usage: run_sip_tls.py SIP_TEST_BINARY [tcp]. Creates a one-day self-signed certi
 127.0.0.1, runs the SIP test binary's self-loop test (over TLS only), its server and client
 roles as two processes (registration and call), the BYE authentication test against an
 independent raw SIP peer below, and the transaction failure test. The raw peer checks the
-SIP digest retry of RFC 3261 section 22.3 with the response of RFC 2617 section 3.2.2.1.
+SIP digest retry of RFC 3261 section 22.3 with the response of RFC 7616 section 3.4.1 (SHA-256 before MD5) and
+gives the network's response digest of section 3.5, which the engine checks (TS 33.203 clause N.2.1.1).
 
-Specifications: RFC 3261, RFC 2617; the SDP offered is an MCPTT offer (TS 24.379 V19.7.0).
+Specifications: RFC 3261, RFC 7616, TS 33.203 V19.1.0 annex N; the SDP offered is an MCPTT offer (TS 24.379 V19.7.0).
 """
 
 import hashlib
@@ -84,11 +85,14 @@ def digest_values(header):
 
 
 # ------------------------------------------------------------------------------
-def check_digest(header, method, username, password, realm, nonce):
-    """RFC 2617 section 3.2.2.1: the response of credentials with qop auth (or without qop)."""
+def check_digest(header, method, username, password, realm, nonce, algorithm='MD5'):
+    """RFC 7616 section 3.4.1 (RFC 2617 section 3.2.2.1): the response of credentials with qop auth (or without qop),
+    made with the algorithm of the challenge answered. Returns the Authentication-Info value with the response digest
+    of RFC 7616 section 3.5 (rspauth: A2 is ":" request-uri), or None without qop."""
     values = digest_values(header)
     assert values['username'] == username and values['realm'] == realm and values['nonce'] == nonce, header
-    digest = lambda value: hashlib.md5(value.encode()).hexdigest()
+    assert values.get('algorithm', 'MD5') == algorithm, 'the response names the algorithm of its challenge: ' + header
+    digest = lambda value: hashlib.new(algorithm.replace('-', '').lower(), value.encode()).hexdigest()
     ha1 = digest(username + ':' + realm + ':' + password)
     ha2 = digest(method + ':' + values['uri'])
     if values.get('qop') == 'auth':
@@ -96,13 +100,20 @@ def check_digest(header, method, username, password, realm, nonce):
     else:
         expected = digest(':'.join([ha1, nonce, ha2]))
     assert hmac.compare_digest(values['response'], expected), 'digest response is incorrect: ' + header
+    if values.get('qop') != 'auth':
+        return None
+    rspauth = digest(':'.join([ha1, nonce, values['nc'], values['cnonce'], 'auth', digest(':' + values['uri'])]))
+    return f'nextnonce="{nonce}", qop=auth, rspauth="{rspauth}", cnonce="{values["cnonce"]}", nc={values["nc"]}'
 
 
 # ------------------------------------------------------------------------------
 def run_register_digest(binary, directory, env):
     """A raw registrar (RFC 3261 section 10.3) for the "register-digest" role: it challenges every REGISTER without
     credentials with 401 and checks the retry (same Call-ID, higher CSeq, a correct digest); grants 4 s and expects
-    the refresh half way; challenges the MESSAGE with 407; and expects the removal with Expires 0."""
+    the refresh half way; challenges the MESSAGE with 407; and expects the removal with Expires 0. The 401 lists a
+    SHA-256 challenge before an MD5 one, each with its nonce (TS 33.203 clause N.2.1.1, RFC 7616 section 3.7): the
+    engine answers the first, and the 200 carries the network's response digest (Authentication-Info). The 407 offers
+    MD5 alone."""
     tcp = env.get('OPENMCX_SIP_TEST_TCP') == '1'
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -158,13 +169,17 @@ def run_register_digest(binary, directory, env):
                 call_id, cseq = fields['call-id'][0], number
                 expires = int(fields['expires'][0])
                 if 'authorization' not in fields:
-                    wire.respond(request, '401 Unauthorized',
-                                 [('WWW-Authenticate', f'Digest realm="{realm}", nonce="{nonce}", algorithm=MD5, qop="auth"')])
+                    wire.respond(request, '401 Unauthorized', [
+                        ('WWW-Authenticate', f'Digest realm="{realm}", nonce="{nonce}-256", algorithm=SHA-256, qop="auth"'),
+                        ('WWW-Authenticate', f'Digest realm="{realm}", nonce="{nonce}", algorithm=MD5, qop="auth"')])
                     continue
-                check_digest(fields['authorization'][0], 'REGISTER', username, password, realm, nonce)
+                assert len(fields['authorization']) == 1, 'one challenge is answered'
+                info = check_digest(fields['authorization'][0], 'REGISTER', username, password, realm, nonce + '-256',
+                                    'SHA-256')
+                assert info, 'the response uses qop auth when offered'
                 if expires == 0:
                     assert expect_removal, 'removal before the MESSAGE'
-                    wire.respond(request, '200 OK')
+                    wire.respond(request, '200 OK', [('Authentication-Info', info)])
                     break
                 assert expires == 4, 'Expires asks for what register_account asked'
                 registrations += 1
@@ -174,7 +189,8 @@ def run_register_digest(binary, directory, env):
                     refreshes += 1
                     elapsed = time.monotonic() - first_at
                     assert 1.0 <= elapsed <= 3.5, f'refresh half way through 4 s, not after {elapsed:.1f} s'
-                wire.respond(request, '200 OK', [('Contact', fields['contact'][0] + ';expires=4')])
+                wire.respond(request, '200 OK', [('Contact', fields['contact'][0] + ';expires=4'),
+                                                 ('Authentication-Info', info)])
             elif method == 'MESSAGE':
                 if 'proxy-authorization' not in fields:
                     wire.respond(request, '407 Proxy Authentication Required',
@@ -192,6 +208,60 @@ def run_register_digest(binary, directory, env):
         print('digest registration, refresh, 407 retry and removal verified over ' + ('tcp' if tcp else 'tls'))
     finally:
         for connection in wires:
+            connection.close()
+        listener.close()
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+# ------------------------------------------------------------------------------
+def run_register_network_auth(binary, directory, env, case):
+    """A raw registrar for the "register-network-auth" role (TS 33.203 clauses N.2.1.1 SM12 and N.2.2.2): it accepts
+    the digest response and answers 200 (OK) with a wrong response digest (case "wrong") or without
+    Authentication-Info (case "missing"). The engine has to take the registration as failed: the role checks that,
+    and the registrar that no refresh follows within the 4 s granted."""
+    tcp = env.get('OPENMCX_SIP_TEST_TCP') == '1'
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(('127.0.0.1', 15063))
+    listener.listen(4)
+    username, password = 'registering-user', 'registering-test-password'
+    realm, nonce = 'openmcx-register-test', 'network-auth-nonce'
+    role_env = env.copy()
+    role_env['OPENMCX_SIP_TEST_ROLE'] = 'register-network-auth'
+    process = subprocess.Popen([binary], env=role_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    connection = None
+    try:
+        listener.settimeout(10)
+        connection, _ = listener.accept()
+        if not tcp:
+            server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server_tls.load_cert_chain(directory + '/cert.pem', directory + '/key.pem')
+            connection = server_tls.wrap_socket(connection, server_side=True)
+        wire = SipWire(connection)
+        request = wire.receive()
+        assert request[0].startswith('REGISTER ') and 'authorization' not in request[1], request[0]
+        wire.respond(request, '401 Unauthorized',
+                     [('WWW-Authenticate', f'Digest realm="{realm}", nonce="{nonce}", algorithm=SHA-256, qop="auth"')])
+        request = wire.receive()
+        info = check_digest(request[1]['authorization'][0], 'REGISTER', username, password, realm, nonce, 'SHA-256')
+        granted = [('Contact', request[1]['contact'][0] + ';expires=4')]
+        if case == 'wrong':
+            granted.append(('Authentication-Info', re.sub(r'rspauth="[0-9a-f]{8}', 'rspauth="00000000', info)))
+        wire.respond(request, '200 OK', granted)
+        output, _ = process.communicate(timeout=10)
+        print(output, end='')
+        assert process.returncode == 0, 'network authentication regression failed (' + case + ')'
+        # No refresh: nothing but the end of the connection follows.
+        connection.settimeout(0.5)
+        try:
+            assert connection.recv(65536) == b'', 'a failed registration is not refreshed'
+        except (socket.timeout, ssl.SSLError, ConnectionError):
+            pass
+        print('registration refused for a 200 (OK) with a ' + case + ' response digest, over ' + ('tcp' if tcp else 'tls'))
+    finally:
+        if connection is not None:
             connection.close()
         listener.close()
         if process.poll() is None:
@@ -446,6 +516,8 @@ with tempfile.TemporaryDirectory(prefix='openmcx-sip-tls-') as directory:
     else:
         subprocess.run([binary], env=env, check=True, timeout=20)
     run_register_digest(binary, directory, env)
+    for case in ('wrong', 'missing'):
+        run_register_network_auth(binary, directory, env, case)
     run_notify_first(binary, directory, env)
     for prefix in ('', 'call-'):
         ready = pathlib.Path(directory) / ('ready-' + prefix)

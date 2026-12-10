@@ -788,13 +788,16 @@ def add_pre_established(fixture):
 
 
 def add_mcdata_pre_established(fixture):
-    """MCData pre-established sessions (TS 24.282 clause 18.3): the combined MCData server allows them, with resource
-    sharing left to the PCC deployment (mcdata.resource_sharing "rx", clause 18.2); its default "none" refuses every
-    session with 403 and warning 226."""
-    server_file = fixture / 'generated/mcdata-server.json'
-    server = json.loads(server_file.read_text())
-    server['mcdata']['resource_sharing'] = 'rx'
-    server_file.write_text(json.dumps(server, indent=2) + '\n')
+    """MCData pre-established sessions (TS 24.282 clause 18.3): the MCData servers with a participating function (the
+    combined one, or with --split-mcdata the participating ones) allow them, with resource sharing left to the PCC
+    deployment (mcdata.resource_sharing "rx", clause 18.2); the default "none" refuses every session with 403 and
+    warning 226."""
+    for server_file in sorted((fixture / 'generated').glob('mcdata-*.json')):
+        server = json.loads(server_file.read_text())
+        if 'mcdata' not in server or server['mcdata'].get('role', 'both') == 'controlling':
+            continue
+        server['mcdata']['resource_sharing'] = 'rx'
+        server_file.write_text(json.dumps(server, indent=2) + '\n')
 
 
 def add_manual_only_caller(fixture):
@@ -1587,6 +1590,11 @@ def add_regroup_policy(fixture, source):
         path.write_text(json.dumps(config, indent=2) + '\n')
 
 
+# The temporary groups of temporary_group_merge_scenario: the new call and the joined call (TM-02 to TM-04), the
+# acknowledged call (TM-05), the call started from south (TM-06) and the imminent peril and emergency calls (TM-07).
+TEMPORARY_MERGE_GROUPS = ('temp-merge', 'temp-new', 'temp-ack', 'temp-south', 'temp-peril')
+
+
 # ------------------------------------------------------------------------------
 def add_temporary_merge(fixture, source, servers):
     """The controlling functions of the temporary group merge lab (TS 24.379 clauses 10.1.1.4.1.2 and 10.1.1.5).
@@ -1598,7 +1606,41 @@ def add_temporary_merge(fixture, source, servers):
     south = f'sip:{group_user}-south@{domain}'
     owner = next(name for name in servers if name != 'mcptt-south' and json.loads(
         (fixture / f'generated/{name}.json').read_text())['mcptt'].get('role', 'both') != 'participating')
-    others = [f'sip:{group_user}-{name}@{domain}' for name in ('north', 'temp-merge', 'temp-new', 'preconf', 'chat-preconf')]
+    temporary = [f'sip:{group_user}-{name}@{domain}' for name in TEMPORARY_MERGE_GROUPS]
+    others = [f'sip:{group_user}-{name}@{domain}' for name in ('north', 'preconf', 'chat-preconf')] + temporary
+    north = f'sip:{group_user}-north@{domain}'
+    roles = ('client-a', 'client-b', 'client-c', 'client-d')
+    ids = {role: json.loads((fixture / f'generated/{role}.json').read_text())['mcptt']['user_id'] for role in roles}
+    # Emergency and imminent peril calls (TM-07): client-a on the temporary groups, which take the priority policy of
+    # north (their documents name none), and client-c on south, with the Resource-Priority values of each state.
+    resources = dict(normal='mcpttp.0', imminent='mcpttp.10', emergency='mcpttp.15')
+    permitted = [ids['client-a'], ids['client-c']]
+    priority = dict(
+        emergency_users=permitted,
+        emergency_cancel_users=permitted,
+        imminent_users=permitted,
+        imminent_cancel_users=permitted,
+        resource_priority=resources,
+        emergency_timeout_ms=300000,
+    )
+    # The acknowledged call through the non-controlling function (TS 24.379 clauses 10.1.1.5.2.2 step 10 and
+    # 10.1.1.4.2): client-c is the <on-network-required> member of south (TNG1 of 8 s at mcptt-south, which proceeds
+    # at its expiry), and client-b that of the temporary groups, whose documents have no call policy of their own and
+    # take the one of their controlling function (TNG1 of 16 s there, so that it runs while mcptt-south is awaited).
+    site_file = fixture / 'generated/site.json'
+    site = json.loads(site_file.read_text())
+    for group in site['groups']:
+        if group['id'] in (north, south):
+            group['priority_policy'] = dict(priority)
+        if group['id'] == south:
+            group['call_policy'] = dict(
+                group.get('call_policy', {}),
+                required_members=[ids['client-c']],
+                acknowledgement_timeout_ms=8000,
+                acknowledgement_action='proceed',
+                setup_timeout_ms=20000,
+            )
+    site_file.write_text(json.dumps(site, indent=2) + '\n')
     for name in servers:
         path = fixture / f'generated/{name}.json'
         cfg = json.loads(path.read_text())
@@ -1607,9 +1649,26 @@ def add_temporary_merge(fixture, source, servers):
         elif cfg['mcptt'].get('role') == 'participating':
             # The regroup notice of a temporary group reaches the members of south from mcptt-south; their
             # participating servers still send the calls and affiliations on the temporary groups to mcptt-server.
-            cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'} | {group: owner for group in others[1:3]}
+            cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'} | {group: owner for group in temporary}
         else:
             cfg['mcptt']['group_controllers'] = {south: 'mcptt-south'}
+        cfg['mcptt'].setdefault('resource_priority', resources)
+        if name == owner:
+            cfg['mcptt']['call_policy'] = dict(
+                cfg['mcptt'].get('call_policy', {}),
+                required_members=[ids['client-b']],
+                acknowledgement_timeout_ms=16000,
+                acknowledgement_action='proceed',
+                # Longer than TNG1: a call that awaits a required member fails at the setup timeout (LIMITATIONS).
+                setup_timeout_ms=25000,
+            )
+        path.write_text(json.dumps(cfg, indent=2) + '\n')
+    for role in roles:
+        path = fixture / f'generated/{role}.json'
+        cfg = json.loads(path.read_text())
+        cfg['mcptt'].setdefault('resource_priority', resources)
+        # Synthetic TS 23.032 encoded fields for the isolated simulator only.
+        cfg['mcptt'].setdefault('emergency_location', dict(latitude=1, longitude=2))
         path.write_text(json.dumps(cfg, indent=2) + '\n')
 
 
@@ -1885,7 +1944,12 @@ def add_crl_distribution_point(compose, fixture):
     """TS 33.310 clauses 6.1.3a, 6.3.1, 7.1 and 7.6: every certificate of the lab CA names CRL_DISTRIBUTION_POINT,
     served over HTTP by the crl service (Python's http.server, whose access log shows each fetch). Two spare client
     certificates of the CA, spare-client and revoked-client; the CRL (version 2, full, SHA-256, DER as RFC 5280
-    section 4.2.1.13 says) lists revoked-client only. Every other service waits for the distribution point."""
+    section 4.2.1.13 says) lists revoked-client only. Every other service waits for the distribution point.
+
+    TS 33.180 clause 6.1.1 (TS 33.310 clause 6.1.1): client-d has a CRL file as well (tls.crl_file, generated/crl-file
+    mounted at /config/crl): client.pem, the same CRL in PEM, which covers every certificate of the lab CA, so that
+    client-d's HTTPS and SIP TLS need no fetch; sip-core-revoked.pem, a CRL that lists the SIP core's certificate too,
+    which the check puts in its place to see client-d's SIP TLS refuse the SIP core."""
     tls = fixture / 'generated/tls'
     point = fixture / 'generated/crl-point'
     point.mkdir(exist_ok=True)
@@ -1937,6 +2001,14 @@ def add_crl_distribution_point(compose, fixture):
     openssl('ca', *authority, '-revoke', tls / 'revoked-client.crt', '-crl_reason', 'keyCompromise')
     openssl('ca', *authority, '-gencrl', '-out', work / 'lab.pem')
     openssl('crl', '-in', work / 'lab.pem', '-outform', 'DER', '-out', point / 'lab.crl')
+    files = fixture / 'generated/crl-file'
+    files.mkdir(exist_ok=True)
+    shutil.copyfile(work / 'lab.pem', files / 'client.pem')
+    openssl('ca', *authority, '-revoke', tls / 'sip-core.crt', '-crl_reason', 'keyCompromise')
+    openssl('ca', *authority, '-gencrl', '-out', files / 'sip-core-revoked.pem')
+    for name in ('client.pem', 'sip-core-revoked.pem'):
+        (files / name).chmod(0o644)
+    files.chmod(0o755)
     shutil.rmtree(work)
     (point / 'lab.crl').chmod(0o644)
     point.chmod(0o755)
@@ -1953,6 +2025,13 @@ def add_crl_distribution_point(compose, fixture):
     for name, service in compose['services'].items():
         if name != 'crl':
             service.setdefault('depends_on', {})['crl'] = {'condition': 'service_healthy'}
+    client = fixture / 'generated/client-d.json'
+    config = json.loads(client.read_text())
+    config['tls']['crl_file'] = '/config/crl/client.pem'
+    client.write_text(json.dumps(config, indent=2) + '\n')
+    compose['services']['client-d']['volumes'].append(
+        {'type': 'bind', 'source': str(files), 'target': '/config/crl', 'read_only': True}
+    )
 
 
 def rights_from_group_lists(fixture):
@@ -2870,6 +2949,12 @@ def main():
         help='The four clients authorise in their REGISTER (TS 24.379 clause 7.2.1, a third-party REGISTER to the server)',
     )
     parser.add_argument(
+        '--no-client-certificates',
+        action='store_true',
+        help='TS 33.203 clause O.2.1: the SIP core asks the clients for no certificate ("sip_core": '
+        '{"client_certificates": "none"}); they reach it as sip-core.<domain>, the servers as sip-core',
+    )
+    parser.add_argument(
         '--admission-groups',
         action='store_true',
         help='Add groups refusing a group call: disabled (115), initiation (119), join (121), required member (112)',
@@ -3195,6 +3280,10 @@ def main():
     shutil.copyfile(ROOT / 'tools/provision.py', fixture / 'tools/provision.py')
     shutil.copyfile(ROOT / 'docker/kamailio.cfg', fixture / 'docker/kamailio.cfg')
     shutil.copyfile(ROOT / 'docker/pcscf.cfg', fixture / 'docker/pcscf.cfg')
+    if args.no_client_certificates:
+        source['sip_core'] = dict(
+            source.get('sip_core', {}), client_certificates='none', access_name='sip-core.' + source['domain']
+        )
     (fixture / 'lab.json').write_text(json.dumps(source, indent=2) + '\n')
     card_args = []
     if test_cards:
@@ -3521,6 +3610,9 @@ def main():
             }
             cfg.update(kept)
             path.write_text(json.dumps(cfg, indent=2) + '\n')
+        # TS 24.282 clause 18.3: the participating MCData servers hold the pre-established sessions.
+        if args.mcdata_pre_established:
+            add_mcdata_pre_established(fixture)
     compose_bin = ROOT / '.cache/deps/docker-compose-linux-x86_64'
     profiles = ['--profile', 'mcvideo'] if args.mcvideo else []
     rendered = subprocess.run(
@@ -3627,6 +3719,9 @@ def main():
                 environment.append('MCX_LOG=debug')
             else:
                 environment['MCX_LOG'] = 'debug'
+    if args.no_client_certificates:
+        # The access name of the clients, resolved in the lab network (tools/provision.py: "access_name").
+        compose['services']['sip-core']['networks'] = {'mcx': {'aliases': ['sip-core.' + source['domain']]}}
     if args.tls_keylog and not args.debug_sip:
         core = compose['services']['sip-core']
         command = core.get('command') or ['-DD', '-E', '-f', '/config/kamailio.cfg']

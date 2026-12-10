@@ -8,7 +8,9 @@
 // without nextUpdate, one too large, a failed fetch and a CRL outside the profile fail; a failed refresh keeps a valid
 // cached CRL. CRL file (the distribution point failing): a valid CRL that does not list the server passes; a CRL
 // listing it, an expired CRL, only another CA's CRL, and CRLs outside the TS 33.310 clause 6.1a profile (version 1,
-// SHA-1, delta) fail; a current CRL in the file spares the fetch.
+// SHA-1, delta) fail; a current CRL in the file spares the fetch. The CRL file of a long-lived TLS context (the SIP
+// TLS of the clients, enable_crl_checking with a file): read again at each handshake, a CRL replaced in it applies to
+// the next one; a file that cannot be used fails at once, one that goes away later fails the handshake.
 //
 // Specifications: TS 33.180 V19.4.0 (Rel-19) clause 6.1.1; TS 33.310 V19.5.0 (Rel-19) clauses 6.1.1, 6.1a, 6.3.1, 7.1,
 // 7.6; RFC 5280 sections 4.2.1.13, 5 and 6.3.
@@ -18,6 +20,7 @@
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 #include <poll.h>
@@ -26,6 +29,7 @@
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -35,6 +39,7 @@
 #include <netinet/in.h>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <sys/socket.h>
 #include <thread>
 #include <vector>
@@ -235,6 +240,29 @@ int free_port() {
   return ntohs(address.sin_port);
 }
 
+//------------------------------------------------------------------------------
+// Helper: one TLS handshake of a client context with the test server: true when it completes (the server's chain
+// verified, revocation included).
+bool handshake(SSL_CTX *ctx, int port) {
+  const int fd = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(static_cast<std::uint16_t>(port));
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (fd < 0 || connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0) {
+    if (fd >= 0) close(fd);
+    throw std::runtime_error("test server connection");
+  }
+  OpenSsl<SSL, SSL_free> ssl(SSL_new(ctx), SSL_free);
+  SSL_set_fd(ssl.get(), fd);
+  const bool completed = SSL_connect(ssl.get()) == 1 && SSL_get_verify_result(ssl.get()) == X509_V_OK;
+  if (completed) SSL_shutdown(ssl.get());
+  ERR_clear_error();
+  ssl.reset();
+  close(fd);
+  return completed;
+}
+
 } // namespace
 
 //------------------------------------------------------------------------------
@@ -381,6 +409,55 @@ int main() {
 
     write(crl_file, valid);
     if (get(crl_file) != 200) throw std::runtime_error("the valid CRL was refused after the refusals");
+
+    // The CRL file of a long-lived context (the SIP TLS transports of the clients, TS 33.180 clause 6.1.1): one
+    // context, the distribution point failing (404), the file replaced between handshakes.
+    std::vector<std::string> file_failures;
+    mcx::set_crl_event_sink([&](std::string_view kind, const std::string &, const std::string &detail) {
+      if (kind == "crl_file_failed") file_failures.push_back(detail);
+    });
+    OpenSsl<SSL_CTX, SSL_CTX_free> context(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
+    if (!context || SSL_CTX_load_verify_locations(context.get(), (dir + "/ca.crt").c_str(), nullptr) != 1)
+      throw std::runtime_error("test TLS context");
+    SSL_CTX_set_verify(context.get(), SSL_VERIFY_PEER, nullptr);
+    expect_rejected("an unreadable CRL file for a TLS context",
+                    [&] { mcx::enable_crl_checking(context.get(), dir + "/none.pem"); });
+    write(crl_file, valid);
+    mcx::enable_crl_checking(context.get(), crl_file);
+    fresh(404, {});
+    const int fetches = point.requests();
+    if (!handshake(context.get(), port)) throw std::runtime_error("TLS context: a valid CRL file was refused");
+    if (point.requests() != fetches) throw std::runtime_error("TLS context: a current CRL in the file did not spare the fetch");
+    // TS 33.310 clause 5.2.12: the server revoked in the file: the next handshake of the same context fails.
+    write(crl_file, revoked);
+    if (handshake(context.get(), port)) throw std::runtime_error("TLS context: the revoked server was accepted");
+    // Clause 7.6: an expired CRL in the file and none from the distribution point: no valid CRL, an error.
+    write(crl_file, make_crl(ca_cert.get(), ca_key.get(), {.this_update_s = -7200, .next_update_s = -3600}));
+    if (handshake(context.get(), port)) throw std::runtime_error("TLS context: an expired CRL file was accepted");
+    // The expired CRL in the file, the distribution point giving a valid CRL: the server's certificate is covered by
+    // the fetch, but the CA's own, which names no distribution point, still needs a current CRL of the file.
+    fresh(200, to_der(valid));
+    if (handshake(context.get(), port) || point.requests() == fetches)
+      throw std::runtime_error("TLS context: the CA certificate passed without a current CRL in the file");
+    // The file gone, the distribution point failing too: reported, and no valid CRL fails the handshake.
+    fresh(404, {});
+    std::remove(crl_file.c_str());
+    if (handshake(context.get(), port)) throw std::runtime_error("TLS context: a missing CRL file was accepted");
+    if (file_failures.empty() || file_failures.front().find("unreadable") == std::string::npos)
+      throw std::runtime_error("TLS context: the missing CRL file was not reported");
+    write(crl_file, valid);
+    if (!handshake(context.get(), port)) throw std::runtime_error("TLS context: the restored CRL file was refused");
+    // A context made later on the same trust store (as reSIProcate does) finds the file through the store.
+    OpenSsl<SSL_CTX, SSL_CTX_free> sharing(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
+    X509_STORE *shared = SSL_CTX_get_cert_store(context.get());
+    if (!sharing || X509_STORE_up_ref(shared) != 1) throw std::runtime_error("test TLS context");
+    SSL_CTX_set_cert_store(sharing.get(), shared);
+    SSL_CTX_set_verify(sharing.get(), SSL_VERIFY_PEER, nullptr);
+    fresh(404, {});
+    if (!handshake(sharing.get(), port)) throw std::runtime_error("TLS context sharing the store: the CRL file unused");
+    write(crl_file, revoked);
+    if (handshake(sharing.get(), port)) throw std::runtime_error("TLS context sharing the store: revoked accepted");
+    mcx::set_crl_event_sink({});
   } catch (...) {
     stop();
     throw;

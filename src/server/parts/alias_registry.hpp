@@ -7,7 +7,8 @@
 // an activation (the user list of the alias definition, the maximum number of simultaneous activations and the
 // take-over, TS 24.484 clauses 8.4.2.1 and 8.3.2.1), and the deactivation of a user's aliases. Each service keeps its
 // own PUBLISH procedure; each replaces the user's whole set, an alias listed again keeping its place. On split servers,
-// the owning server's status applied to a served user's entry (TS 24.379 clause 9A.2.2.2.7).
+// the owning server's status applied to a served user's entry (TS 24.379 clause 9A.2.2.2.7), and for MCData the
+// served user's entries a PUBLISH of its client leaves (TS 24.282 clause 22.2.2.2.3).
 //
 // Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 24.484
 // V19.6.0 (Rel-19).
@@ -96,4 +97,26 @@ struct ServedAliasOutcome {
 
 ServedAliasOutcome served_alias_owner_status(const std::string &status, bool listed, const std::string &notify_pid,
                                              const std::string &onward_pid, const std::string &publish_pid);
+
+//------------------------------------------------------------------------------
+// Split MCData servers, at the server serving the user (TS 24.282 clause 22.2.2.2.2): one functional alias
+// information entry of a served user: its status ("activating", "activated" or "deactivating"; a deactivated entry is
+// removed), the <p-id-fa> of the client's PUBLISH that set it (the "functional alias p-id-fa"), the current p-id-fa
+// of the PUBLISH passed on to the owning server (clause 22.2.2.2.6 step 7) and whether that asks for a take-over.
+struct ServedAliasEntry {
+  std::string status, publish_id, onward_id;
+  bool take_over = false;
+};
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 22.2.2.2.3 steps 12 to 15: a served user's PUBLISH names the whole set it wants active. The
+// candidate entries replace `entries` (step 14): an entry the PUBLISH does not keep (not `listed`, or every entry
+// with `deactivate`, Expires 0) becomes "deactivating" (steps 12 b and 13); a listed one that is "activated" or
+// "activating" stays as it is (step 12 a), a listed "deactivating" or new one becomes "activating" (steps 12 a ii
+// and 12 c) with the client's <p-id-fa> and <take-over>. Returns the aliases whose status change is passed on to the
+// owning server (step 15), each with whether it is an activation.
+std::vector<std::pair<std::string, bool>> served_alias_candidates(std::map<std::string, ServedAliasEntry> &entries,
+                                                                  const std::vector<std::string> &listed,
+                                                                  bool deactivate, const std::string &publish_id,
+                                                                  bool take_over);
 } // namespace mcx

@@ -801,7 +801,7 @@ void McServer::invite_private_target(const std::shared_ptr<Session> &session, co
   if (!leg->replaces.empty()) headers.push_back({"Replaces", leg->replaces});
   leg->local.key_mgmt = session->private_key_mgmt;
   leg->dialog = sip_.invite(
-      callee->sip, offer_media(*leg), priority_parts(info, &session->priority),
+      user_request_uri(*callee), offer_media(*leg), priority_parts(info, &session->priority),
       [this, weak = std::weak_ptr<Session>(session)](const SipResponse &response) {
         const auto session = weak.lock();
         if (!session) return;

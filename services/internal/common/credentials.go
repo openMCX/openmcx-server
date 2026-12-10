@@ -13,12 +13,14 @@ import (
 	"context"
 	"crypto/md5"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -27,8 +29,9 @@ import (
 // The Credential Service: it owns the
 // SIP digest credentials of managed accounts. A client signed in at IdMS obtains its
 // SIP credential here, once per request, and the service writes it into the SIP
-// core's subscriber table as digest hashes only (HA1 = MD5(user:realm:password) and
-// HA1b with user@domain, RFC 2617 section 3.2.2.2): the password is in the answer alone. MCX Admin never sees one: after each revision it only
+// core's subscriber table as digest hashes only (H(A1) of user:realm:password, and
+// HA1b with user@domain, each with MD5 and with SHA-256, RFC 7616 section 3.4.2 and TS 33.203 clause N.2.1.1): the
+// password is in the answer alone. MCX Admin never sees one: after each revision it only
 // tells this service which accounts to suspend, resume or retire. A suspended
 // account's row is moved to subscriber_suspended, so the SIP core refuses its
 // REGISTER (the standard 401), and moved back on resume.
@@ -68,6 +71,8 @@ type credentialStore struct {
 	issuer *deviceIssuer
 	cfg    *CredentialsConfig
 	rpc    *http.Client
+	// Whether the subscriber table has the SHA-256 hash columns (sha256Columns); 0 not yet known, 1 yes, 2 no.
+	sha256 atomic.Int32
 }
 
 // ------------------------------------------------------------------------------
@@ -101,6 +106,31 @@ func openCredentialStore(cfg *CredentialsConfig) (*credentialStore, error) {
 }
 
 const subscriberColumns = "username, domain, password, ha1, ha1b"
+const subscriberSHA256Columns = ", ha1_sha256, ha1b_sha256"
+
+// ------------------------------------------------------------------------------
+// TS 33.203 clause N.2.1.1: whether the SIP core's subscriber table holds H(A1) with SHA-256 next to the MD5 one
+// (tools/provision.py creates both). A table made before those columns (MySQL error 1054) keeps the MD5 hashes only:
+// the SIP core then offers that identity MD5 alone. This service's database user cannot alter the table.
+func (store *credentialStore) sha256Columns(ctx context.Context) bool {
+	if known := store.sha256.Load(); known != 0 {
+		return known == 1
+	}
+	var missing *mysql.MySQLError
+	for _, table := range []string{"subscriber", "subscriber_suspended"} {
+		rows, err := store.db.QueryContext(ctx, `SELECT ha1_sha256, ha1b_sha256 FROM `+table+` LIMIT 0`)
+		if err == nil {
+			_ = rows.Close()
+			continue
+		}
+		if errors.As(err, &missing) && missing.Number == 1054 {
+			store.sha256.Store(2)
+		}
+		return false
+	}
+	store.sha256.Store(1)
+	return true
+}
 
 // ------------------------------------------------------------------------------
 // Not 3GPP (MCX Admin integration): the Credential Service's routes: SIP credentials and device certificates for
@@ -183,8 +213,8 @@ func noSubscriptionTable(err error) bool {
 }
 
 // ------------------------------------------------------------------------------
-// RFC 2617 section 3.2.2.2: stores a SIP credential as its digest hashes HA1 and HA1b only, and ends any suspension
-// of the account.
+// RFC 7616 section 3.4.2, TS 33.203 clause N.2.1.1: stores a SIP credential as its digest hashes only, H(A1) with MD5
+// (ha1, ha1b) and with SHA-256 (ha1_sha256, ha1b_sha256), and ends any suspension of the account.
 func (store *credentialStore) set(ctx context.Context, username, domain, password string) error {
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -195,8 +225,15 @@ func (store *credentialStore) set(ctx context.Context, username, domain, passwor
 		return err
 	}
 	ha1, ha1b := digestHA1(username, domain, password), digestHA1(username+"@"+domain, domain, password)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO subscriber (username, domain, password, ha1, ha1b) VALUES (?, ?, '', ?, ?)
-		ON DUPLICATE KEY UPDATE password = '', ha1 = VALUES(ha1), ha1b = VALUES(ha1b)`, username, domain, ha1, ha1b); err != nil {
+	if store.sha256Columns(ctx) {
+		_, err = tx.ExecContext(ctx, `INSERT INTO subscriber (username, domain, password, ha1, ha1b, ha1_sha256, ha1b_sha256) VALUES (?, ?, '', ?, ?, ?, ?)
+			ON DUPLICATE KEY UPDATE password = '', ha1 = VALUES(ha1), ha1b = VALUES(ha1b), ha1_sha256 = VALUES(ha1_sha256), ha1b_sha256 = VALUES(ha1b_sha256)`,
+			username, domain, ha1, ha1b, digestHA1SHA256(username, domain, password), digestHA1SHA256(username+"@"+domain, domain, password))
+	} else {
+		_, err = tx.ExecContext(ctx, `INSERT INTO subscriber (username, domain, password, ha1, ha1b) VALUES (?, ?, '', ?, ?)
+			ON DUPLICATE KEY UPDATE password = '', ha1 = VALUES(ha1), ha1b = VALUES(ha1b)`, username, domain, ha1, ha1b)
+	}
+	if err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -211,15 +248,19 @@ func (svc *service) changeSIPCredential(writer http.ResponseWriter, request *htt
 		return
 	}
 	login, action := request.PathValue("login"), request.PathValue("action")
+	columns := subscriberColumns
+	if svc.creds.sha256Columns(request.Context()) {
+		columns += subscriberSHA256Columns
+	}
 	var moves []string
 	switch action {
 	case "suspend":
 		moves = []string{
-			`INSERT IGNORE INTO subscriber_suspended (` + subscriberColumns + `) SELECT ` + subscriberColumns + ` FROM subscriber WHERE username = ? AND domain = ?`,
+			`INSERT IGNORE INTO subscriber_suspended (` + columns + `) SELECT ` + columns + ` FROM subscriber WHERE username = ? AND domain = ?`,
 			`DELETE FROM subscriber WHERE username = ? AND domain = ?`}
 	case "resume":
 		moves = []string{
-			`INSERT IGNORE INTO subscriber (` + subscriberColumns + `) SELECT ` + subscriberColumns + ` FROM subscriber_suspended WHERE username = ? AND domain = ?`,
+			`INSERT IGNORE INTO subscriber (` + columns + `) SELECT ` + columns + ` FROM subscriber_suspended WHERE username = ? AND domain = ?`,
 			`DELETE FROM subscriber_suspended WHERE username = ? AND domain = ?`}
 	case "retire":
 		moves = []string{`DELETE FROM subscriber WHERE username = ? AND domain = ?`,
@@ -253,5 +294,12 @@ func (svc *service) changeSIPCredential(writer http.ResponseWriter, request *htt
 // RFC 2617 section 3.2.2.2: digestHA1 is the stored digest secret, the realm being the SIP core's domain.
 func digestHA1(user, realm, password string) string {
 	sum := md5.Sum([]byte(user + ":" + realm + ":" + password))
+	return hex.EncodeToString(sum[:])
+}
+
+// ------------------------------------------------------------------------------
+// RFC 7616 section 3.4.2: digestHA1SHA256 is H(A1) with SHA-256 (TS 33.203 clause N.2.1.1: H(A1)_SHA256).
+func digestHA1SHA256(user, realm, password string) string {
+	sum := sha256.Sum256([]byte(user + ":" + realm + ":" + password))
 	return hex.EncodeToString(sum[:])
 }

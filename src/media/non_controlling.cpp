@@ -360,6 +360,27 @@ NonControllingFloor::Output NonControllingFloor::from_client(const std::string &
 }
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 6.5.2.3.3 steps 2 and 3 ("if an active floor request queue exists, for each queued floor request in
+// the active floor request queue ... shall send a Floor Request message to the floor control server", then "shall
+// move the active floor request queue to a passive floor request queue"): each request goes up as a client's Floor
+// Request does (clause 6.5.4.2 step 1: its fields, the temporary identifier in a Track Info field, the User ID unless
+// privacy was asked), without asking an acknowledgement, and waits in the passive floor request queue.
+NonControllingFloor::Output
+NonControllingFloor::move_queue(const std::vector<std::pair<std::string, FloorPacket>> &requests) {
+  Output out;
+  for (const auto &[client, request] : requests) {
+    const auto found = participants_.find(client);
+    if (found == participants_.end() || found->second.state != State::NoPermission) continue;
+    auto packet = request;
+    packet.type = FloorType::Request;
+    out.upstream.push_back(upstream_copy(client, found->second, std::move(packet)));
+    if (std::find(passive_queue_.begin(), passive_queue_.end(), client) == passive_queue_.end())
+      passive_queue_.push_back(client);
+  }
+  return out;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.380 clauses 6.5.4.6 to 6.5.4.11 and 6.5.4.17: a floor control message from the controlling MCPTT function.
 NonControllingFloor::Output NonControllingFloor::from_controlling(const FloorPacket &received) {
   Output out;

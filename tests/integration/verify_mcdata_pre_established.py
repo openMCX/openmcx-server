@@ -14,8 +14,17 @@ server's re-INVITEs in the session's dialog by <mcdata-communication-state> (cla
 "establish-success" and "establish-request" with the MCData session identity, isfocus and the SDS tags in Contact,
 "establish-request" with the two Accept-Contact header fields and the communication's MCData-Info; "terminated" and
 "terminate-request" with the session's URI in Contact again), each answered 2xx; and the BYE that ends a session.
-Media (TS 24.582 clause 12, RFC 4975): the clients connect to each session's MSRP URI anew for each communication, and
-the SDS bodies go over those connections.
+The re-INVITEs "establish-success", "establish-fail", "terminated" and "terminate-request" carry no SDP (clause
+9.2.5.1.2): the client offers in its 2xx and the ACK answers with the session's media (RFC 3261 section 13.3.1, RFC
+3264). Media (TS 24.582 clause 12, RFC 4975): the clients connect to each session's MSRP URI anew for each
+communication, and the SDS bodies go over those connections.
+
+With --split (the capture at a participating server of separate MCData servers, the --split-mcdata lab): the
+communications the clients start over their sessions are passed on to the controlling server by the INVITE of clause
+9.2.5.1.1 (Request-URI the PSI, this server's PSI asserted, the SDS ICSI, Supported "tdialog", the user in
+<mcdata-calling-user-id>, an SDP offer "a=setup:active"), and the SDS bodies go on over this server's MSRP connections
+to the controlling server; nothing is offered over a session there, and the priority refusal at the REFER is checked at
+the other participating server's clients, so those checks are left out.
 
 Decodes the SIP and the MSRP frames independently of the C++ implementation (the helpers of verify_mcdata_sds.py and
 verify_mcdata_media.py).
@@ -61,6 +70,7 @@ def main():
     parser.add_argument('capture', type=Path)
     parser.add_argument('--service', required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--split', action='store_true', help='a participating server of separate MCData servers')
     args = parser.parse_args()
     messages, seen, connections = [], set(), []
     for connection, stream in tcp_streams(args.capture, port=None):
@@ -108,7 +118,8 @@ def main():
             sessions[invite['call_id']] = (uri.group(1) if uri else '', int(port.group(1)) if port else 0)
     check(
         'the clients establish pre-established sessions (18.3.2.1 step 9: <pre-established-session-ind> "true")',
-        len(establishing) >= 2 and len(answered) >= 2,
+        # Separate servers: this participating server serves one session holder (client-b is served by the other).
+        len(establishing) >= (1 if args.split else 2) and len(answered) >= (1 if args.split else 2),
     )
     check(
         'the 200 (OK) names the URI identifying the session in Contact with the SDS tags (18.3.2.2 steps 8, 9 a)',
@@ -206,8 +217,46 @@ def main():
             if found:
                 reinvites[found.group(1)].append(message)
     observed = {state: len(found) for state, found in reinvites.items()}
-    for state in ('establish-success', 'establish-request', 'terminated', 'terminate-request'):
+    for state in ('establish-success', 'terminated') if args.split else (
+        'establish-success',
+        'establish-request',
+        'terminated',
+        'terminate-request',
+    ):
         check(f'the participating function sends re-INVITEs "{state}" in the session\'s dialog', bool(reinvites[state]))
+
+    # ------------------------------------------------------------------------------
+    def ack_of(request):
+        """The ACK of the 2xx to a re-INVITE (same Call-ID and CSeq number), or None."""
+        number = header(request, 'cseq').split()[0]
+        found = [
+            message
+            for message in messages
+            if message['request']
+            and message['method'] == 'ACK'
+            and message['call_id'] == request['call_id']
+            and header(message, 'cseq').split()[0] == number
+        ]
+        return found[0] if found else None
+
+    offerless = [
+        message
+        for state in ('establish-success', 'establish-fail', 'terminated', 'terminate-request')
+        for message in reinvites[state]
+    ]
+    check(
+        '"establish-success", "establish-fail", "terminated" and "terminate-request" carry no SDP (9.2.5.1.2); the '
+        'client offers in its 2xx and the ACK answers with the session\'s "a=setup:passive" (RFC 3261 13.3.1, RFC 3264)',
+        bool(offerless)
+        and all(
+            not sdp_text(message)
+            and final(message)
+            and 'm=message' in sdp_text(final(message))
+            and ack_of(message)
+            and 'a=setup:passive' in sdp_text(ack_of(message))
+            for message in offerless
+        ),
+    )
     every = [message for found in reinvites.values() for message in found]
     check(
         'each re-INVITE carries the participating function\'s P-Asserted-Identity and the SDS P-Asserted-Service',
@@ -219,6 +268,57 @@ def main():
         ),
     )
     focused = reinvites['establish-success'] + reinvites['establish-request']
+    if args.split:
+        # TS 24.282 clause 9.2.5.1.1 (9.2.5.2.2.1 steps 11 to 14): the INVITEs to the controlling server.
+        passed_on = [
+            message
+            for message in messages
+            if message['request']
+            and message['method'] == 'INVITE'
+            and message['call_id'] not in sessions
+            and message['target'] == args.service
+            and 'tag=' not in header(message, 'to')
+            and args.service in header(message, 'p-asserted-identity')
+            and message['info'].get('mcdata-calling-user-id')
+            # Only the communications passed on over a session ask for "tdialog" (on-demand ones do not).
+            and 'tdialog' in message['headers']['supported']
+        ]
+        granted = [refer for refer in starts if not refused_priority(refer)]
+        check(
+            'the communications started over a session go to the controlling server by an INVITE to its PSI, this '
+            'server\'s PSI asserted, the SDS ICSI, Supported "tdialog", the user in <mcdata-calling-user-id> and an '
+            'SDP offer "a=setup:active" (9.2.5.1.1 steps 4, 6 to 9; 9.2.5.2.2.1 step 13)',
+            len(passed_on) >= max(3, len(granted))
+            and all(
+                'urn:urn-7:3gpp-service.ims.icsi.mcdata.sds' in header(message, 'p-asserted-service')
+                and 'a=setup:active' in sdp_text(message)
+                for message in passed_on
+            ),
+        )
+        check(
+            'the controlling server answers them 200 (OK) with its MCData session identity (9.2.5.2.2.1, 2xx)',
+            bool(passed_on)
+            and all(
+                final(message) and final(message)['status'] == 200 and ';mcdata-session=' in header(final(message), 'contact')
+                for message in passed_on
+            ),
+        )
+        controller_ports = set()
+        for message in passed_on:
+            answer = final(message)
+            port = re.search(r'm=message (\d+) ', sdp_text(answer)) if answer else None
+            if port:
+                controller_ports.add(int(port.group(1)))
+        to_controller = [
+            frames
+            for connection, frames in connections
+            if (connection[3] in controller_ports or connection[1] in controller_ports)
+            and any(frame['kind'] == 'SEND' and frame['body'] for frame in frames)
+        ]
+        check(
+            'the SDS bodies go on over this server\'s MSRP connections to the controlling server (TS 24.582 12)',
+            len(to_controller) >= 2,
+        )
     check(
         '"establish-success" and "establish-request" name the MCData session identity with isfocus and the SDS tags '
         'in Contact (9.2.5.1.3 step 6, 9.2.5.2.2.2 step 3 iii)',
@@ -233,7 +333,8 @@ def main():
     check(
         '"establish-request" has the two Accept-Contact header fields and the communication\'s MCData-Info '
         '(9.2.5.1.3 steps 4, 5; 9.2.5.2.2.2 step 3 ii)',
-        bool(reinvites['establish-request'])
+        (args.split and not reinvites['establish-request'])
+        or bool(reinvites['establish-request'])
         and all(
             any('g.3gpp.mcdata.sds' in value and 'require' in value for value in message['headers']['accept-contact'])
             and any('icsi-ref' in value and 'require' in value for value in message['headers']['accept-contact'])
@@ -265,10 +366,12 @@ def main():
             ),
         )
         refused = [refer for refer in priority_refers if refused_priority(refer)]
-        check(
-            'an unauthorised emergency group request is refused at its REFER with 403 and warning 233 (9.2.5.3.2.1 6B)',
-            any('233' in header(final(refer), 'warning') for refer in refused),
-        )
+        if not args.split:
+            check(
+                'an unauthorised emergency group request is refused at its REFER with 403 and warning 233 '
+                '(9.2.5.3.2.1 6B)',
+                any('233' in header(final(refer), 'warning') for refer in refused),
+            )
         granted = [refer for refer in priority_refers if final(refer) and final(refer)['status'] == 200]
 
         # The captured streams are read one after the other, not in time order: each granted REFER is matched with an
@@ -308,11 +411,12 @@ def main():
             bool(successes) and all(success and header(success, 'resource-priority') for _, success in successes),
         )
         offered = [message for message in reinvites['establish-request'] if indications(message)]
-        check(
-            'a priority communication is offered over a session with its indications and a Resource-Priority '
-            '(9.2.5.2.2.2 step 3 ii, 6.3.7.1.11)',
-            bool(offered) and all(header(message, 'resource-priority') for message in offered),
-        )
+        if not args.split:
+            check(
+                'a priority communication is offered over a session with its indications and a Resource-Priority '
+                '(9.2.5.2.2.2 step 3 ii, 6.3.7.1.11)',
+                bool(offered) and all(header(message, 'resource-priority') for message in offered),
+            )
         in_dialog = [
             message
             for message in messages
@@ -339,7 +443,8 @@ def main():
         check(
             'the change reaches a member within its own session: a re-INVITE with the indications and the '
             'communication\'s session identity in Contact, answered 2xx (9.2.5.2.2.4, 6.3.7.1.17)',
-            bool(relayed)
+            (args.split and not relayed)
+            or bool(relayed)
             and all(
                 ';mcdata-session=' in header(message, 'contact')
                 and final(message)
@@ -363,7 +468,7 @@ def main():
     ]
     check(
         'sessions end with a BYE in their dialogs, answered 200 (18.3.3)',
-        len(byes) >= 2 and all(final(bye) and final(bye)['status'] == 200 for bye in byes),
+        len(byes) >= (1 if args.split else 2) and all(final(bye) and final(bye)['status'] == 200 for bye in byes),
     )
 
     # Media (TS 24.582 clause 12): connections to the sessions' MSRP ports, one per communication.

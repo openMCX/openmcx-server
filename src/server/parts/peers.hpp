@@ -62,4 +62,19 @@ bool peer_media(const ServicePeer &peer, const std::string &address);
 //------------------------------------------------------------------------------
 // RFC 3261 section 8.1.2: the header fields with a loose Route towards the peer added.
 std::vector<SipHeader> peer_route(const PeerMap &peers, const std::string &peer, std::vector<SipHeader> headers);
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 10.1.1.4.1.1 NOTE 4: the participating servers of users from the configuration ({MC service ID:
+// peer name}); a name that is not a configured peer is refused.
+std::map<std::string, std::string> configured_peer_users(const Json &servers, const PeerMap &peers);
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 10.1.1.4.1.1 step 2, 6.3.3.1.7 step 2 and 6.3.3.1.11 step 4 at the terminating participating
+// function: the MC service ID in <mcptt-request-uri> (info) of an INVITE or MESSAGE that a peer's controlling function
+// sent to this function's PSI (own_psi); empty when the request is not one. An INVITE of a
+// controlling function has a focus Contact (clause 6.3.3.1.2 step 1). A request a peer's participating function passes
+// on to a controlling function names its own user in <mcptt-calling-user-id> (clause 6.3.2.1.3): when this server
+// controls calls (controls), a MESSAGE whose calling user the peer serves (served_by_peer) is not one.
+std::string psi_request_user(const SipMessage &message, const McpttInfo &info, const std::string &own_psi,
+                             const ServicePeer &peer, bool controls, bool served_by_peer);
 } // namespace mcx

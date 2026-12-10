@@ -217,6 +217,19 @@ def main():
 
     # The calls mcptt-server offers over the session: answered "Unconfirmed" with the session's media.
     downstream = [m for m in messages if m['request'] and m['method'] == 'INVITE' and routed(m, 'mcptt-part-1')]
+    # TS 24.379 clauses 10.1.1.4.1.1 step 2 and 11.1.1.4.1 step 5: mcptt-server addresses the PSI of the participating
+    # function serving the user, not the user (the PSI that mcptt-part-1 asserts), with the user in <mcptt-request-uri>.
+    initial = [m for m in downstream if 'tag=' not in header(m, 'to')]
+    named = [re.search(r'<mcptt-request-uri[^>]*>\s*<mcpttURI>\s*([^<\s]+)', m['body']) for m in initial]
+    check(
+        bool(initial) and all(m['target'].startswith('sip:mcptt@') for m in initial),
+        'every INVITE of mcptt-server to mcptt-part-1 has the participating function\'s PSI as Request-URI '
+        f'({sorted({m["target"] for m in initial})})',
+    )
+    check(
+        bool(initial) and all(found and not found.group(1).startswith('sip:mcptt@') for found in named),
+        'every INVITE of mcptt-server to mcptt-part-1 names the invited user in <mcptt-request-uri>',
+    )
     terminated = 0
     for invite in downstream:
         ok = answer_to(invite)

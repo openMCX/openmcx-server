@@ -85,6 +85,57 @@ void PeerLookups() {
 }
 
 //------------------------------------------------------------------------------
+// TS 24.379 clause 10.1.1.4.1.1 NOTE 4: the participating servers of users from the configuration; a name that is not
+// a configured peer, or an entry that is not an object, is refused.
+void Clause_10_1_1_4_1_1_ConfiguredPeerUsers() {
+  PeerMap peers;
+  peers["part-2"].service_uri = "sip:mcx@one.example";
+  const auto users = configured_peer_users({{"sip:b@one.example", "part-2"}}, peers);
+  assert(users.size() == 1 && users.at("sip:b@one.example") == "part-2");
+  assert(configured_peer_users(Json::object(), peers).empty());
+  assert(refuses([&] { (void)configured_peer_users({{"sip:b@one.example", "part-9"}}, peers); },
+                 "the participating server of sip:b@one.example is not a configured server"));
+  assert(refuses([&] { (void)configured_peer_users({{"sip:b@one.example", 2}}, peers); },
+                 "the participating server of sip:b@one.example is not a configured server"));
+  assert(refuses([&] { (void)configured_peer_users(Json::array(), peers); }, "participating_servers is an object"));
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 10.1.1.4.1.1 step 2, 6.3.3.1.7 step 2 and 6.3.3.1.11 step 4: an INVITE (with a focus Contact,
+// clause 6.3.3.1.2 step 1) or MESSAGE of a peer's controlling function to this function's PSI is for the user in
+// <mcptt-request-uri>; a participating-only peer's request, another Request-URI, an INVITE without the focus Contact,
+// another method, and, at a server that controls calls too, a MESSAGE of a user the peer serves (clause 6.3.2.1.3) are
+// not.
+void Clause_10_1_1_4_1_1_PsiRequestUser() {
+  ServicePeer controlling, participating;
+  controlling.controlling = true;
+  const std::string psi = "sip:mcptt@one.example";
+  McpttInfo info;
+  info.request_uri = "sip:b@one.example";
+  SipMessage invite;
+  invite.method = "INVITE";
+  invite.request_uri = psi;
+  invite.headers = {{"Contact", "<sip:mcptt@one.example;mcptt-session=1>;isfocus"}};
+  assert(psi_request_user(invite, info, "<" + psi + ">", controlling, false, false) == "sip:b@one.example");
+  assert(psi_request_user(invite, info, psi, controlling, true, true) == "sip:b@one.example");
+  assert(psi_request_user(invite, info, psi, participating, false, false).empty());
+  auto other = invite;
+  other.request_uri = "sip:b@one.example";
+  assert(psi_request_user(other, info, psi, controlling, false, false).empty());
+  other = invite;
+  other.headers = {{"Contact", "<sip:mcptt@one.example>"}};
+  assert(psi_request_user(other, info, psi, controlling, false, false).empty());
+  auto message = invite;
+  message.method = "MESSAGE";
+  message.headers.clear();
+  assert(psi_request_user(message, info, psi, controlling, false, true) == "sip:b@one.example");
+  assert(psi_request_user(message, info, psi, controlling, true, false) == "sip:b@one.example");
+  assert(psi_request_user(message, info, psi, controlling, true, true).empty());
+  message.method = "SUBSCRIBE";
+  assert(psi_request_user(message, info, psi, controlling, false, false).empty());
+}
+
+//------------------------------------------------------------------------------
 // A request the service published.
 struct Published {
   std::string uri, type, body;
@@ -447,6 +498,8 @@ int main() {
   Clause_7_5_2_4_ConfiguredPeer();
   Clause_5_5_ConfiguredSpk();
   PeerLookups();
+  Clause_10_1_1_4_1_1_ConfiguredPeerUsers();
+  Clause_10_1_1_4_1_1_PsiRequestUser();
   Clause_9_2_2_2_6_Publish();
   RegistrationRefresh();
   Clause_9_2_2_3_3_Receive();

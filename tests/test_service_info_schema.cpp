@@ -150,6 +150,8 @@ McpttInfo full_info(const ServiceProfile &service) {
   // lists, mcpttIdListType (mcvideoIdListType).
   info.adhoc_alert_participants = std::vector<std::string>{"sip:bob@example.test", "sip:carol@example.test"};
   info.adhoc_alert_not_acknowledged = std::vector<std::string>{"sip:carol@example.test"};
+  // TS 24.379 annex F.1.3 7) (TS 24.281 annex F.1.2): <required>, after the calling group identity.
+  info.required = true;
   // TS 24.379 clause 6.3.3.3 and annex F.1.3 n): the <non-acknowledged-user> elements (MCPTT only).
   if (!video) info.non_acknowledged_users = {"sip:bob@example.test", "sip:carol@example.test"};
   // TS 24.379 annex F.1.2 and clause 11.1.1.2.1.1 14C) e) ii) C), D): the forwarding lists (MCPTT only).

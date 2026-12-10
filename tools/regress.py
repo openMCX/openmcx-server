@@ -97,6 +97,16 @@ def lab(name, kind, flags, scenarios, tags, call_types=False, no_payload=False):
 # the IP connectivity labs (its tunnel limits), and --priority needs --floor-queue.
 LABS = [
     lab('smoke', 'single', [], ['prearranged_scenario'], ['smoke', 'mcptt']),
+    # TS 33.203 clause O.2.1: the SIP core asks the clients for no certificate ("sip_core": {"client_certificates":
+    # "none"}): they register by SIP digest (annex N) under its access name and make a group call; the servers' side of
+    # the SIP core stays mutually authenticated (digest_access_scenario.py).
+    lab(
+        'digest-access',
+        'single',
+        ['--no-client-certificates'],
+        ['digest_access_scenario', 'sip_negative_scenario', 'prearranged_scenario'],
+        ['mcptt', 'digest'],
+    ),
     # MBMS delivery of group call speech over a pre-activated bearer (TS 24.379 clause 14, TS 24.380 clause 10):
     # three clients over the MBMS subchannel, one by unicast, clear and with media protected by the GMK.
     lab('multicast', 'single', ['--multicast'], ['multicast_scenario'], ['mcptt', 'multicast']),
@@ -235,6 +245,17 @@ LABS = [
         ['affiliation_other_scenario'],
         ['mcdata', 'failure'],
     ),
+    # TS 24.282 clauses 8.3.2.9 and 8.3.2.10: the same on separate MCData servers, the target (client-d) served by the
+    # other participating server than client-a: the PUBLISH, the SUBSCRIBE with its NOTIFY requests and the MESSAGE of
+    # negotiated mode forwarded by mcdata-part-1 and mcdata-server to mcdata-part-2
+    # (verify_mcdata_affiliation_split.py over TCP, at mcdata-server).
+    lab(
+        'affiliation-other-mcdata-split',
+        'single',
+        ['--mcdata', '--split-mcdata', '--remote-affiliation'],
+        ['affiliation_other_scenario'],
+        ['mcdata', 'split', 'failure'],
+    ),
     # TS 24.379 clause 8, TS 24.380 clause 9: a pre-established session (with ICE) set up, modified and released by
     # either side; group and private calls over it by REFER, and a terminating call received over it (--priority: its
     # emergency state set and cancelled, PE-10).
@@ -290,6 +311,17 @@ LABS = [
         ['--private-call', '--mcdata', '--mcdata-pre-established'] + KEYS,
         ['mcdata_pre_established_scenario'],
         ['mcdata', 'pre-established', 'protected'],
+    ),
+    # The same with separate participating and controlling MCData servers (TS 24.282 clause 18.3 with clause 9.2.5):
+    # mcdata-part-1 and mcdata-part-2 keep the sessions and pass the communications the clients start over them on to
+    # mcdata-server; those offered to a client go on demand (verify_mcdata_pre_established.py --split over TCP, at
+    # mcdata-part-1).
+    lab(
+        'mcdata-pre-established-split',
+        'single',
+        ['--private-call', '--mcdata', '--split-mcdata', '--mcdata-pre-established'],
+        ['mcdata_pre_established_scenario'],
+        ['mcdata', 'pre-established', 'split'],
     ),
     # TS 24.379 clauses 6.3.5.2, 6.3.5.3, 6.3.8.2 and 10.1.1.4.2: group calls refused by the group document and its
     # call policy (warnings 115, 119, 121 and 112).
@@ -564,18 +596,19 @@ LABS = [
     ),
     lab('regroup', 'single', ['--regroup'], ['regroup_scenario', 'temporary_group_scenario'], ['mcptt']),
     # TS 24.379 clauses 10.1.1.4.1.2 and 10.1.1.5, TS 24.380 clause 6.5: south controlled by mcptt-south, which is the
-    # non-controlling function of south in the calls on temporary groups of north and south; combined and split.
+    # non-controlling function of south in the calls on temporary groups of north and south; combined and split. With
+    # floor request queues: the active queue of a joined call moves to the controlling function (clause 6.5.2.3.3).
     lab(
         'temporary-group-merge',
         'single',
-        ['--regroup', '--temporary-merge'],
+        ['--regroup', '--temporary-merge', '--floor-queue'],
         ['temporary_group_merge_scenario'],
         ['mcptt', 'regroup'],
     ),
     lab(
         'temporary-group-merge-split',
         'single',
-        ['--split', '--regroup', '--temporary-merge'],
+        ['--split', '--regroup', '--temporary-merge', '--floor-queue'],
         ['temporary_group_merge_scenario'],
         ['mcptt', 'regroup', 'split'],
     ),
@@ -735,20 +768,22 @@ LABS = [
     # TS 33.180 clauses 9.2.1.2 and 9.2.1.4, annex E.6.10: with a two-minute KMS key period the CSKs expire at its end
     # and are renewed before: by the server's key download with confidentiality protection (TS 24.379 and TS 24.281
     # clause 7.3.7), by the client's renewed service authorisation with integrity protection only (clause 7.2.2 step
-    # 3); XML-protected MCPTT and MCVideo signalling goes on after the old CSKs' Expiry time.
+    # 3); XML-protected MCPTT and MCVideo signalling goes on after the old CSKs' Expiry time. The MCData CSK is renewed
+    # by the client's service authorisation in both labs (TS 24.282 clause 7.2.2 step 3; no MCData key download), and
+    # MCData signalling and XML protection go on after the old CSKs' Expiry time.
     lab(
         'csk-renewal',
         'single',
-        ['--private-call', '--mcvideo'] + KEYS + ['--xml-protection', '--kms-key-period', '120'],
+        ['--private-call', '--mcvideo', '--mcdata'] + KEYS + ['--xml-protection', '--kms-key-period', '120'],
         ['csk_renewal_scenario'],
-        ['mcptt', 'mcvideo', 'protected'],
+        ['mcptt', 'mcvideo', 'mcdata', 'protected'],
     ),
     lab(
         'csk-renewal-integrity',
         'single',
-        ['--private-call', '--mcvideo'] + KEYS + ['--integrity-protection', '--kms-key-period', '120'],
+        ['--private-call', '--mcvideo', '--mcdata'] + KEYS + ['--integrity-protection', '--kms-key-period', '120'],
         ['csk_renewal_scenario'],
-        ['mcptt', 'mcvideo', 'protected'],
+        ['mcptt', 'mcvideo', 'mcdata', 'protected'],
     ),
     lab(
         'preempt-ssrc',

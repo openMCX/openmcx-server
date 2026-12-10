@@ -9,9 +9,29 @@
 
 #include "mcptt_server.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace mcx {
+
+namespace {
+//------------------------------------------------------------------------------
+// Helper: whether the arbitration holds a request of the participant: it has the floor or is queued.
+bool arbitration_holds(const MediaPlaneController &arbitrator, const std::string &participant) {
+  if (arbitrator.owner() == participant) return true;
+  const auto queued = arbitrator.queued_requests();
+  return std::any_of(queued.begin(), queued.end(),
+                     [&](const auto &request) { return request.participant == participant; });
+}
+
+//------------------------------------------------------------------------------
+// Helper: the temporary identifier a Track Info field ends with: the client behind the adjacent non-controlling
+// function (TS 24.380 clause 6.5.4.2 step 1b).
+std::optional<std::uint32_t> last_reference(const TrackInfo &track) {
+  if (track.references.empty()) return std::nullopt;
+  return track.references.back();
+}
+} // namespace
 
 //------------------------------------------------------------------------------
 // TS 24.380 clause 6.3.5 (floor control interface towards the floor participant): a floor control packet from a
@@ -87,12 +107,10 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
                     {source_field(2), message_type_field(packet.type)}};
     transmit_floor(leg, ack);
   }
+  std::optional<TrackInfo> track;
   if (leg.function_link) {
-    // TS 24.380 clauses 6.5.4.2 to 6.5.4.5: a message the non-controlling function relays names the user behind it
-    // (User ID) and the way back (Track Info), which the answer returns (send_floor_notice).
-    if (!id.empty()) leg.link_talker = id;
     for (auto &field : packet.fields)
-      if (field.id == static_cast<unsigned>(FloorFieldId::TrackInfo)) leg.link_track = read_track_info(field);
+      if (field.id == static_cast<unsigned>(FloorFieldId::TrackInfo)) track = read_track_info(field);
   } else if (!id.empty() && id != leg.user)
     throw std::runtime_error("floor identity mismatch");
   // TS 24.380 clause 6.3.4.1: 'G: Initialising' (clause 6.3.4.8) has no procedure for a floor control message from a
@@ -104,20 +122,45 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
                                       {"type", static_cast<int>(packet.type)}});
     return;
   }
+  if (leg.function_link) {
+    // TS 24.380 clauses 6.5.4.2 to 6.5.4.5: a message the non-controlling function relays names the user behind it
+    // (User ID) and the way back (Track Info), which the answer returns (send_floor_notice); one of another client
+    // than the one the arbitration holds a request of waits on the leg (link_waiting).
+    if (track && link_message_waits(leg, *session, arbitrator, packet.type, *track, id, priority)) return;
+    if (track && (packet.type == FloorType::Request || packet.type == FloorType::Release))
+      std::erase_if(leg.link_waiting,
+                    [&](const auto &request) { return last_reference(request.track) == last_reference(*track); });
+    if (!id.empty()) leg.link_talker = id;
+    if (track) leg.link_track = track;
+  }
   if (packet.type == FloorType::Request) {
+    // TS 24.380 clause 6.5.2.3.3 step 2a i: the request's fields, should it be queued when the call is joined to a
+    // temporary group session (move_floor_queue).
+    if (!leg.function_link) leg.floor_request = packet;
     floor_request(leg, session, arbitrator, priority);
+    if (leg.function_link) link_next_waiting(leg, session, arbitrator);
   } else if (packet.type == FloorType::Release) {
     if (leg.floor_retries) leg.floor_retries->cancel(FloorType::Granted);
     // TS 24.380 clause 6.3.5.7.4: a Floor Release leaves 'U: not permitted but sends media' with Floor Idle or
     // Floor Taken (below); from 'U: permitted' it is the release clause 6.3.5.3.8 looks back to.
     leg.released_floor = arbitrator.owner() == leg.user;
     leg.sends_without_permission = false;
-    const auto released = arbitrator.release(leg.user, monotonic_ms());
-    if (released.empty()) {
+    auto released = arbitrator.release(leg.user, monotonic_ms());
+    if (leg.function_link && !leg.link_waiting.empty() && !released.empty() &&
+        !arbitration_holds(arbitrator, leg.user)) {
+      // The next client waiting behind the same non-controlling function asks at once: its clients get no Floor
+      // Idle, which would end that client's 'U: queued' (clause 6.2.4.9.8) before the Floor Granted.
+      std::erase_if(released, [&](const FloorNotice &notice) {
+        return notice.recipient == leg.user && notice.kind == FloorNoticeKind::Idle;
+      });
+      notices(*session, released);
+      link_next_waiting(leg, session, arbitrator);
+    } else if (released.empty()) {
       const auto owner = arbitrator.owner();
       send_notice(leg, {owner ? FloorNoticeKind::Taken : FloorNoticeKind::Idle, leg.user, owner.value_or(""), 0});
     } else
       notices(*session, released);
+    if (leg.function_link) link_next_waiting(leg, session, arbitrator);
   } else if (packet.type == FloorType::QueuePositionRequest) {
     send_notice(leg, arbitrator.queue_position(leg.user));
   } else if (packet.type == FloorType::QueuedFloorRequests) {
@@ -126,6 +169,83 @@ void McpttServer::floor_packet(Leg &leg, const Datagram &datagram) {
     floor_revoke_request(leg, session, arbitrator, packet);
   } else
     throw std::runtime_error("unsupported floor request");
+}
+
+//------------------------------------------------------------------------------
+// The constituent group behind a non-controlling function is one floor participant here (LIMITATIONS), and the
+// arbitration holds one request of it. A Floor Request, Floor Release or Floor Queue Position Request of another
+// client behind that function (another last <Floor Participant Reference>) while the arbitration holds the request of
+// one (it has the floor, or is queued) does not reach the arbitration (local policy): a Floor Request waits on the
+// leg in arrival order and is answered with Floor Queue Position Info (its place counted after the floor request
+// queue) when its Track Info has queueing, else with Floor Deny cause #1; a Floor Release takes its waiting request
+// away and is answered with the floor state; a Floor Queue Position Request gets its place. Returns true when the
+// message was handled so.
+bool McpttServer::link_message_waits(Leg &leg, const Session &session, const MediaPlaneController &arbitrator,
+                                     FloorType type, const TrackInfo &track, const std::string &user,
+                                     std::uint8_t priority) {
+  if (!leg.link_track || !last_reference(track) || last_reference(track) == last_reference(*leg.link_track) ||
+      !arbitration_holds(arbitrator, leg.user))
+    return false;
+  if (type != FloorType::Request && type != FloorType::Release && type != FloorType::QueuePositionRequest) return false;
+  auto &waiting = leg.link_waiting;
+  auto found = std::find_if(waiting.begin(), waiting.end(), [&](const auto &request) {
+    return last_reference(request.track) == last_reference(track);
+  });
+  const auto position = [&] {
+    const auto index = static_cast<std::size_t>(found - waiting.begin());
+    return static_cast<std::uint8_t>(std::min<std::size_t>(arbitrator.queued_requests().size() + index + 1, 253));
+  };
+  const auto owner = arbitrator.owner();
+  FloorNotice notice{FloorNoticeKind::QueuePosition, leg.user, leg.user, 0, priority};
+  if (type == FloorType::Request) {
+    const auto capped = leg.local.floor_priority ? std::min(priority, *leg.local.floor_priority) : std::uint8_t{0};
+    if (track.queueing != 1 || !leg.local.queueing || !leg.remote || !leg.remote->queueing) {
+      notice = {FloorNoticeKind::Denied, leg.user, leg.user, 1};
+    } else {
+      if (found == waiting.end())
+        found = waiting.insert(waiting.end(), Leg::LinkWaiting{track, user, capped});
+      else
+        *found = Leg::LinkWaiting{track, user, capped};
+      notice.priority = capped;
+      notice.queue_position = position();
+    }
+  } else if (type == FloorType::Release) {
+    if (found != waiting.end()) waiting.erase(found);
+    notice = {owner ? FloorNoticeKind::Taken : FloorNoticeKind::Idle, leg.user, owner.value_or(""), 0};
+  } else if (found == waiting.end()) {
+    notice.queue_position = 254; // TS 24.380 clause 8.2.3.5: not queued
+  } else {
+    notice.priority = found->priority;
+    notice.queue_position = position();
+  }
+  leg.link_notice_track = track;
+  send_notice(leg, notice);
+  leg.link_notice_track.reset();
+  event("constituent_floor_request_waiting", {{"group_id", leg.user},
+                                              {"user_id", user},
+                                              {"type", static_cast<int>(type)},
+                                              {"waiting", waiting.size()},
+                                              {"session_uri", session.uri}});
+  return true;
+}
+
+//------------------------------------------------------------------------------
+// The next request waiting behind another client of the same non-controlling function (link_message_waits) goes to
+// the arbitration once it holds no request of the constituent group any more.
+void McpttServer::link_next_waiting(Leg &leg, const std::shared_ptr<Session> &session,
+                                    MediaPlaneController &arbitrator) {
+  // A request the arbitration denies at once lets the next one ask.
+  while (!leg.link_waiting.empty() && !arbitration_holds(arbitrator, leg.user) && current_session(session)) {
+    auto next = leg.link_waiting.front();
+    leg.link_waiting.erase(leg.link_waiting.begin());
+    leg.link_track = next.track;
+    if (!next.user.empty()) leg.link_talker = next.user;
+    event("constituent_floor_request_resumed", {{"group_id", leg.user},
+                                                {"user_id", next.user},
+                                                {"waiting", leg.link_waiting.size()},
+                                                {"session_uri", session->uri}});
+    floor_request(leg, session, arbitrator, next.priority);
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -340,7 +460,9 @@ void McpttServer::send_floor_notice(Leg &leg, const FloorNotice &notice) {
     // its clients, without asking it for an acknowledgement.
     if (packet.type == FloorType::Taken || packet.type == FloorType::Idle)
       packet.ack_required = false;
-    else if (leg.link_track)
+    if (leg.link_notice_track)
+      packet.fields.push_back(track_info_field(*leg.link_notice_track));
+    else if (leg.link_track && packet.type != FloorType::Taken && packet.type != FloorType::Idle)
       packet.fields.push_back(track_info_field(*leg.link_track));
   }
   if (packet.type == FloorType::Taken || packet.type == FloorType::Idle || packet.type == FloorType::Granted) {

@@ -216,9 +216,12 @@ SipResponse McServer::relay_outgoing(const SipMessage &message, User &user, cons
       user.id);
   // TS 24.379 clause 10.1.1.3.1.1: a call on a temporary group or group regroup names the constituent group the
   // client places it from in <associated-group-id>; the request goes through that group's non-controlling function,
-  // which puts it in <mcptt-calling-group-id> for the controlling function (clause 6.3.4.1.4 step 4 c)). This
-  // function sends it to the controlling function itself, with that element set as the other function would.
-  if (regroups_.contains(outgoing.request_uri) && !outgoing.associated_group.empty() && outgoing.calling_group.empty())
+  // which puts it in <mcptt-calling-group-id> for the controlling function (clause 6.3.4.1.4 step 4 c)). When that
+  // function is the temporary group's controlling function too, or the request is not one this server sends through
+  // it (constituent_function), this function sends it to the controlling function itself, with that element set as
+  // the other function would.
+  if (regroups_.contains(outgoing.request_uri) && !outgoing.associated_group.empty() &&
+      outgoing.calling_group.empty() && constituent_function(outgoing) != peer)
     for (auto &part : parts)
       if (part.content_type == svc_.info_mime) {
         auto info = parse_service_info_(part.body);

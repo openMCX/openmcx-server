@@ -15,11 +15,11 @@
 // "terminate-request"). The media plane is TS 24.582 clause 12: the session's MSRP media, this function listening
 // ("a=setup:passive"), to which the client connects anew for each communication (TS 37.579-1 table 5.3C.12.3-1 step 8).
 //
-// Every re-INVITE of this function in the session carries the session's SDP as its offer (RFC 3264 section 8: the
-// media unchanged), so that the client's answer completes each exchange in its 2xx; TS 24.282 asks for no SDP in
-// the "establish-success", "terminated" and "terminate-request" re-INVITEs (the conformance tests' TS 37.579-1 table
-// 5.3C.12.4-1 sends none: the client then offers in its 2xx, RFC 3261 section 13.3.1), which this SIP engine, whose
-// re-INVITEs always offer, does not send.
+// The re-INVITEs of clause 9.2.5.1.2 ("establish-success", "establish-fail") and those of clauses 9.2.5.4.2.1 and
+// 9.2.5.4.2.2 ("terminated", "terminate-request") carry no SDP, as TS 24.282 names none (the conformance tests' TS
+// 37.579-1 table 5.3C.12.4-1 sends none): the client offers in its 2xx (RFC 3261 section 13.3.1) and the ACK answers
+// with the session's SDP (RFC 3264 section 4: the media unchanged). The others (clause 9.2.5.1.3 "establish-request",
+// a modification of clause 18.3.4, a priority change of clause 6.3.7.1.17) offer the session's SDP.
 //
 // Emergency and imminent peril communications over the session (clauses 9.2.5.2.2.1 step 4 ii and iii, 9.2.5.3.2.1
 // steps 6A and 6B, 9.2.5.2.2.3, 9.2.5.2.2.4): the indications of the REFER's entry, or of its own MCData-Info, checked
@@ -33,9 +33,11 @@
 // Not implemented: ICE (the answer carries no ICE attributes, which turns ICE off, RFC 8839 section 4.2.3; clause
 // 18.3.2.2 steps 9 e and 12), resource sharing by the SIP core (clause 18.2 with TS 24.229 clause 7.2.13: with
 // mcdata.resource_sharing "rx" the session is allowed and its resources left to the PCC deployment, "sip-core" is
-// refused like "none"), the SIP INFO correction of a priority re-INVITE within the session (it goes as on demand), FD
-// over the session, and separate participating and controlling MCData functions. Ad hoc group data communications
-// over the session (TS 24.282 clauses 24.3.2.2.1, 24.3.3.2.1, 24.3.4.2.1): adhoc_session.cpp.
+// refused like "none"), the SIP INFO correction of a priority re-INVITE within the session (it goes as on demand) and
+// FD over the session. Ad hoc group data communications over the session (TS 24.282 clauses 24.3.2.2.1, 24.3.3.2.1,
+// 24.3.4.2.1): adhoc_session.cpp. With separate participating and controlling MCData functions (pre_session_split.cpp)
+// the communications the client starts over the session go to the controlling function; those offered to the client
+// are offered on demand.
 //
 // Specifications: TS 24.282 V19.7.0 (Rel-19), TS 24.582 V19.0.0 (Rel-19), TS 37.579-1 V18.1.0 (Rel-18), RFC 3261,
 // RFC 3264, RFC 3515, RFC 4488, RFC 4538, RFC 2392, RFC 5366, RFC 4975, RFC 6135, RFC 8839.
@@ -170,6 +172,8 @@ void DataServer::pre_session_state(const std::string &dialog, SipCallState state
     event("mcdata_pre_session_established",
           {{"user_id", found->second->owner}, {"session_uri", found->second->uri}, {"dialog", dialog}});
   } else if (state == SipCallState::disconnected) {
+    found->second->relay_drained = true; // the client is gone: its communication with the controlling function ends
+    pre_relay_release(*found->second);
     found->second->endpoint->close();
     event("mcdata_pre_session_released",
           {{"user_id", found->second->owner}, {"session_uri", found->second->uri}, {"dialog", dialog}});
@@ -216,6 +220,9 @@ void DataServer::pre_session_end(const std::string &dialog, const std::string &r
 std::optional<SipResponse> DataServer::pre_session_in_dialog(const SipMessage &request) {
   const auto found = pre_sessions_.find(request.dialog_id);
   if (found == pre_sessions_.end()) return std::nullopt;
+  // Separate controlling function: the communication's re-INVITE goes to it (pre_session_split.cpp).
+  if (request.method == "INVITE" && part(request, mcdata::info_mime))
+    if (auto relayed = pre_relay_client_reinvite(request, found->second)) return *relayed;
   if (request.method == "INVITE" && part(request, mcdata::info_mime))
     if (const auto leg = media_session(request.dialog_id)) {
       // TS 24.282 clauses 9.2.5.2.2.3 and 6.3.7.1.18 (and the group communication's re-INVITE, 9.2.4.4.4): the
@@ -326,7 +333,7 @@ SipResponse DataServer::pre_session_refer(const SipMessage &request) {
     pending_.push_back([this, dialog = pre->dialog] { pre_session_leave(dialog); });
     return response;
   }
-  if (!pre->communication.empty() || media_session(pre->dialog)) {
+  if (!pre->communication.empty() || media_session(pre->dialog) || !pre->relay_dialog.empty()) {
     response = SipResponse{};
     response.status_code = 486;
     event("mcdata_pre_refer_refused", {{"user_id", user.id}, {"reason", "the session carries a communication"}});
@@ -370,6 +377,9 @@ SipResponse DataServer::pre_session_refer(const SipMessage &request) {
   std::vector<BodyPart> location;
   for (const auto &body : request.parts)
     if (body.content_type == mcdata::location_mime) location.push_back(body);
+  if (const auto priority = get_header(request.headers, "Resource-Priority");
+      !priority.empty() && get_header(refer.entry.headers, "Resource-Priority").empty())
+    refer.entry.headers.push_back({"Resource-Priority", std::string(priority)});
   pre->communication = "originating";
   count("pre_session_refers");
   // Lab only (lab_hooks.hpp pre-hold): the communication stays being established; no re-INVITE "establish-success" or
@@ -480,6 +490,17 @@ void DataServer::pre_session_originate(const std::string &dialog, ReferEntry ent
   // The one-to-one communication's called user, as the client's own INVITE names it (TS 24.282 clause 9.2.3.2.3).
   if (request_type.starts_with("one-to-one-"))
     invite.parts.push_back({resource_lists_mime, private_call_resource_list(entry.target)});
+  // Separate participating and controlling functions: the INVITE goes to the controlling function (clause 9.2.5.2.2.1
+  // steps 11 to 14, pre_session_split.cpp).
+  // Step 1 of clause 9.2.5.1.1: the header fields of the entry's URI (those a request to the controlling function
+  // takes), with the REFER's Resource-Priority (clause 9.2.5.3.1.1 3B), 3D)) where the entry has none.
+  if (participating_only()) {
+    static const std::set<std::string> passed{"Resource-Priority", "Accept-Contact", "Reject-Contact", "Answer-Mode",
+                                              "Priv-Answer-Mode"};
+    for (const auto &header : entry.headers)
+      if (passed.contains(header.name)) invite.headers.push_back(header);
+    return pre_session_relay(pre, std::move(invite), request_type);
+  }
   SipResponse answer;
   try {
     answer = media_invite(invite);
@@ -532,6 +553,7 @@ void DataServer::pre_session_leave(const std::string &dialog) {
   const auto found = pre_sessions_.find(dialog);
   if (found == pre_sessions_.end()) return;
   const auto pre = found->second;
+  pre_relay_release(*pre); // separate controlling function: the BYE to it (pre_session_split.cpp)
   media_released(dialog);
   pre_session_idle(*pre);
   event("mcdata_pre_communication_left", {{"user_id", pre->owner}, {"dialog", dialog}});
@@ -592,17 +614,21 @@ void DataServer::pre_session_reinvite_parts(const std::shared_ptr<PreSession> &p
   headers.push_back({"P-Asserted-Service", mcdata::sds_icsi});
   pre->offer_pending = true;
   const auto dialog = pre->dialog;
+  const bool offerless = sdp.empty() && pre_state_without_offer(state);
   try {
-    sip_.reinvite_sdp(
-        dialog, sdp.empty() ? pre->sdp : sdp, parts,
-        [this, dialog, state, owner = pre->owner, handler](const SipResponse &response) {
-          event("mcdata_pre_session_reinvite",
-                {{"user_id", owner}, {"state", state}, {"status", response.status_code}});
-          if (handler) handler(response);
-          pending_.push_back([this, dialog] { pre_session_reinvite_done(dialog); });
-        },
-        headers);
-    event("mcdata_pre_session_reinvite_sent", {{"user_id", pre->owner}, {"state", state}, {"dialog", dialog}});
+    auto answered = [this, dialog, state, owner = pre->owner, handler](const SipResponse &response) {
+      event("mcdata_pre_session_reinvite", {{"user_id", owner}, {"state", state}, {"status", response.status_code}});
+      if (handler) handler(response);
+      pending_.push_back([this, dialog] { pre_session_reinvite_done(dialog); });
+    };
+    // TS 24.282 clause 9.2.5.1.2: no SDP offer; the client's offer in the 2xx is answered in the ACK with the
+    // session's SDP (RFC 3264 section 4: the media unchanged).
+    if (offerless)
+      sip_.reinvite_without_offer(dialog, pre->sdp, parts, std::move(answered), headers);
+    else
+      sip_.reinvite_sdp(dialog, sdp.empty() ? pre->sdp : sdp, parts, std::move(answered), headers);
+    event("mcdata_pre_session_reinvite_sent",
+          {{"user_id", pre->owner}, {"state", state}, {"dialog", dialog}, {"offer", !offerless}});
   } catch (const std::exception &error) {
     pre->offer_pending = false;
     event("mcdata_pre_session_reinvite_failed", {{"user_id", pre->owner}, {"state", state}, {"reason", error.what()}});
@@ -684,6 +710,7 @@ void DataServer::pre_session_tick() {
     const auto leg = media_.find(dialog);
     if (leg == media_.end() || leg->second->endpoint != pre->endpoint) pre->endpoint->poll();
   }
+  pre_relay_tick(); // separate controlling functions (pre_session_split.cpp)
 }
 
 //------------------------------------------------------------------------------

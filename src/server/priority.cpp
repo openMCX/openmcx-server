@@ -94,7 +94,9 @@ bool McServer::ric_priority(const std::string &user, const std::string &target, 
 // Helper: the priority state of a call: a private or ad hoc call keeps its own (an ad hoc call may be an
 // emergency or imminent peril call, TS 24.379 clause 17.4.2.2 step 3A), a group call that of its group.
 const McServer::PriorityState &McServer::call_priority(const Session &session) {
-  if (session.private_call || session.adhoc) return session.priority;
+  // TS 24.379 clause 6.3.4.1.2 step 6: at the non-controlling function of a constituent group the call has the
+  // priority the controlling function of the temporary group session gave in its INVITE, not the group's own.
+  if (session.private_call || session.adhoc || !session.nc_temporary.empty()) return session.priority;
   return priorities_[session.group];
 }
 
@@ -179,7 +181,7 @@ std::vector<BodyPart> McServer::priority_parts(const McpttInfo &request, const P
 void McServer::priority_message(User &target, McpttInfo info, bool receipt) {
   info.request_uri = target.id;
   const auto [type, body] = message_body(receipt ? service_parts(info) : priority_parts(info), "mcx-" + random_id());
-  sip_.request("MESSAGE", target.sip, type, body,
+  sip_.request("MESSAGE", user_request_uri(target), type, body,
                user_route(target, {{"P-Asserted-Service", svc_.icsi},
                                    {"Accept-Contact", feature_accept()},
                                    {"Accept-Contact", icsi_accept()}}));

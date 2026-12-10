@@ -131,6 +131,8 @@ std::string service_info_xml(const McpttInfo &info, const ServiceProfile &servic
     else
       out += wrapped(name, names.boolean, *value ? "true" : "false");
   };
+  // TS 24.379 annex F.1.2 (TS 24.281 annex F.1.2): <required> follows the calling group identity.
+  flag("required", info.required);
   flag("emergency-ind", info.emergency);
   flag("alert-ind", info.alert);
   flag("imminentperil-ind", info.imminent_peril);
@@ -624,6 +626,7 @@ McpttInfo parse_service_info(std::string_view xml, const ServiceProfile &service
   out.called_party = info_value(params, names.element("called-party-id"), true, names);
   out.calling_group = info_value(params, names.element("calling-group-id"), true, names);
   out.client_id = info_value(params, names.element("client-id"), true, names);
+  out.required = info_flag(params, "required", names);
   out.emergency = info_flag(params, "emergency-ind", names);
   out.imminent_peril = info_flag(params, "imminentperil-ind", names);
   out.alert = info_flag(params, "alert-ind", names);
