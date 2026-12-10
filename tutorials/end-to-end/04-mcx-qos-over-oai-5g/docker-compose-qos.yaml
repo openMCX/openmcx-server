@@ -84,7 +84,7 @@ services:
     volumes:
     - ${TUTORIAL4_DIR:?}/generated/nrue.uicc.internet.yaml:/opt/oai-nr-ue/etc/nr-ue.yaml:ro
   ue-client:
-    image: ${CLIENT_IMG:-openmcx/openmcx-client:mcx-qos}
+    image: ${CLIENT_IMG:-${OPENMCX_IMAGE_PREFIX-openmcx/}openmcx-client:${OPENMCX_TAG:-develop}}
     volumes:
     - ${TUTORIAL4_DIR:?}/media:/media:ro
 
@@ -155,7 +155,7 @@ services:
   ue2-client:
     logging: *logging
     container_name: openmcx-ue2-client
-    image: ${CLIENT_IMG:-openmcx/openmcx-client:mcx-qos}
+    image: ${CLIENT_IMG:-${OPENMCX_IMAGE_PREFIX-openmcx/}openmcx-client:${OPENMCX_TAG:-develop}}
     network_mode: service:oai-nr-ue2
     cap_add:
     - NET_ADMIN

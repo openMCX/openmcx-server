@@ -43,24 +43,20 @@ testing and research only.
 
 ## 1. The images
 
-The QoS RAN and core, and an MC client recent enough for the video at a set rate (`mcvideo.live`, in openmcx-client
-since 2026-10-28; the client's `develop` image predates it), are on Docker Hub; `./qos.sh up` (step 4) pulls them:
+The QoS RAN and core are on Docker Hub; `./qos.sh up` (step 4) pulls them:
 
 | Image | What |
 |---|---|
 | `openmcx/oai-gnb:mcx-qos`, `openmcx/oai-nr-ue:mcx-qos` | OAI RAN `2026.w39` with openMCX's QoS scheduler and bearers |
 | `openmcx/oai-amf:mcx-qos`, `openmcx/oai-smf:mcx-qos`, `openmcx/oai-upf:mcx-qos` | OAI CN5G `v2.2.1` with tutorial 3's N5 patches and openMCX's QoS changes |
-| `openmcx/openmcx-client:mcx-qos` | openmcx-client's main branch |
+The PCF and the other core functions stay tutorial 3's. The MC clients are tutorial 3's client image
+(`openmcx/openmcx-client:develop`, or the `OPENMCX_TAG` of tutorial 3's `.env`), so they always match the servers.
 
-The PCF and the other core functions stay tutorial 3's.
-
-To build them yourself instead (then set the image names in `.env`, step 2):
+To build the RAN and core yourself instead (then set the image names in `.env`, step 2):
 
 ```bash
 cd oai
 tools/build.sh gnb nr-ue upf smf amf
-cd ../openmcx-client
-linux/tools/build-image -t openmcx-client:mcx-qos --server ../openmcx-server
 ```
 
 `tools/build.sh` clones the pinned OAI trees once: the RAN at `2026.w39` from OAI's GitLab, the core functions at
@@ -83,7 +79,7 @@ over both: `GNB_OPTS= ./qos.sh up` starts the system with the full cell without 
 | Setting | Default | |
 |---|---|---|
 | `GNB_IMG`, `NRUE_IMG`, `AMF_IMG`, `SMF_IMG`, `UPF_IMG` | the `openmcx/…:mcx-qos` images of step 1 | your own builds' names (step 1) |
-| `CLIENT_IMG` | `openmcx/openmcx-client:mcx-qos` | the MC clients in UE 1 and UE 2 |
+| `CLIENT_IMG` | tutorial 3's client image (`openmcx/openmcx-client:${OPENMCX_TAG}`, `develop` by default) | the MC clients in UE 1 and UE 2; set it only for your own client build, of the same version as the servers |
 | `GNB_OPTS` | `--MACRLCs.[0].dl_max_mcs 4 --MACRLCs.[0].ul_max_mcs 4` | the small cell of the walk-through: MCS at most 4 both ways (about 7 Mbit/s uplink); empty: the full cell |
 | `OAI_MCX_GBR_ADMISSION` | empty (off) | admission: the share of the cell that GBR flows may take, e.g. `0.9` (step 7) |
 | `OAI_MCX_RLC_UM` | empty | `1`: voice in RLC UM with a discard timer; otherwise RLC AM, as in stock OAI |
