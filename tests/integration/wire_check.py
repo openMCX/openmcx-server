@@ -18,8 +18,8 @@ single-server lab, or the MCData server) and returns once tcpdump listens; finis
 verifier and prints one JSON line {"scenario": "S/wire", "passed": ..., "error": ...}; its exit status is that of the
 verifier. A scenario without a verifier, a lab with SIP over TLS (the SIP is not readable) and a split lab (the
 verifiers read a single server's capture; a split MCData lab has verify_mcdata_split.py and
-verify_mcdata_affiliation_split.py only, the pre-established-split lab verify_pre_established_split.py at
-mcptt-part-1) are skipped: finish prints "skipped" and exits 0.
+verify_mcdata_affiliation_split.py and verify_mcdata_pre_established.py --split at mcdata-part-1 only, the
+pre-established-split lab verify_pre_established_split.py at mcptt-part-1) are skipped: finish prints "skipped" and exits 0.
 
 The capture and the verifier's report are kept as integration/<scenario>-wire.pcap and -wire.json.
 """
@@ -113,6 +113,10 @@ def scenario_verifiers(scenario, flags):
     # TS 24.379 clause 8 with separate servers: the session at mcptt-part-1 and the calls it relays over it.
     if scenario == 'pre_established_scenario':
         return ('mcptt-part-1', [['verify_pre_established_split.py']]) if '--split' in flags else None
+    # TS 24.282 clause 18.3 with clause 9.2.5 with separate MCData servers: client-a's session at mcdata-part-1 and the
+    # communications it passes on to the controlling server.
+    if scenario == 'mcdata_pre_established_scenario' and '--split-mcdata' in flags:
+        return 'mcdata-part-1', [['verify_mcdata_pre_established.py', '--service', MCDATA, '--split']]
     if scenario == 'prearranged_scenario':
         if '--mcvideo' in flags or '--admin' in flags:
             return None
@@ -360,6 +364,7 @@ def applicable(args, cli):
     if '--split-mcdata' in args.lab_flags.split() and args.scenario not in (
         'mcdata_split_scenario',
         'affiliation_other_scenario',
+        'mcdata_pre_established_scenario',
     ):
         return None, 'split lab'
     # The MCData verifiers decode the clause 15 binary bodies, which protected signalling encrypts (TS 33.180 clause

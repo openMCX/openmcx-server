@@ -14,8 +14,10 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mcx {
 
@@ -38,6 +40,10 @@ struct CrlRetrievalLimits {
 // 7.6: a full CRL, not a delta CRL. Throws std::runtime_error naming what (the CRL's source) otherwise.
 void check_crl_profile(const X509_CRL *crl, const std::string &what);
 
+// TS 33.310 clause 6.1a: the CRLs of a PEM file, each in the profile of clause 6.1a and a full CRL (clause 7.6;
+// check_crl_profile). A file that cannot be read, holds no CRL or a CRL outside the profile throws.
+std::vector<std::shared_ptr<X509_CRL>> load_crl_file(const std::string &path);
+
 // TS 33.310 clauses 6.3.1, 7.1 and 7.6: has the TLS context check the revocation status of every certificate of the
 // peer's chain (RFC 5280 section 6.3) when its handshake verifies it. A certificate that names http CRL distribution
 // points (RFC 5280 section 4.2.1.13) is checked against the CRL of its issuer: one in the context's store (a
@@ -47,12 +53,20 @@ void check_crl_profile(const X509_CRL *crl, const std::string &what);
 // file), and is otherwise not checked. The context's verify callback is kept and called after this check.
 void enable_crl_checking(SSL_CTX *ctx, bool every_certificate);
 
+// TS 33.180 clause 6.1.1 with TS 33.310 clauses 6.1.1 and 6.1a: as above, every certificate needing a CRL, with the
+// CRLs of crl_file (a PEM file, load_crl_file) read again at each verification, so that a CRL replaced in it applies
+// to the next handshake; a current CRL of the issuer there spares the fetch from the distribution point. For a
+// long-lived context (the SIP TLS transports); a file that cannot be read at a handshake leaves no CRL of it (the
+// handshake fails) and is reported as "crl_file_failed". crl_file empty: enable_crl_checking(ctx, false).
+void enable_crl_checking(SSL_CTX *ctx, const std::string &crl_file);
+
 // The process-wide limits (set before the first handshake) and the cache (cleared: every CRL is fetched again).
 void set_crl_retrieval_limits(const CrlRetrievalLimits &limits);
 void clear_crl_cache();
 
 // Where the retrievals are reported: kind "crl_fetched" (detail: the number of certificates the CRL lists) or
-// "crl_fetch_failed" (detail: why), with the distribution point's URI. None by default.
+// "crl_fetch_failed" (detail: why), with the distribution point's URI, or "crl_file_failed" (detail: why), with the
+// CRL file's path. None by default.
 using CrlEventSink = std::function<void(std::string_view kind, const std::string &uri, const std::string &detail)>;
 void set_crl_event_sink(CrlEventSink sink);
 

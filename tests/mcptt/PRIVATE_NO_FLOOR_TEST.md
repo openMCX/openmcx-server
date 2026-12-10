@@ -53,7 +53,9 @@ tools/regress.py --images <tag> --client-image openmcx-client:<tag> --select =pr
 | PNF-04 | client-b ends the call; both are idle |
 | PNF-05 | Manual commencement without floor control: client-b rings, answers and speaks at once; client-a hears it; client-a ends the call |
 | PNF-06 | The next private call has floor control again; client-a is granted the floor |
-| PNF-07 | Captured at `mcptt-server`: the client offers to the MCPTT PSI and the server offers to the callee have no `m=application`; the 200 answers have none either; the client offers carry `a=ssrc`; the following call offers `udp MCPTT` |
+| PNF-07 | Captured at `mcptt-server`: the client offers to the MCPTT PSI and the server offers to the callee (those with a focus Contact) have no `m=application`; the 200 answers have none either; the client offers carry `a=ssrc`; the following call offers `udp MCPTT` |
+| PNF-08 | Split only, captured at `mcptt-server`: its INVITEs to the callee have the PSI of the participating server as Request-URI and client-b in `<mcptt-request-uri>` (TS 24.379 clause 11.1.1.4.1 step 5, clause 10.1.1.4.1.1 step 2) |
+| PNF-09 | Split only: `mcptt-server` restarted, client-a calls client-b at once and the call is set up, before `mcptt-part-2` has passed on anything of client-b: `mcptt-server` knows its participating server from `mcptt.participating_servers` (clause 10.1.1.4.1.1 NOTE 4) |
 
 ## Coverage gaps
 

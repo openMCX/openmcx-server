@@ -19,12 +19,17 @@ the crl service (clause 7.1); the CRL lists one spare client certificate, revoke
    refuses it with the "certificate revoked" alert (RFC 5246 section 7.2.2) and its log names the error.
 3. On the wire: tcpdump in the crl service's namespace while client-c restarts (its cache is empty again); the
    capture (<artifacts>/crl-distribution-point.pcap, read with tshark) holds its HTTP GET /lab.crl and the 200 answer.
+4. The CRL file (TS 33.180 clause 6.1.1, TS 33.310 clause 6.1.1): client-d has tls.crl_file, a current CRL of the
+   lab CA: it is authorised without fetching from the distribution point (no crl_fetched event, no GET from its
+   address). TLS lab only: with a CRL that lists the SIP core's certificate put in the file, client-d restarted
+   refuses the SIP core's certificate as revoked and is not authorised; with the file restored and client-d
+   restarted, it is authorised again.
 
 The services' own traffic (step 1) shows that the unrevoked certificates work: the lab came up and authorised. Prints
 one JSON line {"scenario": "crl_distribution_point", "passed": ..., "checks": [...], "error": ...}; exit status 0 when
 passed.
 
-Specifications: TS 33.310 V19.5.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19); RFC 5280 section 4.2.1.13.
+Specifications: TS 33.310 V19.5.0 (Rel-19), TS 33.180 V19.4.0 (Rel-19); RFC 5280 sections 4.2.1.13 and 6.3.
 """
 
 import argparse
@@ -191,6 +196,68 @@ def capture_restart(found, artifacts, role):
 
 
 # ------------------------------------------------------------------------------
+def restart_and_wait(found, artifacts, role, timeout=60):
+    """Restart a client and wait for its status file to say authorised; its log since the restart, and whether."""
+    status = artifacts / role / 'status.json' if artifacts else None
+    restarted = time.time()
+    subprocess.run(['docker', 'restart', '-t', '5', found[role][0]], capture_output=True, timeout=120)
+    started = subprocess.run(
+        ['docker', 'inspect', '-f', '{{.State.StartedAt}}', found[role][0]], capture_output=True, text=True
+    ).stdout.strip()
+    deadline = time.monotonic() + timeout
+    authorised = False
+    while time.monotonic() < deadline and not authorised:
+        time.sleep(2)
+        try:
+            # A status file written since the restart (the one before it may still say authorised).
+            fresh = status is not None and status.stat().st_mtime > restarted
+            authorised = fresh and bool(json.loads(status.read_text()).get('authorized'))
+        except (OSError, ValueError):
+            authorised = False
+    since = subprocess.run(
+        ['docker', 'logs', '--since', started, found[role][0]], capture_output=True, text=True, errors='replace'
+    )
+    return since.stdout + since.stderr, authorised
+
+
+# ------------------------------------------------------------------------------
+def check_crl_file(found, generated, artifacts, tls_lab, checks, errors):
+    """Step 4: client-d's CRL file, spared fetches and (TLS lab) the SIP core's certificate revoked in it."""
+    role = 'client-d'
+    if role not in found or not (generated / 'crl-file/client.pem').exists():
+        errors.append('no client-d with a CRL file in this lab')
+        return
+    log = logs(found[role][0])
+    if events(log, 'crl_fetched') or role in fetchers(found):
+        errors.append(f'{role} fetched from the distribution point despite a current CRL in its tls.crl_file')
+    else:
+        checks.append(f'{role} (tls.crl_file) is authorised without fetching from the distribution point')
+    if not tls_lab:
+        checks.append('debug TCP lab: no SIP TLS, the SIP core revoked in the CRL file is checked in the TLS lab')
+        return
+    files = generated / 'crl-file'
+    current = (files / 'client.pem').read_bytes()
+    try:
+        (files / 'client.pem').write_bytes((files / 'sip-core-revoked.pem').read_bytes())
+        text, authorised = restart_and_wait(found, artifacts, role, timeout=40)
+        if artifacts:
+            (artifacts / 'crl-file-sip-core-revoked.log').write_text(text)
+        if authorised:
+            errors.append(f'{role} was authorised with the SIP core certificate revoked in its CRL file')
+        elif 'certificate revoked' in text:
+            checks.append(f'{role} refuses the SIP core certificate its CRL file revokes ("certificate revoked")')
+        else:
+            errors.append(f'{role} was not authorised but its log names no revoked certificate: {text[-600:]}')
+    finally:
+        (files / 'client.pem').write_bytes(current)
+    text, authorised = restart_and_wait(found, artifacts, role)
+    if authorised:
+        checks.append(f'{role} is authorised again with its CRL file restored')
+    else:
+        errors.append(f'{role} was not authorised again with its CRL file restored: {text[-600:]}')
+
+
+# ------------------------------------------------------------------------------
 def main():
     """Run the checks and print the report."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -244,8 +311,9 @@ def main():
     if go_fetchers:
         checks.append(f'Go services fetched it as well: {", ".join(sorted(go_fetchers))}')
 
+    tls_lab = '--disable-tls' not in services['mcptt-server'].get('command', [])
     # Step 2: the revoked client certificate over TLS.
-    if '--disable-tls' in services['mcptt-server'].get('command', []):
+    if not tls_lab:
         checks.append('debug TCP lab: no SIP TLS listener, the revoked client certificate is checked in the TLS lab')
     else:
         port = json.loads((generated / 'mcptt-server.json').read_text())['sip']['port']
@@ -278,6 +346,9 @@ def main():
         checks.append(f'capture: {role} sends GET /lab.crl over plain HTTP after its restart, answered 200')
     else:
         errors.append(f'capture: no GET /lab.crl from {role} answered 200 ({exchanges[:6]})')
+
+    # Step 4: client-d's CRL file.
+    check_crl_file(found, generated, args.artifacts, tls_lab, checks, errors)
 
     report = {'scenario': 'crl_distribution_point', 'passed': not errors, 'checks': checks, 'error': '; '.join(errors)}
     print(json.dumps(report))

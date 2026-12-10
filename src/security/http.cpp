@@ -185,24 +185,8 @@ void apply_tls_profile(CURL *easy) {
   curl_easy_setopt(easy, CURLOPT_SSL_EC_CURVES, tls_profile::groups);
 }
 
-// The CRLs of one request, owned.
-using CrlSet = std::vector<std::unique_ptr<X509_CRL, decltype(&X509_CRL_free)>>;
-
-//------------------------------------------------------------------------------
-// Helper: TS 33.310 clause 6.1a: the CRLs of a PEM file, each in the profile of clause 6.1a and a full CRL (clause
-// 7.6; check_crl_profile). A file that cannot be read, holds no CRL or a CRL outside the profile throws.
-CrlSet load_crls(const std::string &path) {
-  std::unique_ptr<BIO, decltype(&BIO_free)> file(BIO_new_file(path.c_str(), "r"), BIO_free);
-  if (!file) throw std::runtime_error("CRL file unreadable: " + path);
-  CrlSet crls;
-  while (X509_CRL *crl = PEM_read_bio_X509_CRL(file.get(), nullptr, nullptr, nullptr)) {
-    crls.emplace_back(crl, X509_CRL_free);
-    check_crl_profile(crl, path);
-  }
-  ERR_clear_error();
-  if (crls.empty()) throw std::runtime_error("CRL file holds no CRL: " + path);
-  return crls;
-}
+// The CRLs of one request (load_crl_file, mcx/crl.hpp).
+using CrlSet = std::vector<std::shared_ptr<X509_CRL>>;
 
 //------------------------------------------------------------------------------
 // Helper: libcurl SSL_CTX callback (OpenSSL backend) of every request: the CRLs of the configured file, if any, go
@@ -327,7 +311,7 @@ HttpResponse HttpClient::request(std::string_view method, const std::string &url
   // the CRLs of distribution points come from the process's cache (mcx/crl.hpp). libcurl's CA store cache is off so
   // that the CRL checking goes into this handshake's own store.
   CrlSet crls;
-  if (!crl_file_.empty()) crls = load_crls(crl_file_);
+  if (!crl_file_.empty()) crls = load_crl_file(crl_file_);
   curl_easy_setopt(easy, CURLOPT_CA_CACHE_TIMEOUT, 0L);
   curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, crl_context);
   curl_easy_setopt(easy, CURLOPT_SSL_CTX_DATA, &crls);

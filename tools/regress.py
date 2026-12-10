@@ -312,6 +312,17 @@ LABS = [
         ['mcdata_pre_established_scenario'],
         ['mcdata', 'pre-established', 'protected'],
     ),
+    # The same with separate participating and controlling MCData servers (TS 24.282 clause 18.3 with clause 9.2.5):
+    # mcdata-part-1 and mcdata-part-2 keep the sessions and pass the communications the clients start over them on to
+    # mcdata-server; those offered to a client go on demand (verify_mcdata_pre_established.py --split over TCP, at
+    # mcdata-part-1).
+    lab(
+        'mcdata-pre-established-split',
+        'single',
+        ['--private-call', '--mcdata', '--split-mcdata', '--mcdata-pre-established'],
+        ['mcdata_pre_established_scenario'],
+        ['mcdata', 'pre-established', 'split'],
+    ),
     # TS 24.379 clauses 6.3.5.2, 6.3.5.3, 6.3.8.2 and 10.1.1.4.2: group calls refused by the group document and its
     # call policy (warnings 115, 119, 121 and 112).
     lab('group-admission', 'single', ['--admission-groups'], ['group_admission_scenario'], ['mcptt', 'failure']),
@@ -585,18 +596,19 @@ LABS = [
     ),
     lab('regroup', 'single', ['--regroup'], ['regroup_scenario', 'temporary_group_scenario'], ['mcptt']),
     # TS 24.379 clauses 10.1.1.4.1.2 and 10.1.1.5, TS 24.380 clause 6.5: south controlled by mcptt-south, which is the
-    # non-controlling function of south in the calls on temporary groups of north and south; combined and split.
+    # non-controlling function of south in the calls on temporary groups of north and south; combined and split. With
+    # floor request queues: the active queue of a joined call moves to the controlling function (clause 6.5.2.3.3).
     lab(
         'temporary-group-merge',
         'single',
-        ['--regroup', '--temporary-merge'],
+        ['--regroup', '--temporary-merge', '--floor-queue'],
         ['temporary_group_merge_scenario'],
         ['mcptt', 'regroup'],
     ),
     lab(
         'temporary-group-merge-split',
         'single',
-        ['--split', '--regroup', '--temporary-merge'],
+        ['--split', '--regroup', '--temporary-merge', '--floor-queue'],
         ['temporary_group_merge_scenario'],
         ['mcptt', 'regroup', 'split'],
     ),

@@ -400,9 +400,38 @@ class DataServer {
     // The Call-ID of the client's REGISTER the session was established under (registration_call_ids_; empty when no
     // third-party REGISTER was received): another registration of the user is not the session's (pre_sessions_end).
     std::string registration;
+    // Separate participating and controlling functions (pre_session_split.cpp, TS 24.282 clause 9.2.5.2.2.1 steps 11
+    // to 14): the dialog of the INVITE that carries the communication to the controlling function; this function's
+    // MSRP end towards it (TS 24.582 clause 12: the client's MSRP media stay with the session); the controlling
+    // function's messages waiting for the client's connection; whether every SEND passed on has been answered, and
+    // a leave of the client waiting for that (until relay_leave_deadline); a 2xx with warning 149 waiting for its SIP
+    // INFO (clause 9.2.5.2.2.1, 2xx step 3), with the MCData-Info and header fields of the 2xx.
+    std::string relay_dialog;
+    std::shared_ptr<msrp::Endpoint> relay_endpoint;
+    std::deque<std::pair<std::string, std::string>> relay_to_client;
+    bool relay_drained = true, relay_leaving = false, relay_info_pending = false;
+    std::uint64_t relay_leave_deadline = 0;
+    mcdata::Info relay_info;
+    std::vector<SipHeader> relay_headers;
+    std::optional<mcdata::Info> relay_correction; // a SIP INFO that came before its 2xx was handled
   };
 
   std::map<std::string, std::shared_ptr<PreSession>> pre_sessions_; // by dialog
+  std::map<std::string, std::string> pre_relays_;                    // the session's dialog by relay_dialog
+
+  // ---- Pre-established sessions with separate participating and controlling functions (pre_session_split.cpp) ----
+  void pre_session_relay(const std::shared_ptr<PreSession> &pre, SipMessage invite, const std::string &request_type);
+  void pre_relay_answered(const std::string &dialog, const SipResponse &response);
+  void pre_relay_established(const std::shared_ptr<PreSession> &pre);
+  void pre_relay_corrected(const std::shared_ptr<PreSession> &pre, const mcdata::Info &info);
+  std::optional<SipResponse> pre_relay_in_dialog(const SipMessage &request);
+  std::optional<SipResponse> pre_relay_client_reinvite(const SipMessage &request,
+                                                       const std::shared_ptr<PreSession> &pre);
+  void pre_relay_ended(const std::string &relay_dialog);
+  void pre_relay_release(PreSession &pre);
+  void pre_relay_tick();
+  // TS 24.282 clause 9.2.5.1.2: the re-INVITE states sent without an SDP offer.
+  static bool pre_state_without_offer(const std::string &state);
 
   std::string pre_resource_sharing() const;
   bool pre_session_refused(const SipMessage &request, const User &user, SipResponse &response);

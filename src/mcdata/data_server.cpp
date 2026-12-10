@@ -266,6 +266,7 @@ DataServer::DataServer(Json cfg, bool disable_tls)
            [this](std::string_view dialog, SipCallState state, int) {
              if (state == SipCallState::disconnected) {
                relay_ended(std::string(dialog)); // split.cpp; first: it passes the BYE's Reason on
+               pre_relay_ended(std::string(dialog)); // pre_session_split.cpp
                media_released(std::string(dialog));
                ipcon_released(std::string(dialog));
              }

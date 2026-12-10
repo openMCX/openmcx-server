@@ -5,16 +5,17 @@
 
 """Exercise temporary group calls through the non-controlling MCPTT function of a constituent group.
 
-The lab (prepare-prearranged-test.py --regroup --temporary-merge) has two controlling functions: mcptt-server controls
-north (client-a, client-b) and the temporary groups; mcptt-south controls south (client-c, client-d). A call on a
-temporary group of north and south is controlled by mcptt-server, which invites the members of north itself and sends
-an INVITE to mcptt-south for south (TS 24.379 clause 10.1.1.4.1.2); mcptt-south acts as the non-controlling function
-of south (clause 10.1.1.5): it starts a call of south for the temporary group session (clause 10.1.1.5.2.2), or joins
-the call of south in progress to it (clause 10.1.1.5.2.3), reporting the current speaker in a SIP INFO request with an
-application/vnd.3gpp.mcptt-floor-request+xml body (clause 6.3.4.1.3) that the controlling function caches in 'G:
-Initialising' (TS 24.380 clause 6.3.4.8.3). It relays the floor control of south's clients with Track Info fields
-(TS 24.380 clause 6.5) and their media. When the temporary group is torn down the joined call of south goes on with
-its own floor control (TS 24.380 clause 6.5.4.16), and a call started for it is released.
+The lab (prepare-prearranged-test.py --regroup --temporary-merge --floor-queue) has two controlling functions:
+mcptt-server controls north (client-a, client-b) and the temporary groups; mcptt-south controls south (client-c,
+client-d). A call on a temporary group of north and south is controlled by mcptt-server, which invites the members of
+north itself and sends an INVITE to mcptt-south for south (TS 24.379 clause 10.1.1.4.1.2); mcptt-south acts as the
+non-controlling function of south (clause 10.1.1.5): it starts a call of south for the temporary group session (clause
+10.1.1.5.2.2), or joins the call of south in progress to it (clause 10.1.1.5.2.3), reporting the current speaker in a
+SIP INFO request with an application/vnd.3gpp.mcptt-floor-request+xml body (clause 6.3.4.1.3) that the controlling
+function caches in 'G: Initialising' (TS 24.380 clause 6.3.4.8.3). It relays the floor control of south's clients with
+Track Info fields (TS 24.380 clause 6.5) and their media; the floor requests queued in a joined call go to the
+controlling function when the call is joined (clause 6.5.2.3.3). When the temporary group is torn down the joined call
+of south goes on with its own floor control (TS 24.380 clause 6.5.4.16), and a call started for it is released.
 
 Check IDs match tests/mcptt/TEMPORARY_GROUP_TEST.md.
 
@@ -26,10 +27,25 @@ import json
 from pathlib import Path
 import subprocess
 import time
+import wave
 
 from lab_wait import holds
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+# ------------------------------------------------------------------------------
+def repeat_pcm(source, destination, seconds=60):
+    """Extend a 16-kHz mono speech fixture to the given length, so that its talker holds the floor meanwhile."""
+    with wave.open(str(source), 'rb') as audio:
+        pcm = audio.readframes(audio.getnframes())
+    required = seconds * 16000 * 2
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(destination), 'wb') as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(16000)
+        audio.writeframes((pcm * ((required + len(pcm) - 1) // len(pcm)))[:required])
 
 
 # ------------------------------------------------------------------------------
@@ -90,7 +106,17 @@ def main():
     # ------------------------------------------------------------------------------
     def snapshot():
         """The call fields of every client and the calls and regroups of both controlling servers."""
-        keys = ('group_id', 'affiliated', 'call_state', 'session_uri', 'talking', 'floor_state', 'last_call_failure')
+        keys = (
+            'group_id',
+            'affiliated',
+            'call_state',
+            'session_uri',
+            'talking',
+            'floor_state',
+            'queue_position',
+            'pending_floor_confirmation',
+            'last_call_failure',
+        )
         found = {role: {key: status(role).get(key) for key in keys} for role in roles}
         for server in (controller, 'mcptt-south'):
             found[server] = {key: status(server).get(key) for key in ('sessions', 'regroups', 'regrouped_groups')}
@@ -341,15 +367,27 @@ def main():
             ),
             40,
         )
-        command('client-c', 'ptt /artifacts/speech/bravo.wav')
+        # Carol holds the floor until it is revoked at the merge.
+        repeat_pcm(args.artifacts / 'speech/bravo.wav', args.artifacts / 'speech/merge-hold.wav')
+        command('client-c', 'ptt /artifacts/speech/merge-hold.wav')
         wait(
             'TM-03 carol talks in the call of south',
             lambda: status('client-c').get('talking')
             and call_on('mcptt-south', south).get('floor_owner') == ids['client-c'],
             20,
         )
+        command('client-d', 'ptt /artifacts/speech/bravo.wav')
+        wait(
+            'TM-03 dave\'s Floor Request waits in the active floor request queue of the call of south',
+            lambda: status('client-d').get('floor_state') == 'Queued'
+            and status('client-d').get('queue_position') == 1
+            and not status('client-d').get('talking'),
+            20,
+        )
+        dave_queue_info = status('client-d').get('floor_queue_info_received', 0)
         before = {role: received(role) for role in ('client-b', 'client-c', 'client-d')}
-        command('client-a', 'call implicit=/artifacts/speech/alpha.wav')
+        # The initiator holds the floor until released below, while the queue of south is moved.
+        command('client-a', 'call implicit=/artifacts/speech/merge-hold.wav')
         wait(
             'TM-03 the call of south is joined to the temporary group session (TS 24.379 clause 10.1.1.5.2.3)',
             lambda: (
@@ -399,17 +437,74 @@ def main():
             and status('client-d').get('session_uri') == south_session
             and status('client-c').get('call_state') == 'active',
         )
+        # TS 24.380 clauses 6.5.2.3.2 and 6.5.2.3.3 steps 2 and 3: dave's queued request goes to mcptt-server as a Floor
+        # Request through mcptt-south and waits in its passive floor request queue; mcptt-server queues it behind the
+        # initiator and dave is told his place in the queue of the temporary group session.
+        wait(
+            'TM-03 mcptt-south moves the active floor request queue to the controlling function (TS 24.380 clause '
+            '6.5.2.3.3 steps 2 and 3)',
+            lambda: any(
+                entry.get('users') == [ids['client-d']] and entry.get('floor_requests') == 1
+                for entry in events('mcptt-south', ['non_controlling_queue_moved'])
+            )
+            and nc_call().get('passive_queue') == [ids['client-d']]
+            and status('client-d').get('floor_queue_info_received', 0) > dave_queue_info
+            and status('client-d').get('floor_state') == 'Queued'
+            and status('client-d').get('queue_position') == 1,
+            30,
+        )
+        merged = events('mcptt-south', ['non_controlling_merged'])
+        observations['merged'] = merged
+        check(
+            'TM-03 mcptt-south kept dave\'s queued request at the switch and stopped TNG3 (TS 24.379 clause 6.3.3.5)',
+            any(
+                entry.get('active_queue') == [ids['client-d']] and entry.get('group_call_timer') == 'stopped'
+                for entry in merged
+            ),
+        )
+        command('client-a', 'release')
         wait('TM-03 the initiator releases the floor', lambda: not status('client-a').get('talking'), 30)
+        wait(
+            'TM-03 the floor goes to south for dave\'s moved request, which awaits his confirmation',
+            lambda: call_on(controller, merge_tgi).get('floor_owner') == south
+            and link(merge_tgi).get('talker') == ids['client-d']
+            and status('client-d').get('pending_floor_confirmation'),
+            20,
+        )
         before = {role: received(role) for role in ('client-a', 'client-b')}
-        command('client-d', 'ptt /artifacts/speech/bravo.wav')
+        command('client-d', 'floor-confirm')
         wait(
             'TM-03 a member of the joined call takes the floor of the temporary group session and north hears it',
             lambda: (
                 call_on(controller, merge_tgi).get('floor_owner') == south
-                and link(merge_tgi).get('talker') == ids['client-d']
+                and status('client-d').get('talking')
                 and all(received(role) >= before[role] + 50 for role in before)
             ),
             30,
+        )
+        # Carol asks while dave talks: mcptt-server holds the floor for south already, so her request waits behind
+        # dave's on the link (local policy) and is passed on when he releases.
+        carol_queue_info = status('client-c').get('floor_queue_info_received', 0)
+        command('client-c', 'ptt /artifacts/speech/bravo.wav')
+        wait(
+            'TM-03 carol\'s request waits behind dave\'s at mcptt-server, which tells her her place',
+            lambda: status('client-c').get('floor_state') == 'Queued'
+            and status('client-c').get('floor_queue_info_received', 0) > carol_queue_info
+            and link(merge_tgi).get('waiting') == [ids['client-c']],
+            20,
+        )
+        wait(
+            'TM-03 once dave releases, the floor goes to south for carol',
+            lambda: link(merge_tgi).get('talker') == ids['client-c']
+            and not link(merge_tgi).get('waiting')
+            and status('client-c').get('pending_floor_confirmation'),
+            30,
+        )
+        command('client-c', 'floor-confirm')
+        wait(
+            'TM-03 carol talks to north',
+            lambda: status('client-c').get('talking') and call_on(controller, merge_tgi).get('floor_owner') == south,
+            20,
         )
         wait('TM-03 released', lambda: not call_on(controller, merge_tgi).get('floor_owner'), 30)
 
@@ -429,9 +524,9 @@ def main():
             40,
         )
         check(
-            'TM-04 mcptt-south splits the call (non_controlling_split)',
+            'TM-04 mcptt-south splits the call (non_controlling_split) and starts TNG3 again (TS 24.379 clause 6.3.3.5)',
             any(
-                entry.get('temporary_group_id') == merge_tgi
+                entry.get('temporary_group_id') == merge_tgi and entry.get('group_call_timer') == 'started'
                 for entry in events('mcptt-south', ['non_controlling_split'])
             ),
         )

@@ -288,9 +288,13 @@ bool McServer::terminating_request(const SipMessage &message, const std::string 
         response = relay_incoming(message, peer, *invited);
         return true;
       }
-  // A request for a user served here: this server's terminating participating function.
-  if ((message.method == "INVITE" || message.method == "MESSAGE") && !legs_.contains(message.dialog_id))
-    if (auto *local = served_target(message.request_uri)) {
+  // A request for a user served here: this server's terminating participating function. A controlling function
+  // addresses this function's PSI and names the user in <mcptt-request-uri> (psi_target); the user's own identity as
+  // Request-URI is still taken.
+  if ((message.method == "INVITE" || message.method == "MESSAGE") && !legs_.contains(message.dialog_id)) {
+    auto *local = psi_target(message, peer);
+    if (!local) local = served_target(message.request_uri);
+    if (local) {
       if (message.method == "INVITE") {
         response = relay_incoming(message, peer, *local);
         return true;
@@ -302,6 +306,7 @@ bool McServer::terminating_request(const SipMessage &message, const std::string 
       response = relay_message(message, local->sip, {});
       return true;
     }
+  }
   return false;
 }
 

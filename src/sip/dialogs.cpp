@@ -373,10 +373,14 @@ void SipEngine::Impl::update_target(Dialog &dialog, const resip::SipMessage &mes
 
 //------------------------------------------------------------------------------
 // RFC 3261 section 13.2.2.4: the ACK of a 2xx: the INVITE's CSeq, no Contact, the route set.
-void SipEngine::Impl::send_ack(Dialog &dialog, std::uint32_t cseq) {
+// RFC 3264 section 4: answer, the SDP answer of an ACK to a 2xx that offered (a retransmitted 2xx gets the same ACK).
+void SipEngine::Impl::send_ack(Dialog &dialog, std::uint32_t cseq, const std::string &answer) {
   auto request = dialog_request(dialog, "ACK");
   request.cseq = cseq;
+  if (cseq != dialog.ack_cseq) dialog.ack_body = answer;
   dialog.ack_cseq = cseq;
+  // RFC 3264 section 4: the answer to the offer of the 2xx to a re-INVITE without one (offer_response).
+  if (!dialog.ack_body.empty()) std::tie(request.content_type, request.body) = sdp_body(dialog.ack_body, {});
   send_in_dialog(dialog, std::move(request), Pending{});
 }
 
@@ -479,7 +483,20 @@ void SipEngine::Impl::offer_response(const resip::SipMessage &message, Pending &
   const auto cseq = message.header(resip::h_CSeq).sequence();
   if (status / 100 == 2) {
     update_target(dialog, message, true);
-    if (message.header(resip::h_CSeq).method() == resip::INVITE) send_ack(dialog, cseq);
+    if (message.header(resip::h_CSeq).method() == resip::INVITE) {
+      // RFC 3261 section 13.2.1: the 2xx to a re-INVITE without an offer carries one, which the ACK answers.
+      std::string answer;
+      if (cseq == dialog.offerless_cseq && cseq != dialog.ack_cseq) {
+        const auto [offer_type, offer_body] = body_and_type(message);
+        if (!sdp_of(offer_type, offer_body).empty()) {
+          answer = dialog.offerless_answer;
+          dialog.local_sdp = answer;
+          record_sdp_text(dialog.sdp_origin, answer);
+        }
+        dialog.offerless_cseq = 0;
+      }
+      send_ack(dialog, cseq, answer);
+    }
     session_timer_from(dialog, message, false);
     const auto [type, body] = body_and_type(message);
     report_media(dialog, type, body);
@@ -624,9 +641,12 @@ void SipEngine::Impl::refresh_session(const std::string &dialog_id) {
 // RFC 3261 section 14.1 and RFC 3311 section 5.1: an offer in a
 // confirmed dialog with no offer pending: a re-INVITE or UPDATE with the SDP (and the parts), the session timer header
 // fields and the application's.
+//
+// An empty sdp of a re-INVITE sends none (RFC 3261 section 14.1, a re-INVITE without an offer: the body only the parts):
+// the peer offers in its 2xx and the ACK answers with offerless_answer (offer_response).
 void SipEngine::Impl::send_offer(std::string_view dialog_id, std::string_view method, std::string sdp,
                                  const std::vector<BodyPart> &parts, SipResponseHandler handler,
-                                 const std::vector<SipHeader> &headers) {
+                                 const std::vector<SipHeader> &headers, std::string offerless_answer) {
   ensure_started();
   const auto found = dialogs.find(std::string(dialog_id));
   if (found == dialogs.end() || found->second->terminating)
@@ -650,8 +670,16 @@ void SipEngine::Impl::send_offer(std::string_view dialog_id, std::string_view me
       merge_headers(request.headers, {header});
     else
       request.headers.push_back(header);
-  dialog.local_sdp = std::move(sdp);
-  std::tie(request.content_type, request.body) = sdp_body(dialog.local_sdp, parts);
+  if (sdp.empty() && method == "INVITE") {
+    if (offerless_answer.empty()) throw std::invalid_argument("a re-INVITE without an offer needs the ACK's answer");
+    if (!parts.empty())
+      std::tie(request.content_type, request.body) = message_body(parts, "mcx-" + resip_engine::random_hex(8));
+    dialog.offerless_cseq = request.cseq;
+    dialog.offerless_answer = std::move(offerless_answer);
+  } else {
+    dialog.local_sdp = std::move(sdp);
+    std::tie(request.content_type, request.body) = sdp_body(dialog.local_sdp, parts);
+  }
   dialog.offer_cseq = request.cseq;
   dialog.offer_handler = handler ? std::move(handler) : [](const SipResponse &) {};
   Pending entry;

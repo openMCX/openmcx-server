@@ -128,6 +128,22 @@ def server_roles(servers, name, service):
 
 
 # ------------------------------------------------------------------------------
+def participating_servers(servers, name, ids):
+    """The participating server of each user served by another server, for a server that controls calls (TS 24.379
+    clause 10.1.1.4.1.1 NOTE 4: how the controlling function finds it is out of the scope of TS 24.379): ids maps
+    client roles to MC service IDs. Empty for a participating-only server or a single combined one."""
+    if len(servers) == 1 or servers[name]["role"] == "participating":
+        return {}
+    served = {
+        ids[role]: server_name
+        for server_name, server in servers.items()
+        if server_name != name and server["role"] != "controlling"
+        for role in server["users"]
+    }
+    return {"participating_servers": served} if served else {}
+
+
+# ------------------------------------------------------------------------------
 def service_servers(mcdata_user, mcvideo_user, video_servers=("mcvideo-server",), data_servers=("mcdata-server",)):
     """The servers of the MC services other than MCPTT, each with its PSI user:
     MCData (TS 24.282) and MCVideo (TS 24.281, the openmcx-mcvideo-server executable with
@@ -697,6 +713,16 @@ TLS_CA = "/config/tls/ca.crt";
                 peers={source_user["mcptt_id"]: entry["role"] for source_user, entry in zip(users, source["users"])},
             )
             cfg["mcptt"].update(server_roles(servers, role, service))
+            cfg["mcptt"].update(
+                participating_servers(
+                    servers,
+                    role,
+                    {
+                        entry["role"]: source_user["mcptt_id"]
+                        for source_user, entry in zip(users, source["users"], strict=True)
+                    },
+                )
+            )
         else:
             user = users[[source_user["role"] for source_user in source["users"]].index(role)]
             cfg["sip"].update(identity=user["sip_uri"], username=user["username"], password=user["sip_password"])

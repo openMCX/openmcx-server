@@ -181,7 +181,7 @@ std::vector<BodyPart> McServer::priority_parts(const McpttInfo &request, const P
 void McServer::priority_message(User &target, McpttInfo info, bool receipt) {
   info.request_uri = target.id;
   const auto [type, body] = message_body(receipt ? service_parts(info) : priority_parts(info), "mcx-" + random_id());
-  sip_.request("MESSAGE", target.sip, type, body,
+  sip_.request("MESSAGE", user_request_uri(target), type, body,
                user_route(target, {{"P-Asserted-Service", svc_.icsi},
                                    {"Accept-Contact", feature_accept()},
                                    {"Accept-Contact", icsi_accept()}}));

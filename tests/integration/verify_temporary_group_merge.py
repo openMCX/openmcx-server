@@ -34,7 +34,9 @@ The checks:
     <emergency-ind> with the Resource-Priority header field of the state, and so do mcptt-south's invitations;
   - on the floor control channel of each link, the Floor Requests from mcptt-south carry a User ID and a Track Info
     field, and the Floor Granted and Floor Revoke answering them carry the Track Info back (TS 24.380 clauses 6.5.4.2,
-    6.5.4.6 and 6.5.4.10, 8.2.3.13); the Floor Idle and Floor Taken to every client carry none.
+    6.5.4.6 and 6.5.4.10, 8.2.3.13); the Floor Idle and Floor Taken to every client carry none (one that answers the
+    Floor Release of a client does); each member of south has a Floor Request answered with Floor Queue Position Info
+    (the queue of the joined call moved in TM-03, clause 6.5.2.3.3, and a request waiting behind another's).
 
 Usage: verify_temporary_group_merge.py capture.pcap --service sip:mcptt@DOMAIN --south GROUP --new TGI --merge TGI
        --carol ID --south-members ID,ID --output result.json
@@ -53,7 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_implicit_floor import floor_endpoint, floor_packets  # noqa: E402
 from verify_private_call import header, timed_messages  # noqa: E402
 
-REQUEST, GRANTED, TAKEN, IDLE, REVOKE = 0, 1, 2, 5, 6
+REQUEST, GRANTED, TAKEN, RELEASE, IDLE, REVOKE, QUEUE_INFO = 0, 1, 2, 4, 5, 6, 9
 USER_ID, TRACK_INFO = 6, 11  # TS 24.380 table 8.2.3.1-2
 FLOOR_REQUEST_MIME = 'application/vnd.3gpp.mcptt-floor-request+xml'
 
@@ -233,12 +235,34 @@ def main():
         and any(p[3] == REVOKE for p in answers)
         and all(TRACK_INFO in p[4] for p in answers),
     )
+    def reference(packet):
+        """The last <Floor Participant Reference> of the packet's Track Info field (clause 8.2.3.13), or None."""
+        track = packet[4].get(TRACK_INFO)
+        return bytes(track[-4:]) if track and len(track) >= 6 else None
+
+    # A Floor Taken or Floor Idle with a Track Info field goes to that client only (clause 6.5.4.9 step 1): it answers
+    # the Floor Release of a client whose request waited behind another's at mcptt-server (local policy).
+    released = [(p[0], reference(p)) for p in upstream if p[3] == RELEASE]
     broadcast = [p for p in downstream if p[3] in (TAKEN, IDLE)]
     check(
         'the Floor Taken and Floor Idle to mcptt-south carry no Track Info (to every client, clauses 6.5.4.8 and '
-        '6.5.4.9)',
-        broadcast and all(TRACK_INFO not in p[4] for p in broadcast),
+        '6.5.4.9), unless they answer the Floor Release of that client',
+        broadcast
+        and all(
+            TRACK_INFO not in p[4] or any(ref == reference(p) and at <= p[0] for at, ref in released)
+            for p in broadcast
+        ),
     )
+    # TS 24.380 clause 6.5.2.3.3 step 2 (the queued request of the joined call) and the request of another member
+    # while south holds the floor: each is answered with Floor Queue Position Info carrying its Track Info back
+    # (clause 6.5.4.11).
+    infos = [p for p in downstream if p[3] == QUEUE_INFO]
+    for member in args.south_members:
+        asked = [p for p in requests if bytes(p[4].get(USER_ID, b'')).rstrip(b'\0').endswith(member.encode())]
+        check(
+            f'a Floor Request of {member} through mcptt-south is answered with Floor Queue Position Info for it',
+            any(reference(info) == reference(ask) and info[0] >= ask[0] for ask in asked for info in infos),
+        )
 
     # ------------------------------------------------------------------------------
     def provisional(message, status):

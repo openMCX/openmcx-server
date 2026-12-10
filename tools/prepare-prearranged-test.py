@@ -781,13 +781,16 @@ def add_pre_established(fixture):
 
 
 def add_mcdata_pre_established(fixture):
-    """MCData pre-established sessions (TS 24.282 clause 18.3): the combined MCData server allows them, with resource
-    sharing left to the PCC deployment (mcdata.resource_sharing "rx", clause 18.2); its default "none" refuses every
-    session with 403 and warning 226."""
-    server_file = fixture / 'generated/mcdata-server.json'
-    server = json.loads(server_file.read_text())
-    server['mcdata']['resource_sharing'] = 'rx'
-    server_file.write_text(json.dumps(server, indent=2) + '\n')
+    """MCData pre-established sessions (TS 24.282 clause 18.3): the MCData servers with a participating function (the
+    combined one, or with --split-mcdata the participating ones) allow them, with resource sharing left to the PCC
+    deployment (mcdata.resource_sharing "rx", clause 18.2); the default "none" refuses every session with 403 and
+    warning 226."""
+    for server_file in sorted((fixture / 'generated').glob('mcdata-*.json')):
+        server = json.loads(server_file.read_text())
+        if 'mcdata' not in server or server['mcdata'].get('role', 'both') == 'controlling':
+            continue
+        server['mcdata']['resource_sharing'] = 'rx'
+        server_file.write_text(json.dumps(server, indent=2) + '\n')
 
 
 def add_manual_only_caller(fixture):
@@ -1925,7 +1928,12 @@ def add_crl_distribution_point(compose, fixture):
     """TS 33.310 clauses 6.1.3a, 6.3.1, 7.1 and 7.6: every certificate of the lab CA names CRL_DISTRIBUTION_POINT,
     served over HTTP by the crl service (Python's http.server, whose access log shows each fetch). Two spare client
     certificates of the CA, spare-client and revoked-client; the CRL (version 2, full, SHA-256, DER as RFC 5280
-    section 4.2.1.13 says) lists revoked-client only. Every other service waits for the distribution point."""
+    section 4.2.1.13 says) lists revoked-client only. Every other service waits for the distribution point.
+
+    TS 33.180 clause 6.1.1 (TS 33.310 clause 6.1.1): client-d has a CRL file as well (tls.crl_file, generated/crl-file
+    mounted at /config/crl): client.pem, the same CRL in PEM, which covers every certificate of the lab CA, so that
+    client-d's HTTPS and SIP TLS need no fetch; sip-core-revoked.pem, a CRL that lists the SIP core's certificate too,
+    which the check puts in its place to see client-d's SIP TLS refuse the SIP core."""
     tls = fixture / 'generated/tls'
     point = fixture / 'generated/crl-point'
     point.mkdir(exist_ok=True)
@@ -1972,6 +1980,14 @@ def add_crl_distribution_point(compose, fixture):
     openssl('ca', *authority, '-revoke', tls / 'revoked-client.crt', '-crl_reason', 'keyCompromise')
     openssl('ca', *authority, '-gencrl', '-out', work / 'lab.pem')
     openssl('crl', '-in', work / 'lab.pem', '-outform', 'DER', '-out', point / 'lab.crl')
+    files = fixture / 'generated/crl-file'
+    files.mkdir(exist_ok=True)
+    shutil.copyfile(work / 'lab.pem', files / 'client.pem')
+    openssl('ca', *authority, '-revoke', tls / 'sip-core.crt', '-crl_reason', 'keyCompromise')
+    openssl('ca', *authority, '-gencrl', '-out', files / 'sip-core-revoked.pem')
+    for name in ('client.pem', 'sip-core-revoked.pem'):
+        (files / name).chmod(0o644)
+    files.chmod(0o755)
     shutil.rmtree(work)
     (point / 'lab.crl').chmod(0o644)
     point.chmod(0o755)
@@ -1988,6 +2004,13 @@ def add_crl_distribution_point(compose, fixture):
     for name, service in compose['services'].items():
         if name != 'crl':
             service.setdefault('depends_on', {})['crl'] = {'condition': 'service_healthy'}
+    client = fixture / 'generated/client-d.json'
+    config = json.loads(client.read_text())
+    config['tls']['crl_file'] = '/config/crl/client.pem'
+    client.write_text(json.dumps(config, indent=2) + '\n')
+    compose['services']['client-d']['volumes'].append(
+        {'type': 'bind', 'source': str(files), 'target': '/config/crl', 'read_only': True}
+    )
 
 
 def rights_from_group_lists(fixture):
@@ -3566,6 +3589,9 @@ def main():
             }
             cfg.update(kept)
             path.write_text(json.dumps(cfg, indent=2) + '\n')
+        # TS 24.282 clause 18.3: the participating MCData servers hold the pre-established sessions.
+        if args.mcdata_pre_established:
+            add_mcdata_pre_established(fixture)
     compose_bin = ROOT / '.cache/deps/docker-compose-linux-x86_64'
     profiles = ['--profile', 'mcvideo'] if args.mcvideo else []
     rendered = subprocess.run(

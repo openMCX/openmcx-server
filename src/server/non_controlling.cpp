@@ -291,6 +291,11 @@ SipResponse McServer::non_controlling_invite(const SipMessage &message, const st
   // 6.5.2.2 step 2 for a new call): a floor participant interface for each client of the group in the call, the
   // client permitted to send media keeping its permission.
   const auto owner = merged ? session->arbitrator->owner() : std::nullopt;
+  // TS 24.380 clause 6.5.2.3.3 step 2 (NOTE: "The active floor request queue was built up when the non-controlling
+  // MCPTT function was acting as a floor control server"): kept for the finalisation of the switch (move_floor_queue).
+  session->nc_queue = merged && svc_.service == Service::mcptt ? session->arbitrator->queued_requests()
+                                                               : std::vector<QueuedFloorRequest>{};
+  session->nc_acked = session->nc_floor_heard = false;
   session->arbitrator = make_media_control(session->members, floor_options());
   session->non_controlling = make_non_controlling();
   session->nc_temporary = info.calling_group;
@@ -340,10 +345,17 @@ SipResponse McServer::non_controlling_invite(const SipMessage &message, const st
     answer_info.floor_state = link_state(session->nc_speaker.has_value());
     ok.parts = priority_parts(answer_info);
     add_leg(link);
+    std::vector<std::string> queued;
+    for (const auto &request : session->nc_queue) queued.push_back(request.participant);
+    // TS 24.379 clause 6.3.3.5: "When merging two or more active group calls into a temporary group call, the
+    // controlling MCPTT function(s) hosting the active group calls shall stop timer TNG3 (group call timer)"; it does
+    // not run while the call is part of the temporary group session (supervise_call_timers).
     event("non_controlling_merged", {{"group_id", group},
                                      {"temporary_group_id", info.calling_group},
                                      {"server", peer},
                                      {"floor_state", answer_info.floor_state},
+                                     {"active_queue", queued},
+                                     {"group_call_timer", "stopped"},
                                      {"session_uri", session->uri}});
     ok.status_code = 200;
     return ok;
@@ -729,8 +741,9 @@ void McServer::link_confirmed(const std::shared_ptr<Leg> &leg, const std::shared
   }
   if (leg->origin) session->established = true;
   if (session->nc_origin_pending) temporary_origin_answered(leg, session);
+  session->nc_acked = true;
   const auto speaker = std::exchange(session->nc_speaker, std::nullopt);
-  if (!speaker) return;
+  if (!speaker) return move_floor_queue(*session);
   McpttInfo info;
   info.request_uri = session->nc_temporary;
   info.calling_group = session->group;
@@ -748,6 +761,39 @@ void McServer::link_confirmed(const std::shared_ptr<Leg> &leg, const std::shared
   } catch (const std::exception &error) {
     event("constituent_floor_request_failed", {{"reason", error.what()}});
   }
+  move_floor_queue(*session);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.5.2.3.3 steps 2 and 3, on the request "to finalize the switch to non-controlling MCPTT function
+// behaviour" (TS 24.379 clause 10.1.1.5.2.3, ACK step 2): each floor request of the active floor request queue of the
+// joined call, in its order, goes to the controlling function as a Floor Request (the client's own, kept by
+// floor_packet, or one with the Floor Priority it was queued with) and waits in the passive floor request queue. The
+// controlling function discards floor control messages in 'G: Initialising' (clause 6.3.4.1), which it enters for
+// a new temporary group session until every constituent group answered (clause 6.3.4.8): the requests go once it
+// has given the floor state over the link too (Floor Idle, Floor Taken or an answer to the current speaker's request).
+void McServer::move_floor_queue(Session &session) {
+  if (session.nc_queue.empty() || !session.nc_acked || !session.nc_floor_heard || !session.non_controlling) return;
+  std::vector<std::pair<std::string, FloorPacket>> requests;
+  std::vector<std::string> moved;
+  for (const auto &queued : std::exchange(session.nc_queue, {}))
+    for (const auto &leg : session_legs(session)) {
+      if (leg->function_link || leg->user != queued.participant || !leg->active) continue;
+      auto packet =
+          leg->floor_request.value_or(FloorPacket{FloorType::Request, false, 0, {priority_field(queued.priority)}});
+      requests.emplace_back(leg->user, std::move(packet));
+      moved.push_back(leg->user);
+      break;
+    }
+  auto &relay = static_cast<NonControllingFloor &>(*session.non_controlling);
+  auto output = relay.move_queue(requests);
+  event("non_controlling_queue_moved", {{"group_id", session.group},
+                                        {"temporary_group_id", session.nc_temporary},
+                                        {"users", moved},
+                                        {"floor_requests", output.upstream.size()},
+                                        {"passive_queue", relay.passive_queue()},
+                                        {"session_uri", session.uri}});
+  non_controlling_output(session, std::move(output));
 }
 
 //------------------------------------------------------------------------------
@@ -762,6 +808,8 @@ void McServer::link_gone(const std::shared_ptr<Leg> &leg, const std::shared_ptr<
   leg->floor.reset();
   const auto temporary = std::exchange(session->nc_temporary, {});
   session->non_controlling.reset();
+  session->nc_queue.clear();
+  session->nc_acked = session->nc_floor_heard = false;
   session->nc_link.clear();
   session->nc_speaker.reset();
   session->nc_originated = false;
@@ -773,6 +821,8 @@ void McServer::link_gone(const std::shared_ptr<Leg> &leg, const std::shared_ptr<
     for (const auto &other : session_legs(*session))
       if (other->awaiting_answer) std::erase_if(other->answer.headers, [](const SipHeader &h) { return h.name == "Warning"; });
     session->arbitrator = make_media_control(session->members, floor_options());
+    // TS 24.379 clause 6.3.3.5: acting as the controlling function of the group's call, its TNG3 starts.
+    session->normal_since = monotonic_ms();
     event("non_controlling_origin_refused", {{"group_id", session->group}, {"temporary_group_id", temporary}});
     schedule([this, session] { fanout(session, session->initiator); });
     return;
@@ -787,7 +837,14 @@ void McServer::link_gone(const std::shared_ptr<Leg> &leg, const std::shared_ptr<
         told = true;
       }
     if (told) session->arbitrator->start_idle(monotonic_ms());
-    event("non_controlling_split", {{"group_id", session->group}, {"temporary_group_id", temporary}});
+    // TS 24.379 clause 6.3.3.5: "When splitting a temporary group call into independent group calls, ... the
+    // controlling MCPTT function(s) hosting the independent group calls shall start TNG3 (group call timer) for each
+    // group call", with the <on-network-maximum-duration> of the group document (call_policy.maximum_duration_ms).
+    session->normal_since = monotonic_ms();
+    event("non_controlling_split", {{"group_id", session->group},
+                                    {"temporary_group_id", temporary},
+                                    {"group_call_timer", "started"},
+                                    {"maximum_duration_ms", session->policy.value("maximum_duration_ms", 3600000u)}});
   } else {
     for (const auto &other : session_legs(*session)) bye(other->dialog);
     event("non_controlling_released", {{"group_id", session->group}, {"temporary_group_id", temporary}});
@@ -862,6 +919,8 @@ void McServer::non_controlling_floor(Leg &leg, const FloorPacket &packet) {
   if (leg.function_link) {
     event("non_controlling_floor_down", {{"type", static_cast<int>(packet.type)}, {"session_uri", leg.session->uri}});
     non_controlling_output(*leg.session, relay.from_controlling(packet));
+    leg.session->nc_floor_heard = true;
+    move_floor_queue(*leg.session);
   } else {
     event("non_controlling_floor_up",
           {{"user_id", leg.user}, {"type", static_cast<int>(packet.type)}, {"session_uri", leg.session->uri}});

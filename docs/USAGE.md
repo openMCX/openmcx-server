@@ -61,8 +61,9 @@ Every OpenMCX program checks the certificates of its TLS peers against the CRL o
 (TS 33.310 clauses 6.3.1, 7.1 and 7.6): an `http://` URI in the certificate's CRL distribution points extension, whose
 CRL is fetched over plain HTTP, cached until its nextUpdate (refreshed after an hour) and refused when it lists the
 certificate. No key turns it on: the certificates decide. A certificate without a distribution point is not checked,
-except by the Linux client's HTTPS client with `tls.crl_file` (a PEM file of CRLs that every certificate of the
-server's chain needs one of). A distribution point that cannot be reached makes the handshake fail, so serve it where
+except by the Linux client with `tls.crl_file` (a PEM file of CRLs that every certificate of the HTTPS servers' and
+the SIP core's chains needs one of, read again for each request and handshake; `crl_file_failed` event when it cannot
+be read). The Android client checks its TLS peers by their distribution points as well. A distribution point that cannot be reached makes the handshake fail, so serve it where
 the programs reach it. The limits (5 s per fetch, 1 MiB per CRL, 32 cached distribution points) are fixed; the
 programs report each fetch as a `crl_fetched` or `crl_fetch_failed` event. The SIP core reads the Credential Service's
 CRL file instead. `tools/prepare-prearranged-test.py --crl-distribution-point` builds a lab whose certificates name

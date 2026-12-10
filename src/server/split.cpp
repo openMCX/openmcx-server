@@ -99,10 +99,11 @@ void McServer::PartsGlue::peer_affiliation(const std::string &id, const std::str
 
 //------------------------------------------------------------------------------
 // The entry of a user served by a peer, learned from the peer's affiliations and requests (TS 24.379 clauses
-// 9.2.2.3.3 and 6.3.2.1.3: the MC service ID from <mcptt-calling-user-id>): keyed by its MC service ID, which is also
-// the Request-URI of the requests this controlling server sends towards it (through that peer, user_route). How the
-// controlling function finds the participating function serving a user is out of the scope of TS 24.379 (clause
-// 10.1.1.4.1.1 NOTE 4). A user moving from another peer loses its calls.
+// 9.2.2.3.3 and 6.3.2.1.3: the MC service ID from <mcptt-calling-user-id>) or configured (configured_peer_users):
+// keyed by its MC service ID. The requests this controlling server sends towards it go to that peer's PSI
+// (user_request_uri, through the peer's route, user_route). How the controlling function finds the participating
+// function serving a user is out of the scope of TS 24.379 (clause 10.1.1.4.1.1 NOTE 4). A user moving from another
+// peer loses its calls.
 McServer::User &McServer::peer_served(const std::string &id, const std::string &peer) {
   auto *user = by_id(id);
   if (!user) {
@@ -113,6 +114,39 @@ McServer::User &McServer::peer_served(const std::string &id, const std::string &
   user->peer = peer;
   user->expires = std::time(nullptr) + static_cast<std::time_t>(max_expires_s);
   return *user;
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clause 10.1.1.4.1.1 NOTE 4 (how the controlling function finds the terminating participating function of a
+// user is out of its scope): <service>.participating_servers, {MC service ID: peer}, names the peer serving each user
+// before that peer passed on any affiliation or request of the user, so that the user can be called from here at once.
+// A participating-only server controls no calls and takes none. What a peer later passes on for a user moves it there.
+void McServer::configured_peer_users(const Json &servers) {
+  const auto users = mcx::configured_peer_users(servers, peers_);
+  if (!users.empty() && role_ == "participating")
+    throw std::runtime_error(std::string("a participating server takes no ") + svc_.name + ".participating_servers");
+  for (const auto &[id, peer] : users)
+    if (!by_id(id)) peer_served(id, peer);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 10.1.1.3.2, 11.1.1.3.2 and 6.3.2.2.11 at the terminating participating function, with clauses
+// 10.1.1.4.1.1 step 2, 6.3.3.1.7 step 2 and 6.3.3.1.11 step 4 of the controlling function: the user served here that a
+// peer's controlling function addressed at this function's PSI, named in <mcptt-request-uri> (psi_request_user);
+// nullptr for none.
+McServer::User *McServer::psi_target(const SipMessage &message, const std::string &peer) {
+  if (legs_.contains(message.dialog_id) || (message.method != "INVITE" && message.method != "MESSAGE")) return nullptr;
+  McpttInfo info;
+  try {
+    info = message_info(message, svc_);
+  } catch (const std::exception &) {
+    return nullptr;
+  }
+  const auto *caller = info.calling_user.empty() ? nullptr : by_id(info.calling_user);
+  const auto id = psi_request_user(message, info, own_service_uri(), peers_.at(peer), role_ != "participating",
+                                   caller && caller->peer == peer);
+  auto *user = id.empty() ? nullptr : by_id(id);
+  return user && user->peer.empty() ? user : nullptr;
 }
 
 //------------------------------------------------------------------------------

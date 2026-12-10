@@ -348,7 +348,8 @@ void McServer::invite_member(const std::shared_ptr<Session> &session, const std:
   // session is invited over it (Connect, or re-INVITE then Connect); otherwise on demand (clause 4.1.2.2 NOTE).
   if (pre_session_invite_member(session, leg, *user, info)) return;
   if (!leg->replaces.empty()) headers.push_back({"Replaces", leg->replaces});
-  leg->dialog = sip_.invite(user->sip, offer_media(*leg), priority_parts(info), {}, user_route(*user, headers));
+  leg->dialog =
+      sip_.invite(user_request_uri(*user), offer_media(*leg), priority_parts(info), {}, user_route(*user, headers));
   add_leg(leg);
   event("call_fanout", {{"user_id", id}, {"session_uri", session->uri}});
 }

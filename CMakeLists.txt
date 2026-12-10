@@ -311,6 +311,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
         src/mcdata/seal_location.cpp
         src/mcdata/message_store.cpp
         src/mcdata/pre_established.cpp
+        src/mcdata/pre_session_split.cpp
         src/mcdata/protection.cpp
         src/mcdata/release.cpp
         src/mcdata/sds.cpp

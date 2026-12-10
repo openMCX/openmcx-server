@@ -131,6 +131,8 @@ SipResponse DataServer::dispatch(const SipMessage &request) {
     if (request.method == "OPTIONS") return response;
     // A request within a dialog of a communication this participating function relays (split.cpp).
     if (auto relayed = relay_in_dialog(request)) return *relayed;
+    // A request of the controlling function within a communication passed on from a pre-established session.
+    if (auto relayed = pre_relay_in_dialog(request)) return *relayed;
     if (request.method == "NOTIFY" && get_header(request.headers, "Event") == "xcap-diff") {
       if (auto notified = group_documents_notified(request)) return *notified;
       // TS 24.484 clause 6.3.13.2.3: a NOTIFY of the subscription to the MCData service configuration document.

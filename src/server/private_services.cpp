@@ -38,7 +38,8 @@ void McServer::relay_service_message(const User &target, McpttInfo info, bool ke
         event("private_service_answered", {{"target", target_id}, {"status", answer.status_code}});
       });
     };
-  sip_.request("MESSAGE", target.sip, svc_.info_mime, service_info_xml_(info),
+  sip_.request("MESSAGE", keep_request_uri ? target.sip : user_request_uri(target), svc_.info_mime,
+               service_info_xml_(info),
                user_route(target, {{"P-Asserted-Service", svc_.icsi},
                                    {"Accept-Contact", feature_accept()},
                                    {"Accept-Contact", icsi_accept()}}),
@@ -355,7 +356,7 @@ SipResponse McServer::remote_floor_trigger(const SipMessage &message, const User
   // TS 24.379 clause 18.1.2.2 steps 9 to 12 (clause 6.3.2.2.11): the SIP MESSAGE to the target's client, and its
   // final response back to the requester (clauses 18.1.2.2, 18.1.3 and 18.1.2.1 on the response).
   const auto out = remote_floor_trigger_out(info, user.id, target);
-  sip_.request("MESSAGE", recipient->sip, svc_.info_mime, service_info_xml_(out),
+  sip_.request("MESSAGE", user_request_uri(*recipient), svc_.info_mime, service_info_xml_(out),
                user_route(*recipient, {{"P-Asserted-Service", svc_.icsi},
                                        {"Accept-Contact", feature_accept()},
                                        {"Accept-Contact", icsi_accept()}}),

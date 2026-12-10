@@ -586,6 +586,7 @@ public:
 
   std::vector<FloorNotice> release(std::string_view participant, std::uint64_t now_ms) override;
   QueuedRequestsCancellation cancel_queued(const std::optional<std::vector<std::string>> &users) override;
+  [[nodiscard]] std::vector<QueuedFloorRequest> queued_requests() const override;
   std::vector<FloorNotice> revoke(std::string_view participant, std::uint64_t now_ms, std::uint16_t cause) override;
   void initialise() override;
   void cache_constituent_request(const ConstituentFloorRequest &request) override;

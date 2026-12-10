@@ -108,4 +108,40 @@ std::vector<SipHeader> peer_route(const PeerMap &peers, const std::string &peer,
   return headers;
 }
 
+//------------------------------------------------------------------------------
+// TS 24.379 clause 10.1.1.4.1.1 NOTE 4: the participating servers of users from the configuration.
+std::map<std::string, std::string> configured_peer_users(const Json &servers, const PeerMap &peers) {
+  if (!servers.is_object()) throw std::runtime_error("participating_servers is an object");
+  std::map<std::string, std::string> result;
+  for (const auto &[id, name] : servers.items()) {
+    if (!name.is_string() || !peers.contains(name.get<std::string>()))
+      throw std::runtime_error("the participating server of " + id + " is not a configured server");
+    result[id] = name.get<std::string>();
+  }
+  return result;
+}
+
+//------------------------------------------------------------------------------
+// Helper: the URI of a name-addr (inside '<' and '>'), else the value itself.
+static std::string_view bare_uri(std::string_view value) {
+  const auto start = value.find('<'), end = value.find('>');
+  return start == std::string_view::npos || end == std::string_view::npos || end < start
+             ? value
+             : value.substr(start + 1, end - start - 1);
+}
+
+//------------------------------------------------------------------------------
+// TS 24.379 clauses 10.1.1.4.1.1 step 2, 6.3.3.1.7 step 2 and 6.3.3.1.11 step 4: the user a controlling function's
+// request to this function's PSI is for.
+std::string psi_request_user(const SipMessage &message, const McpttInfo &info, const std::string &own_psi,
+                             const ServicePeer &peer, bool controls, bool served_by_peer) {
+  if (!peer.controlling || bare_uri(message.request_uri) != bare_uri(own_psi)) return {};
+  if (message.method == "INVITE") {
+    if (get_header(message.headers, "Contact").find("isfocus") == std::string_view::npos) return {};
+  } else if (message.method != "MESSAGE" || (controls && served_by_peer)) {
+    return {};
+  }
+  return info.request_uri;
+}
+
 } // namespace mcx
