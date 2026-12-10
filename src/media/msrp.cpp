@@ -5,10 +5,14 @@
 // MSRP endpoint for the MCData media plane: message framing and chunking, MSRP URIs, multipart bodies, and
 // one TCP or TLS connection bound with an empty SEND.
 //
+// CRL checking of the TLS peer: TS 33.310 V19.5.0 (Rel-19) clauses 6.1.1, 6.3.1, 7.1 and 7.6, TS 33.180 V19.4.0
+// (Rel-19) clause 6.1.1 (mcx/crl.hpp).
+//
 // Specifications: TS 24.582 V19.0.0 (Rel-19), RFC 4975, RFC 6135, RFC 2046.
 
 #include "mcx/msrp.hpp"
 
+#include "mcx/crl.hpp"
 #include "mcx/tls_profile.hpp"
 
 #include <fcntl.h>
@@ -385,6 +389,11 @@ struct Endpoint::State {
         SSL_CTX_check_private_key(tls) != 1 || SSL_CTX_load_verify_locations(tls, config.ca_file.c_str(), nullptr) != 1)
       throw std::runtime_error("MSRP TLS configuration failed");
     SSL_CTX_set_verify(tls, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+    // TS 33.310 clauses 6.3.1, 7.1 and 7.6, TS 33.180 clause 6.1.1: the revocation status of the peer's chain, on
+    // either side of the connection, by the CRLs of its distribution points and of the CRL file, if any. The fetch
+    // of a CRL not yet cached blocks the handshake, and so the poll of the endpoint, for at most the retrieval's
+    // time limit (mcx::CrlRetrievalLimits).
+    enable_crl_checking(tls, config.crl_file);
     expected_name = config.expected_name;
   }
 
@@ -413,7 +422,12 @@ struct Endpoint::State {
     if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) return false;
     char reason[256] = {};
     ERR_error_string_n(ERR_get_error(), reason, sizeof(reason));
-    fail(std::string("MSRP TLS handshake failed: ") + reason);
+    ERR_clear_error();
+    // The verification of the peer's chain names what failed (RFC 5280 section 6.3: "certificate revoked", "unable
+    // to get certificate CRL"); a peer that refused this side's certificate says so in its alert (the reason).
+    const auto verified = SSL_get_verify_result(session);
+    fail(std::string("MSRP TLS handshake failed: ") + reason +
+         (verified == X509_V_OK ? std::string() : std::string(" (") + X509_verify_cert_error_string(verified) + ")"));
     return false;
   }
 

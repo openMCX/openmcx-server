@@ -688,10 +688,32 @@ void McServer::pre_session_refer(const SipMessage &message, const User &user, Si
     if (const auto leg = legs_.find(session->call_leg); leg != legs_.end() && adhoc_release_requested(reason))
       leg->second->release_requested = true;
     // A call controlled elsewhere: the Reason goes with the BYE to the controlling function (pre_session_split.cpp).
-    if (const auto relay = pre_session_relay(*session); relay && adhoc_release_requested(reason))
-      relay->bye_headers = {{"Reason", reason}};
-    event("pre_session_leave_requested",
-          {{"user_id", user.id}, {"session_identity", refer.session_identity}, {"reason", reason}});
+    // Clause 6.3.2.1.7 step 6) c): the REFER's MCPTT-Info goes with the BYE to the controlling function: the
+    // <release-reason> "authentication of the MIKEY-SAKE I_MESSAGE failed" of a protected first-to-answer call whose
+    // PCK failed at the caller (client clause 11.1.1.2.2.1, re-INVITE step 1) a) iv) D)). This server's own
+    // controlling function needs nothing of it (clause 11.1.1.4.2: the release of clause 11.1.3.3.1, the emergency
+    // private call caches go with the call); a call controlled elsewhere gets it in the relay's BYE.
+    std::vector<BodyPart> bye_info;
+    std::string release_reason;
+    for (const auto &part : message.parts) {
+      if (part.content_type != svc_.info_mime) continue;
+      try {
+        bye_info = pre_session_open_parts(user, {part});
+        release_reason = parse_service_info_(bye_info.front().body).release_reason;
+      } catch (const std::exception &error) {
+        bye_info.clear();
+        event("pre_session_leave_info_ignored", {{"user_id", user.id}, {"reason", error.what()}});
+      }
+      break;
+    }
+    if (const auto relay = pre_session_relay(*session)) {
+      if (adhoc_release_requested(reason)) relay->bye_headers = {{"Reason", reason}};
+      if (!bye_info.empty()) relay->bye_parts = bye_info;
+    }
+    event("pre_session_leave_requested", {{"user_id", user.id},
+                                          {"session_identity", refer.session_identity},
+                                          {"reason", reason},
+                                          {"release_reason", release_reason}});
     schedule([this, dialog = session->dialog] {
       if (const auto found = pre_sessions_.find(dialog); found != pre_sessions_.end()) pre_session_leave(found->second);
     });

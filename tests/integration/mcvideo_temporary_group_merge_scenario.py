@@ -14,7 +14,9 @@ session (clause 9.2.1.5.2.2), or joins the call of south in progress to it (clau
 transmitter in a SIP INFO request with an application/vnd.3gpp.mcvideo-transmission-request+xml body (clause
 6.3.4.1.3) that the controlling function caches until the invited members answered (TS 24.380 clause 6.3.4.8.3 applied
 to MCVideo: TS 24.581 has no such state). It relays the transmission control of south's clients with Track Info fields
-(TS 24.581 clause 6.5) and their video. When the temporary group is torn down the joined call of south goes on with
+(TS 24.581 clause 6.5) and their video; the Transmission Requests queued in a joined call move to the controlling
+function (TS 24.581 clause 6.5.2.3.3), where the requests of other clients of south wait while one of them transmits or
+is queued. When the temporary group is torn down the joined call of south goes on with
 its own transmission control (TS 24.581 clause 6.5.2.3), and a call started for it is released.
 
 Check IDs match tests/mcvideo/MCVIDEO_TEMPORARY_GROUP_TEST.md.
@@ -215,11 +217,11 @@ def main():
     try:
         wait(
             'MV-TM-01 four clients MCVideo authorised and affiliated to their own constituent group',
-            lambda: all(
-                status(role).get('mcvideo_authorized') and status(role).get('mcvideo_affiliated') for role in roles
-            )
-            and all(affiliated(role, north) for role in roles[:2])
-            and all(affiliated(role, south) for role in roles[2:]),
+            lambda: (
+                all(status(role).get('mcvideo_authorized') and status(role).get('mcvideo_affiliated') for role in roles)
+                and all(affiliated(role, north) for role in roles[:2])
+                and all(affiliated(role, south) for role in roles[2:])
+            ),
             90,
         )
 
@@ -311,13 +313,15 @@ def main():
         check('MV-TM-02 the temporary group is torn down', answer.get('status') == 200)
         wait(
             'MV-TM-02 the call ends everywhere: the call mcvideo-south started for it is released (clause 9.2.1.5.2.4)',
-            lambda: (idle(*roles) and not call_on('mcvideo-south', south) and not call_on(controller, new_tgi)),
+            lambda: idle(*roles) and not call_on('mcvideo-south', south) and not call_on(controller, new_tgi),
             40,
         )
         wait(
             'MV-TM-02 the constituent groups are free',
-            lambda: not (status('mcvideo-south').get('regrouped_groups') or {})
-            and not (status(controller).get('regrouped_groups') or {}),
+            lambda: (
+                not (status('mcvideo-south').get('regrouped_groups') or {})
+                and not (status(controller).get('regrouped_groups') or {})
+            ),
             30,
         )
 
@@ -345,10 +349,18 @@ def main():
             lambda: all(affiliated(role, merge_tgi) for role in ('client-a', 'client-b')),
             40,
         )
+        # dave transmits in the call of south and carol's request is queued there (TS 24.581 clause 6.3.4.4: carol
+        # negotiated queueing, dave did not).
+        command('client-d', 'mcvideo-transmit')
+        wait(
+            'MV-TM-03 dave transmits in the call of south',
+            lambda: transmitting('client-d') and call_on('mcvideo-south', south).get('floor_owner') == ids['client-d'],
+            20,
+        )
         command('client-c', 'mcvideo-transmit')
         wait(
-            'MV-TM-03 carol transmits in the call of south',
-            lambda: transmitting('client-c') and call_on('mcvideo-south', south).get('floor_owner') == ids['client-c'],
+            'MV-TM-03 carol\'s request is queued in the call of south (its active transmission request queue)',
+            lambda: status('client-c').get('mcvideo_queue_position') == 1 and not transmitting('client-c'),
             20,
         )
         before = {role: received(role) for role in ('client-b', 'client-c', 'client-d')}
@@ -366,14 +378,16 @@ def main():
         merged = events('mcvideo-south', ['non_controlling_merged', 'constituent_floor_request_sent'])
         observations['merge_log'] = merged
         check(
-            'MV-TM-03 mcvideo-south answers "transmit-taken" and reports carol in a SIP INFO request (clause '
-            '6.3.4.1.3)',
+            'MV-TM-03 mcvideo-south answers "transmit-taken", keeps carol\'s queued request (TS 24.581 clause '
+            '6.5.2.3.2) and reports dave in a SIP INFO request (clause 6.3.4.1.3)',
             any(
-                entry.get('event') == 'non_controlling_merged' and entry.get('floor_state') == 'transmit-taken'
+                entry.get('event') == 'non_controlling_merged'
+                and entry.get('floor_state') == 'transmit-taken'
+                and entry.get('active_queue') == [ids['client-c']]
                 for entry in merged
             )
             and any(
-                entry.get('event') == 'constituent_floor_request_sent' and entry.get('user_id') == ids['client-c']
+                entry.get('event') == 'constituent_floor_request_sent' and entry.get('user_id') == ids['client-d']
                 for entry in merged
             ),
         )
@@ -385,61 +399,117 @@ def main():
             'MV-TM-03 mcvideo-server caches the transmission request of south while the session is initialised (TS '
             '24.380 clause 6.3.4.8.3 applied to MCVideo) and leaves that state with the initiator granted, on equal '
             'priority (clause 6.3.4.8.4 step 1)',
-            any(entry.get('user_id') == ids['client-c'] and entry.get('initialising') is True for entry in cached)
+            any(entry.get('user_id') == ids['client-d'] and entry.get('initialising') is True for entry in cached)
             and closed
             and closed[-1].get('owner') == ids['client-a'],
         )
         wait(
-            'MV-TM-03 carol\'s transmission is revoked through mcvideo-south and the initiator transmits to both '
-            'groups',
+            'MV-TM-03 dave\'s transmission is revoked through mcvideo-south and the initiator transmits to both groups',
             lambda: (
-                not transmitting('client-c')
+                not transmitting('client-d')
                 and call_on(controller, merge_tgi).get('floor_owner') == ids['client-a']
                 and all(received(role) >= before[role] + 15 for role in before)
             ),
             40,
         )
+        # TS 24.581 clause 6.5.2.3.3 steps 2 and 3: carol's queued request goes to mcvideo-server as a Transmission
+        # Request and waits in the passive transmission request queue of mcvideo-south.
+        wait(
+            'MV-TM-03 mcvideo-south moves carol\'s queued request to the controlling function (TS 24.581 clause '
+            '6.5.2.3.3 steps 2 and 3)',
+            lambda: (
+                any(
+                    entry.get('users') == [ids['client-c']] and entry.get('floor_requests') == 1
+                    for entry in events('mcvideo-south', ['non_controlling_queue_moved'])
+                )
+                and nc_call().get('passive_queue') == [ids['client-c']]
+            ),
+            20,
+        )
+        observations['moved_queue'] = events('mcvideo-south', ['non_controlling_queue_moved'])
         check(
             'MV-TM-03 carol and dave stay in the same call of south (no new INVITE)',
             status('client-c').get('mcvideo_session_uri') == south_session
             and status('client-d').get('mcvideo_session_uri') == south_session
             and active('client-c'),
         )
+        before = {role: received(role) for role in ('client-a', 'client-b')}
         command('client-a', 'mcvideo-end')
         wait(
-            'MV-TM-03 the initiator ends its transmission',
-            lambda: not transmitting('client-a') and not call_on(controller, merge_tgi).get('floor_owner'),
-            30,
-        )
-        before = {role: received(role) for role in ('client-a', 'client-b')}
-        command('client-d', 'mcvideo-transmit')
-        wait(
-            'MV-TM-03 a member of the joined call takes the transmission of the temporary group session and north '
-            'sees it',
+            'MV-TM-03 the initiator ends its transmission and carol, queued at mcvideo-server, is granted without '
+            'asking again; north sees her video',
             lambda: (
-                call_on(controller, merge_tgi).get('floor_owner') == south
-                and link(merge_tgi).get('talker') == ids['client-d']
+                not transmitting('client-a')
+                and transmitting('client-c')
+                and call_on(controller, merge_tgi).get('floor_owner') == south
+                and link(merge_tgi).get('talker') == ids['client-c']
                 and all(received(role) >= before[role] + 15 for role in before)
             ),
             40,
         )
-        # One client of the constituent group holds its participant at a time (project rule: the group is one
-        # transmission participant): carol's request meanwhile is rejected, with her Track Info, to her alone.
+        # The constituent group is one transmission participant (project rule): while carol transmits, dave's request
+        # (no queueing) is rejected with cause #1, with his Track Info, to him alone.
+        command('client-d', 'mcvideo-transmit')
+        wait(
+            'MV-TM-03 a request of another member of south without queueing meanwhile is rejected to it alone '
+            '(cause #1)',
+            lambda: (
+                any(
+                    entry.get('user_id') == ids['client-d']
+                    for entry in events(controller, ['constituent_transmission_request_waiting'])
+                )
+                and status('client-d').get('mcvideo_reject_cause') == 1
+                and transmitting('client-c')
+            ),
+            20,
+        )
+        command('client-c', 'mcvideo-end')
+        wait(
+            'MV-TM-03 carol ends',
+            lambda: not transmitting('client-c') and not call_on(controller, merge_tgi).get('floor_owner'),
+            30,
+        )
+        command('client-d', 'mcvideo-transmit')
+        wait(
+            'MV-TM-03 dave transmits to both groups',
+            lambda: transmitting('client-d') and link(merge_tgi).get('talker') == ids['client-d'],
+            20,
+        )
+        # carol, with queueing, waits behind dave at mcvideo-server with a Transmission Queue Position Info carrying
+        # her Track Info, and asks when dave ends.
         command('client-c', 'mcvideo-transmit')
         wait(
-            'MV-TM-03 a request of another member of south meanwhile is rejected to it alone (cause #255)',
-            lambda: any(
-                entry.get('user_id') == ids['client-c']
-                for entry in events(controller, ['constituent_transmission_refused'])
-            )
-            and status('client-c').get('mcvideo_reject_cause') == 255
-            and transmitting('client-d'),
+            'MV-TM-03 a request of another member of south with queueing meanwhile waits, its queue position given to '
+            'it alone',
+            lambda: (
+                any(
+                    entry.get('user_id') == ids['client-c'] and entry.get('waiting') == 1
+                    for entry in events(controller, ['constituent_transmission_request_waiting'])
+                )
+                and status('client-c').get('mcvideo_queue_position') == 1
+                and status('client-d').get('mcvideo_queue_position') is None
+                and transmitting('client-d')
+            ),
             20,
         )
         command('client-d', 'mcvideo-end')
         wait(
+            'MV-TM-03 dave ends and the waiting request of carol is granted',
+            lambda: (
+                not transmitting('client-d')
+                and transmitting('client-c')
+                and link(merge_tgi).get('talker') == ids['client-c']
+                and any(
+                    entry.get('user_id') == ids['client-c']
+                    for entry in events(controller, ['constituent_transmission_request_resumed'])
+                )
+            ),
+            30,
+        )
+        command('client-c', 'mcvideo-end')
+        wait(
             'MV-TM-03 ended',
-            lambda: not transmitting('client-d') and not call_on(controller, merge_tgi).get('floor_owner'),
+            lambda: not transmitting('client-c') and not call_on(controller, merge_tgi).get('floor_owner'),
             30,
         )
 

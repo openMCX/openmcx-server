@@ -292,9 +292,9 @@ SipResponse McServer::non_controlling_invite(const SipMessage &message, const st
   // client permitted to send media keeping its permission.
   const auto owner = merged ? session->arbitrator->owner() : std::nullopt;
   // TS 24.380 clause 6.5.2.3.3 step 2 (NOTE: "The active floor request queue was built up when the non-controlling
-  // MCPTT function was acting as a floor control server"): kept for the finalisation of the switch (move_floor_queue).
-  session->nc_queue = merged && svc_.service == Service::mcptt ? session->arbitrator->queued_requests()
-                                                               : std::vector<QueuedFloorRequest>{};
+  // MCPTT function was acting as a floor control server"; TS 24.581 clause 6.5.2.3.3 step 2, the active transmission
+  // request queue): kept for the finalisation of the switch (move_floor_queue).
+  session->nc_queue = merged ? session->arbitrator->queued_requests() : std::vector<QueuedFloorRequest>{};
   session->nc_acked = session->nc_floor_heard = false;
   session->arbitrator = make_media_control(session->members, floor_options());
   session->non_controlling = make_non_controlling();
@@ -772,6 +772,8 @@ void McServer::link_confirmed(const std::shared_ptr<Leg> &leg, const std::shared
 // controlling function discards floor control messages in 'G: Initialising' (clause 6.3.4.1), which it enters for
 // a new temporary group session until every constituent group answered (clause 6.3.4.8): the requests go once it
 // has given the floor state over the link too (Floor Idle, Floor Taken or an answer to the current speaker's request).
+// MCVideo does the same with its active transmission request queue (TS 24.581 clause 6.5.2.3.3 steps 2 and 3; the
+// controlling MCVideo function discards transmission control messages in 'G: Initialising' as well, LIMITATIONS).
 void McServer::move_floor_queue(Session &session) {
   if (session.nc_queue.empty() || !session.nc_acked || !session.nc_floor_heard || !session.non_controlling) return;
   std::vector<std::pair<std::string, FloorPacket>> requests;
@@ -785,15 +787,23 @@ void McServer::move_floor_queue(Session &session) {
       moved.push_back(leg->user);
       break;
     }
-  auto &relay = static_cast<NonControllingFloor &>(*session.non_controlling);
-  auto output = relay.move_queue(requests);
+  const auto sent = non_controlling_move_queue(session, requests);
   event("non_controlling_queue_moved", {{"group_id", session.group},
                                         {"temporary_group_id", session.nc_temporary},
                                         {"users", moved},
-                                        {"floor_requests", output.upstream.size()},
-                                        {"passive_queue", relay.passive_queue()},
+                                        {"floor_requests", sent},
+                                        {"passive_queue", session.non_controlling->passive_queue()},
                                         {"session_uri", session.uri}});
+}
+
+//------------------------------------------------------------------------------
+// TS 24.380 clause 6.5.2.3.3 steps 2 and 3: the floor control server interface sends the queued requests on.
+std::size_t McServer::non_controlling_move_queue(Session &session,
+                                                 const std::vector<std::pair<std::string, FloorPacket>> &requests) {
+  auto output = static_cast<NonControllingFloor &>(*session.non_controlling).move_queue(requests);
+  const auto sent = output.upstream.size();
   non_controlling_output(session, std::move(output));
+  return sent;
 }
 
 //------------------------------------------------------------------------------

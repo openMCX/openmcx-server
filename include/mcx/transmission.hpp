@@ -212,6 +212,14 @@ public:
   // TS 24.581 clauses 6.5.5.3 and 6.5.5.4 with 6.5.4.2 to 6.5.4.5: a transmission control message from a client.
   Output from_client(const std::string &client, const Packet &packet);
 
+  // TS 24.581 clause 6.5.2.3.3 steps 2 and 3: the active transmission request queue the function built up while it
+  // acted as the transmission control server, first to be granted first: for each client's queued request (the
+  // Transmission Request it sent, or one with only the Transmission Priority it was queued with) a Transmission
+  // Request to the controlling MCVideo function as clause 6.5.4.2 step 1 has it, and the request in the passive
+  // transmission request queue. A client without a transmission participant interface, or holding the permission to
+  // send media, is skipped.
+  Output move_queue(const std::vector<std::pair<std::string, Packet>> &requests);
+
   // TS 24.581 clauses 6.5.4.6 to 6.5.4.11 with 6.5.5.3, 6.5.5.4 and 6.5.5.5.2: a transmission control message from
   // the controlling MCVideo function.
   Output from_controlling(const Packet &packet);

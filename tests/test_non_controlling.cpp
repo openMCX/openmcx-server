@@ -531,6 +531,49 @@ void test_transmission_relay() {
 
 } // namespace
 
+//------------------------------------------------------------------------------
+// TS 24.581 clause 6.5.2.3.3 steps 2 and 3: the active transmission request queue of the joined call (the shared
+// arbitration's, in grant order) goes to the controlling MCVideo function as Transmission Requests, and into the
+// passive transmission request queue.
+void test_transmission_move_queue() {
+  using namespace mcx::transmission;
+  FloorArbitratorOptions options;
+  options.queue_enabled = true;
+  FloorArbitrator arbitrator({carol, dave, "sip:erin@mcx.test"}, options);
+  arbitrator.request(carol, 0, 1, true);
+  arbitrator.request(dave, 0, 2, true);
+  arbitrator.request("sip:erin@mcx.test", 0, 7, true);
+  check(arbitrator.queued_requests().size() == 2 && arbitrator.queued_requests()[0].participant == "sip:erin@mcx.test",
+        "active transmission request queue in grant order");
+
+  NonControllingTransmission relay(video_reference);
+  relay.add(carol, true, "unknown", false, true);
+  relay.add(dave, true);
+  relay.add("sip:erin@mcx.test", true, "dispatcher", true);
+  const auto dave_ref = *relay.reference(dave), erin_ref = *relay.reference("sip:erin@mcx.test");
+  const Packet dave_request{Type::Request, false, 0, {priority_field(2), track_info_field({1, "unknown", {9}})}};
+  auto out = relay.move_queue({{"sip:erin@mcx.test", {Type::Request, true, 5, {priority_field(7)}}},
+                               {dave, dave_request},
+                               {carol, {Type::Request, false, 0, {priority_field(1)}}},
+                               {"sip:frank@mcx.test", {Type::Request, false, 0, {}}}});
+  check(out.upstream.size() == 2 && out.downstream.empty(),
+        "one Transmission Request per queued client, none for the transmitter or an unknown client");
+  check(out.upstream[0].type == Type::Request && !out.upstream[0].ack_required &&
+            read_track_info(*field(out.upstream[0], Field::TrackInfo)) == TrackInfo{1, "dispatcher", {erin_ref}} &&
+            read_priority(*field(out.upstream[0], Field::Priority)) == 7 && !field(out.upstream[0], Field::UserId),
+        "first queued request: Track Info added (step 2a iii), no User ID under privacy");
+  check(read_track_info(*field(out.upstream[1], Field::TrackInfo)).references ==
+                std::vector<std::uint32_t>{9, dave_ref} &&
+            read_user_id(*field(out.upstream[1], Field::UserId)) == dave,
+        "second queued request: identifier at the end of its Track Info (step 2a ii), the User ID");
+  check(relay.passive_queue() == std::vector<std::string>{"sip:erin@mcx.test", dave}, "passive queue in order");
+  // Clause 6.5.4.7 step 4: a Transmission Rejected for a moved request takes it out of the passive queue.
+  relay.from_controlling(
+      {Type::Rejected, false, 0, {reject_cause_field(1), track_info_field({1, "unknown", {dave_ref}})}});
+  check(relay.passive_queue() == std::vector<std::string>{"sip:erin@mcx.test"}, "rejected request leaves the queue");
+  check(relay.move_queue({}).upstream.empty(), "no active queue, nothing sent");
+}
+
 int main() {
   test_track_info();
   test_floor_request_body();
@@ -540,6 +583,7 @@ int main() {
   test_transmission_request_body();
   test_transmission_ack();
   test_transmission_relay();
+  test_transmission_move_queue();
   if (failures) return 1;
   std::puts("non-controlling function tests passed");
   return 0;

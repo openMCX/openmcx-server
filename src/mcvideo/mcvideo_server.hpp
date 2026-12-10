@@ -36,6 +36,9 @@ class McvideoServer final : public McServer {
 
   void transmission_packet(Leg &leg, const Datagram &datagram);
 
+  // TS 24.581 clauses 6.3.4.4.6 and 6.3.4.4.8: a Transmission Request (priority already capped) at the arbitration.
+  void transmission_request(Leg &leg, const std::shared_ptr<Session> &session, std::uint8_t priority);
+
   void remote_transmission(Leg &leg, const mcx::transmission::Packet &packet);
 
   // ---- Non-controlling MCVideo function of an MCVideo group (non_controlling.cpp): TS 24.581 clause 6.5 ----
@@ -48,6 +51,13 @@ class McvideoServer final : public McServer {
   // At the controlling function: a transmission control message on the leg to a non-controlling function names the
   // client behind it; false when it was answered or dropped here.
   bool link_transmission(Leg &leg, const mcx::transmission::Packet &packet);
+  // link_transmission(): the requests of other clients behind the non-controlling function of a constituent group
+  // while the arbitration holds that of one (Leg::link_waiting); after a release on the leg, no Transmission Idle to it
+  // while one waits (link_release), and the next of them once the arbitration holds none (link_next_waiting).
+  bool link_message_waits(Leg &leg, const Session &session, const mcx::transmission::Packet &packet,
+                          const TrackInfo &track, const std::string &user);
+  void link_release(Leg &leg, std::vector<FloorNotice> &released);
+  void link_next_waiting(Leg &leg, const std::shared_ptr<Session> &session);
 
   // ---- Video relay (video_media.cpp): TS 24.581 clause 6.3 ----
   void video_packet(Leg &leg, const Datagram &datagram);
@@ -115,6 +125,8 @@ class McvideoServer final : public McServer {
   std::unique_ptr<NonControllingRelay> make_non_controlling() override;
   void non_controlling_state(Leg &leg, const Session &session) override;
   void non_controlling_unpermitted(Leg &leg) override;
+  std::size_t non_controlling_move_queue(Session &session,
+                                         const std::vector<std::pair<std::string, FloorPacket>> &requests) override;
 
   //------------------------------------------------------------------------------
   // TS 24.281 clause 12.2.3.2.5 step 2: a one-from-server video pull streams its recording.

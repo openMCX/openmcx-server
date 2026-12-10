@@ -168,7 +168,15 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   services check only their TLS clients' peers (they ask for no client certificate); the MCPTT-2 Diameter TLS of freeDiameter (GnuTLS) does not check CRLs. The Linux client's `tls.crl_file`, with
   every certificate of the chain needing a current CRL of its issuer there (the CA's own certificate included, which
   names no distribution point), is read for each HTTPS request and at each SIP TLS handshake; a SIP flow already up is
-  not closed when its peer is revoked later. The MSRP TLS (`msrps`) of the C++ programs checks no CRLs. The Android
+  not closed when its peer is revoked later. MSRP over TLS (`msrps`, `mcx::msrp::TlsConfig`) checks the peer's chain
+  the same way on both sides of the connection (and against an optional CRL file), but no C++ program offers or
+  accepts `TCP/TLS/MSRP` yet: the MCData server and the Linux client use `TCP/MSRP` only, so this checking is covered
+  by unit tests (`test_msrp_crl`) and by no lab. A refused handshake fails the MSRP connection like any other
+  connection failure (`mcdata_media_failed`, its reason naming the verification error, e.g. "certificate revoked"):
+  nothing is delivered, and the SIP session of the communication is not ended at once but by its media leg's
+  time-out (`mcdata.media.session_ms` or `idle_ms`). The fetch of a CRL not yet cached blocks the poll of the endpoint
+  (the MCData server's event loop) for at most the 5 s; a connection already up is not closed when its peer is revoked
+  later. The Android
   client checks the certificates that name a distribution point, with the same limits (`CrlRevocation`), but has no
   CRL file; its fetch goes directly to the distribution point (through the provisioned address map, never through the
   home HTTP proxy), and an answer with a transfer coding (chunked) is refused.
@@ -495,9 +503,8 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   session, also for a call started for it (clause 10.1.1.5.2.2, which names no timer), and starts again with its full
   duration when the call is split (clause 10.1.1.5.2.4). Not done: chat temporary group sessions through a
   non-controlling function (TS 24.379 clause 10.1.2.4.1.1A; the members of a chat temporary group join at its
-  controlling function as before); dual floor control (TS 24.380 clauses 6.3.6 and 6.5.4.2 step 3); the MCVideo
-  transmission request queue at the switch (TS 24.581 clause 6.5.2.3.3); protected floor control and media on the link
-  between the functions (the lab runs it clear). Not run in a lab: the controlling function's refusal of the
+  controlling function as before); dual floor control (TS 24.380 clauses 6.3.6 and 6.5.4.2 step 3); protected floor control
+  and media on the link between the functions (the lab runs it clear). Not run in a lab: the controlling function's refusal of the
   non-controlling function's INVITE
   (clause 10.1.1.5.5, "other final SIP responses": the call goes on with the group's own members).
 - **MCVideo temporary group sessions through a non-controlling function** (TS 24.281 clauses 9.2.1.4.1.2, 9.2.1.5.2
@@ -524,16 +531,26 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
     temporary group session to every client of its group in the call, sets the Reception Mode of the Media
     Transmission Notifications it sends them to automatic, and discards their Receive Media Request and Media
     Reception End Request; the controlling function sends every transmission to the non-controlling function.
-  - A Transmission Request of a second client of a constituent group, while the group's participant has a request
-    granted or queued for another client, is rejected by the controlling function with cause #255 (the clause gives
-    the group no more than what one participant has).
+  - The active transmission request queue of a joined call moves to the controlling function (TS 24.581 clause
+    6.5.2.3.3 steps 2 and 3) as the MCPTT floor request queue does, with the same deviations: once the controlling
+    function has given the transmission state over the link after the ACK (it discards transmission control messages
+    in 'G: Initialising'), and a request queued by an implicit transmission request goes with only its Transmission
+    Priority. At the controlling function, while the group's participant transmits or has a request queued for one
+    client, the Transmission Requests of the other clients behind the same function wait on the link in arrival order
+    (local policy, as for MCPTT: the clause gives the group no more than what one participant has): answered with
+    Transmission Queue Position Info (their place counted after the transmission request queue) when their Track Info
+    and the link negotiated queueing, else rejected with cause #1; their Transmission End Request is answered with
+    Transmission End Response and their Transmission Release unanswered (the non-controlling function acknowledged
+    it), both taking the waiting request away. A waiting request goes to the arbitration when a release over the link
+    leaves the group without a request, not when the arbitration ends that request on its own (it then waits for the
+    next message over the link). Fixed: such a request used to be rejected with cause #255.
   - TS 24.281 clause 9.2.1.5.2.3 has no refusal of a constituent group in an emergency call state (TS 24.379 clause
     10.1.1.5.2.3 step 2A, warning 166, is MCPTT only): the MCVideo call is joined.
 
-  Not done, besides the MCPTT list above where it applies (queue move, group call timer, protected link, emergency
-  temporary group sessions): remote transmission requests (TS 24.581 clauses 9.2.22 to 9.2.25) and the transmission
+  Not done, besides the MCPTT list above where it applies (group call timer, protected link, emergency temporary
+  group sessions): remote transmission requests (TS 24.581 clauses 9.2.22 to 9.2.25) and the transmission
   of audio through a non-controlling function; chat temporary group sessions (TS 24.281 clause 9.2.2); more than one
-  transmitter. Not run in a lab: the queue position messages through a non-controlling function (unit tested).
+  transmitter. Not run in a lab: the Queue Position Request through a non-controlling function (unit tested).
 - **Implicit floor request.** The MCPTT server accepts it in the answer to an initial INVITE that initiates a call (TS
   24.380 clause 14.3.5) and grants the floor with Floor Granted, or by `mc_granted` in the 200 (OK) (clause 14.3.4,
   `mcptt.implicit_grant_in_answer`, off by default). That grant is made as the 200 (OK) is sent, not when the session is

@@ -680,6 +680,28 @@ NonControllingTransmission::Output NonControllingTransmission::from_client(const
 }
 
 //------------------------------------------------------------------------------
+// TS 24.581 clause 6.5.2.3.3 steps 2 and 3 ("if an active transmission request queue exists, for each queued
+// transmission request in the active transmission request queue ... shall send a Transmission Request message to the
+// transmission control server", then "shall move the active transmission request queue to a passive transmission
+// request queue"): each request goes up as a client's Transmission Request does (clause 6.5.4.2 step 1: its fields,
+// the temporary identifier in a Track Info field, the User ID unless privacy was asked), without asking an
+// acknowledgement, and waits in the passive transmission request queue.
+NonControllingTransmission::Output
+NonControllingTransmission::move_queue(const std::vector<std::pair<std::string, Packet>> &requests) {
+  Output out;
+  for (const auto &[client, request] : requests) {
+    const auto found = participants_.find(client);
+    if (found == participants_.end() || found->second.state != State::NoPermission) continue;
+    auto packet = request;
+    packet.type = Type::Request;
+    out.upstream.push_back(upstream_copy(client, found->second, std::move(packet)));
+    if (std::find(passive_queue_.begin(), passive_queue_.end(), client) == passive_queue_.end())
+      passive_queue_.push_back(client);
+  }
+  return out;
+}
+
+//------------------------------------------------------------------------------
 // TS 24.581 clauses 6.5.4.6 to 6.5.4.11: a transmission control message from the controlling MCVideo function.
 NonControllingTransmission::Output NonControllingTransmission::from_controlling(const Packet &received) {
   Output out;

@@ -258,8 +258,8 @@ def scenario_verifiers(scenario, flags):
                     'sip:operations-temp-new@mcx.test',
                     '--merge',
                     'sip:operations-temp-merge@mcx.test',
-                    '--carol',
-                    'sip:client-c.mcvideo@mcx.test',
+                    '--reported',
+                    'sip:client-d.mcvideo@mcx.test',
                     '--south-members',
                     'sip:client-c.mcvideo@mcx.test,sip:client-d.mcvideo@mcx.test',
                 ]

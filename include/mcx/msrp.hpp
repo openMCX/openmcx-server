@@ -71,9 +71,15 @@ std::string random_ident();
 //------------------------------------------------------------------------------
 // RFC 4975 section 14: MSRP over TLS ("msrps"): certificates from a trusted CA on both sides. The connecting side
 // checks that the listener's certificate names expected_name; the listening side requires a certificate from the
-// connector.
+// connector. TS 33.310 clauses 6.3.1, 7.1 and 7.6 (mcx/crl.hpp): both sides check the revocation status of the
+// peer's chain, a certificate that names http CRL distribution points against the CRL retrieved from them; a listed
+// certificate, or no valid CRL to be had, fails the handshake (the failure callback). TS 33.180 clause 6.1.1 with
+// TS 33.310 clause 6.1.1: crl_file, when not empty, is a PEM file of CRLs that every certificate of the peer's chain
+// is checked against (read again at each handshake; a current CRL of the issuer there spares the fetch); a file that
+// cannot be used throws at listen() or connect().
 struct TlsConfig {
   std::string ca_file, cert_file, key_file, expected_name;
+  std::string crl_file;
 };
 
 //------------------------------------------------------------------------------

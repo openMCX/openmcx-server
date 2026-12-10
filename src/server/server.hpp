@@ -323,8 +323,9 @@ protected:
 
     // At the controlling function: the Floor Requests of other clients behind the same non-controlling function, made
     // while the constituent group's floor participant holds the floor or a queued request for another client (local
-    // policy, src/mcptt/floor_control.cpp); each is passed to the arbitration in turn once that one ends. Kept in
-    // arrival order. link_notice_track: the Track Info a notice to one of them carries (send_floor_notice).
+    // policy, src/mcptt/floor_control.cpp; MCVideo's Transmission Requests, src/mcvideo/non_controlling.cpp); each is
+    // passed to the arbitration in turn once that one ends. Kept in arrival order. link_notice_track: the Track Info
+    // a notice to one of them carries (send_floor_notice).
     struct LinkWaiting {
       TrackInfo track;
       std::string user;
@@ -334,7 +335,8 @@ protected:
     std::vector<LinkWaiting> link_waiting;
     std::optional<TrackInfo> link_notice_track;
     // TS 24.380 clause 6.5.2.3.3 step 2a i: the client's last Floor Request, whose fields go to the controlling
-    // function if the request is queued when the call is joined to a temporary group session.
+    // function if the request is queued when the call is joined to a temporary group session. MCVideo (TS 24.581
+    // clause 6.5.2.3.3 step 2a i): the fields of its last Transmission Request, under the type Floor Request.
     std::optional<FloorPacket> floor_request;
     // This server answered the user's INVITE with a 2xx and waits for its ACK: the user, which offered, is ready to
     // receive media (RFC 3264 section 5.1), and this server, having sent its answer, may send it media at once
@@ -2571,6 +2573,13 @@ protected:
   // TS 24.380 clause 6.5.5.3.9 (TS 24.581 clause 6.5.5.3.9): RTP media of a client without the permission at the
   // non-controlling function: a Floor Revoke (Transmission Revoked) with cause #3, once until its release.
   virtual void non_controlling_unpermitted(Leg &leg);
+
+  //------------------------------------------------------------------------------
+  // TS 24.380 clause 6.5.2.3.3 steps 2 and 3 (TS 24.581 clause 6.5.2.3.3 steps 2 and 3): the queued requests of the
+  // joined call, each with the fields of the client's own request (move_floor_queue), go to the controlling function
+  // through the media plane control server interface and wait in its passive queue. Returns the number sent.
+  virtual std::size_t non_controlling_move_queue(Session &session,
+                                                 const std::vector<std::pair<std::string, FloorPacket>> &requests);
 
   //------------------------------------------------------------------------------
   // TS 24.281 clause 12.2.3.2.5 step 2: the service's supervision of one call in the tick (MCVideo: the stream of

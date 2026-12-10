@@ -243,28 +243,22 @@ void McvideoServer::transmission_packet(Leg &leg, const Datagram &datagram) {
     std::uint8_t priority = 0;
     if (const auto *field = find(packet, Field::Priority))
       priority = leg.local.floor_priority ? std::min(read_priority(*field), *leg.local.floor_priority) : 0;
-    // TS 24.581 clause 4.1.1.2: a request of a user in the emergency (or imminent peril)
-    // state of the call pre-empts a normal transmission, as for floor control.
-    const auto &current_priority = call_priority(*session);
-    const bool emergency_request = current_priority.emergency_users.contains(leg.user);
-    const bool imminent_request = !current_priority.emergency && current_priority.imminent_users.contains(leg.user);
-    const std::uint8_t preemptive = emergency_request ? 3 : imminent_request ? 2 : 0;
-    // TS 24.581 clause 6.3.4.4.8: Transmission Granted again, with the transmission time still left.
-    if (arbitrator.owner() == leg.user)
-      send_notice(leg, {FloorNoticeKind::Granted, leg.user, leg.user, 0, leg.granted_priority, 254,
-                        arbitrator.talk_time_remaining(monotonic_ms())});
-    else
-      notices(*session, arbitrator.request(leg.user, monotonic_ms(), priority,
-                                           leg.local.queueing && leg.remote->queueing, preemptive));
-    event("transmission_requested",
-          {{"user_id", leg.user}, {"owner", arbitrator.owner().value_or("")}, {"preemptive", preemptive}});
+    // TS 24.581 clause 6.5.2.3.3 step 2a i: the request's fields, should it be queued when the call is joined to a
+    // temporary group session (move_floor_queue).
+    if (!leg.function_link) leg.floor_request = FloorPacket{FloorType::Request, false, 0, packet.fields};
+    transmission_request(leg, session, priority);
+    if (leg.function_link) link_next_waiting(leg, session);
     break;
   }
-  case Type::Release:
+  case Type::Release: {
     leg.released_floor = arbitrator.owner() == leg.user;
-    notices(*session, arbitrator.release(leg.user, monotonic_ms()));
+    auto released = arbitrator.release(leg.user, monotonic_ms());
+    if (leg.function_link) link_release(leg, released);
+    notices(*session, released);
     event("transmission_released", {{"user_id", leg.user}});
+    if (leg.function_link) link_next_waiting(leg, session);
     break;
+  }
   case Type::EndRequest: {
     // TS 24.581 clauses 9.2.20 and 9.2.21: the transmitter ends its transmission (clause 6.3.4.4.6), or a queued
     // participant withdraws its request (clause 6.2.4.9.4), which leaves the queue (clause 6.3.5.4.5 step 3).
@@ -280,7 +274,9 @@ void McvideoServer::transmission_packet(Leg &leg, const Datagram &datagram) {
     const bool sent_without_permission = leg.sends_without_permission;
     leg.sends_without_permission = false;
     leg.released_floor = arbitrator.owner() == leg.user;
-    notices(*session, arbitrator.release(leg.user, monotonic_ms()));
+    auto released = arbitrator.release(leg.user, monotonic_ms());
+    if (leg.function_link) link_release(leg, released);
+    notices(*session, released);
     if (sent_without_permission) {
       if (const auto owner = arbitrator.owner())
         transmission_notification(leg, *owner); // TS 24.581 clause 6.3.5.7.4 step 3
@@ -288,6 +284,7 @@ void McvideoServer::transmission_packet(Leg &leg, const Datagram &datagram) {
         send_notice(leg, {FloorNoticeKind::Idle, leg.user, "", 0}); // step 2: Transmission Idle
     }
     event("transmission_ended", {{"user_id", leg.user}});
+    if (leg.function_link) link_next_waiting(leg, session);
     break;
   }
   case Type::ReceiveMediaRequest: {
@@ -321,6 +318,27 @@ void McvideoServer::transmission_packet(Leg &leg, const Datagram &datagram) {
     event("transmission_control_ignored", {{"user_id", leg.user}, {"type", static_cast<int>(packet.type)}});
     break;
   }
+}
+
+//------------------------------------------------------------------------------
+// TS 24.581 clauses 6.3.4.4.6 and 6.3.5.4.4: a Transmission Request with its effective priority: a request of a user
+// in the emergency (or imminent peril) state of the call pre-empts a normal transmission, as for floor control
+// (clause 4.1.1.2); the transmitter's own request is answered with Transmission Granted again, with the transmission
+// time still left (clause 6.3.4.4.8).
+void McvideoServer::transmission_request(Leg &leg, const std::shared_ptr<Session> &session, std::uint8_t priority) {
+  auto &arbitrator = *session->arbitrator;
+  const auto &current_priority = call_priority(*session);
+  const bool emergency_request = current_priority.emergency_users.contains(leg.user);
+  const bool imminent_request = !current_priority.emergency && current_priority.imminent_users.contains(leg.user);
+  const std::uint8_t preemptive = emergency_request ? 3 : imminent_request ? 2 : 0;
+  if (arbitrator.owner() == leg.user)
+    send_notice(leg, {FloorNoticeKind::Granted, leg.user, leg.user, 0, leg.granted_priority, 254,
+                      arbitrator.talk_time_remaining(monotonic_ms())});
+  else
+    notices(*session, arbitrator.request(leg.user, monotonic_ms(), priority,
+                                         leg.local.queueing && leg.remote->queueing, preemptive));
+  event("transmission_requested",
+        {{"user_id", leg.user}, {"owner", arbitrator.owner().value_or("")}, {"preemptive", preemptive}});
 }
 
 //------------------------------------------------------------------------------

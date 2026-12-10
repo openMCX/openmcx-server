@@ -13,22 +13,25 @@ The checks:
     g.3gpp.mcvideo-transmission-request, the Accept-Contact header fields of g.3gpp.mcvideo and the MCVideo ICSI, and
     an SDP offer with transmission control;
   - its 200 (OK) carries <mcvideo-called-party-id> south and <transmission-state> (clause 6.3.4.2.2.2 step 9):
-    "transmit-idle" for the new call, "transmit-taken" for the call joined while carol transmits (clause 9.2.1.5.2.3);
+    "transmit-idle" for the new call, "transmit-taken" for the call joined while dave transmits (clause 9.2.1.5.2.3);
     the element is not in the schema of TS 24.281 annex F.1 and its values are not defined: it is carried in <anyExt>
     with these project values;
   - after the transmit-taken answer, a SIP INFO request in that dialog with Info-Package
     g.3gpp.mcvideo-transmission-request and an application/vnd.3gpp.mcvideo-transmission-request+xml body (TS 24.281
-    annex F.5) naming carol, with a transmission participant reference, answered 200 (OK) (clause 6.3.4.1.3);
+    annex F.5) naming dave, with a transmission participant reference, answered 200 (OK) (clause 6.3.4.1.3);
   - no INVITE of the temporary group sessions goes from mcvideo-server's controlling function to a member of south;
     the members of south are invited for the new call by mcvideo-south with <mcvideo-calling-group-id> the temporary
     group and <associated-group-id> south (mcvideo-server relays them as their participating function);
   - on the transmission control channel of each link, the Transmission Requests from mcvideo-south carry a User ID
-    and a Track Info field, and the Transmission Granted, Rejected and Revoked answering them carry the Track Info
-    back (TS 24.581 clauses 6.5.4.2, 6.5.4.6, 6.5.4.7 and 6.5.4.10, 9.2.3.13); the Transmission Idle and Media
-    Transmission Notification to every client carry none (clauses 6.5.4.8 and 6.5.4.9).
+    and a Track Info field, and the Transmission Granted, Rejected, Revoked and Queue Position Info answering them
+    carry the Track Info back (TS 24.581 clauses 6.5.4.2, 6.5.4.6, 6.5.4.7, 6.5.4.10 and 6.5.4.11, 9.2.3.13); the
+    Transmission Idle and Media Transmission Notification to every client carry none (clauses 6.5.4.8 and 6.5.4.9);
+  - in the joined call, after the SIP INFO request, a Transmission Request of carol (queued at mcvideo-south before
+    the join) goes to the controlling function with a Track Info field naming another client than the reported one
+    (TS 24.581 clause 6.5.2.3.3 step 2), and is answered with Queue Position Info carrying that Track Info.
 
 Usage: verify_mcvideo_temporary_group_merge.py capture.pcap --service sip:mcvideo@DOMAIN --south GROUP --new TGI
-       --merge TGI --carol ID --south-members ID,ID --output result.json
+       --merge TGI --reported ID --south-members ID,ID --output result.json
 
 Specifications: TS 24.281 V19.6.0 (Rel-19), TS 24.581 V19.2.0 (Rel-19).
 """
@@ -48,11 +51,12 @@ from verify_implicit_floor import floor_endpoint  # noqa: E402
 from verify_private_call import header, timed_messages  # noqa: E402
 
 # TS 24.581 tables 9.2.2.1-1 to 9.2.2.1-3: (message name, subtype).
-REQUEST, GRANTED, REJECTED, REVOKED, NOTIFICATION, IDLE = (
+REQUEST, GRANTED, REJECTED, REVOKED, QUEUE_INFO, NOTIFICATION, IDLE = (
     (b'MCV0', 0),
     (b'MCV1', 0),
     (b'MCV1', 1),
     (b'MCV1', 4),
+    (b'MCV1', 5),
     (b'MCV1', 6),
     (b'MCV1', 15),
 )
@@ -116,6 +120,18 @@ def transmission_packets(path):
 
 
 # ------------------------------------------------------------------------------
+def track_reference(value):
+    """The last <Transmission Participant Reference> of a Track Info field value (TS 24.581 clause 9.2.3.13), or
+    None."""
+    if len(value) < 4:
+        return None
+    # <Queueing Capability>, <Participant Type Length>, the padded <Participant Type>, then the 32-bit references.
+    at = 2 + value[1] + (-value[1]) % 4
+    references = [struct.unpack_from('!I', value, offset)[0] for offset in range(at, len(value) - 3, 4)]
+    return references[-1] if references else None
+
+
+# ------------------------------------------------------------------------------
 def control_ssrc(message):
     """The mc_transmission_ssrc of the message's SDP (TS 24.581 clause 14.2.1), or None."""
     match = re.search(r'mc_transmission_ssrc=(\d+)', message['body'])
@@ -147,7 +163,9 @@ def main():
     parser.add_argument('--south', required=True, help='the constituent group controlled by mcvideo-south')
     parser.add_argument('--new', required=True, help='the temporary group of the new call (TM-02)')
     parser.add_argument('--merge', required=True, help='the temporary group of the joined call (TM-03)')
-    parser.add_argument('--carol', required=True, help='the MCPTT ID of the member of south talking in TM-03')
+    parser.add_argument(
+        '--reported', required=True, help='the MCVideo ID of the member of south transmitting when TM-03 joins its call'
+    )
     parser.add_argument('--south-members', required=True, type=lambda text: text.split(','), help='their MCPTT IDs')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
@@ -218,9 +236,7 @@ def main():
     # The SIP INFO request with the current speaker of the joined call.
     merge = links.get(args.merge)
     infos = [
-        m
-        for m in messages
-        if merge and m['request'] and m['method'] == 'INFO' and m['call_id'] == merge[0]['call_id']
+        m for m in messages if merge and m['request'] and m['method'] == 'INFO' and m['call_id'] == merge[0]['call_id']
     ]
     info = infos[0] if infos else None
     body = info['body'] if info else ''
@@ -232,11 +248,11 @@ def main():
     )
     check(
         'its application/vnd.3gpp.mcvideo-transmission-request+xml body is a <transmission-request> of '
-        'urn:3gpp:ns:transmissionRequest:1.0 naming carol, an SSRC and a transmission participant reference (annex '
+        'urn:3gpp:ns:transmissionRequest:1.0 naming dave, an SSRC and a transmission participant reference (annex '
         'F.5); its MCVideo information names the temporary group and south',
         REQUEST_MIME in body
         and 'urn:3gpp:ns:transmissionRequest:1.0' in body
-        and element(body, 'user-id') == args.carol
+        and element(body, 'user-id') == args.reported
         and element(body, 'ssrc').isdigit()
         and element(body, 'transmission-participant-reference') != ''
         and info['info'].get('mcvideo-request-uri') == args.merge
@@ -305,12 +321,45 @@ def main():
         'Transmission Requests from mcvideo-south carry the User ID and a Track Info field (TS 24.581 clause 6.5.4.2)',
         requests and all(USER_ID in p[4] and TRACK_INFO in p[4] for p in requests),
     )
-    answers = [p for p in downstream if p[3] in (GRANTED, REJECTED, REVOKED)]
+    answers = [p for p in downstream if p[3] in (GRANTED, REJECTED, REVOKED, QUEUE_INFO)]
     check(
-        'the Transmission Granted, Rejected and Revoked to mcvideo-south carry the Track Info back (clauses 6.5.4.6, '
-        '6.5.4.7 and 6.5.4.10)',
-        all(any(p[3] == kind for p in answers) for kind in (GRANTED, REJECTED, REVOKED))
+        'the Transmission Granted, Rejected, Revoked and Queue Position Info to mcvideo-south carry the Track Info '
+        'back (clauses 6.5.4.6, 6.5.4.7, 6.5.4.10 and 6.5.4.11)',
+        all(any(p[3] == kind for p in answers) for kind in (GRANTED, REJECTED, REVOKED, QUEUE_INFO))
         and all(TRACK_INFO in p[4] for p in answers),
+    )
+    # TS 24.581 clause 6.5.2.3.3 step 2: the request queued in the joined call, after the reported transmitter's SIP
+    # INFO request, names another client (its own temporary identifier) and is answered with Queue Position Info for
+    # that client (the controlling function's initiator transmits).
+    reported = re.search(r'<(?:[\w.-]+:)?transmission-participant-reference\b[^>]*>\s*(\d+)', body)
+    merge_up = set()
+    if merge and merge[1] and floor_endpoint(merge[1]) and floor_endpoint(merge[0]):
+        merge_up = {(floor_endpoint(merge[1]), floor_endpoint(merge[0]), control_ssrc(merge[0]))}
+    moved = [
+        p
+        for p in upstream
+        if p[3] == REQUEST
+        and (p[1], p[2], p[5]) in merge_up
+        and info is not None
+        and p[0] > info['time']
+        and TRACK_INFO in p[4]
+        and (not reported or track_reference(p[4][TRACK_INFO]) != int(reported.group(1)))
+    ]
+    first = moved[0] if moved else None
+    observations['moved_request'] = (
+        {'time': first[0], 'user_id': first[4].get(USER_ID, b'').decode(errors='replace')} if first else None
+    )
+    check(
+        'in the joined call a Transmission Request of another client than the reported one goes to the controlling '
+        'function after the SIP INFO request (the queued request moved, TS 24.581 clause 6.5.2.3.3 step 2)',
+        first is not None,
+    )
+    check(
+        'it is answered with Queue Position Info carrying its Track Info (clause 6.5.4.11)',
+        first is not None
+        and any(
+            p[3] == QUEUE_INFO and p[0] > first[0] and p[4].get(TRACK_INFO) == first[4][TRACK_INFO] for p in downstream
+        ),
     )
     broadcast = [p for p in downstream if p[3] in (NOTIFICATION, IDLE)]
     check(
