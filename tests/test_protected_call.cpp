@@ -234,6 +234,60 @@ void next_group_key_waits() {
 }
 
 //------------------------------------------------------------------------------
+// TS 33.180 clauses 5.7.1 and 7.4.2: during a re-key the receiver opens a packet under the GMK its MKI names, any
+// held GMK of the selected one's MC group IDs: the sender's packets under the old GMK after the receiver took the new
+// one, and under a new GMK still ahead of its Activation time at the receiver (annex E.6.4 bounds transmission only).
+// A packet under a held GMK of another group, or under a GMK not held, is refused.
+void receive_by_mki() {
+  mcx::ProtectedCall tx, rx;
+  auto current = key();
+  tx.set_group(current);
+  rx.set_group(current);
+  auto next = current;
+  next.csb_id = 2;
+  next.key[0] ^= 1;
+  next.random[0] ^= 1;
+  rx.set_group(next);
+  auto packet = rtp();
+  check(rx.unprotect_media(tx.protect_media(packet, "sip:alice@example.org"), "sip:alice@example.org") == packet,
+        "the old GMK's packet opened after the receiver took the new one");
+  tx.set_group(next);
+  packet[3] = 2;
+  check(rx.unprotect_media(tx.protect_media(packet, "sip:alice@example.org"), "sip:alice@example.org") == packet,
+        "the new GMK's packet opened");
+
+  mcx::ProtectedCall early_tx, early_rx;
+  early_tx.set_group(current);
+  early_rx.set_group(current);
+  auto waiting = next;
+  waiting.properties->activation_unix_seconds = std::uint64_t(std::time(nullptr)) + 300;
+  early_rx.set_group(waiting);
+  early_tx.set_group(next);
+  packet[3] = 3;
+  check(early_rx.unprotect_media(early_tx.protect_media(packet, "sip:alice@example.org"), "sip:alice@example.org") ==
+            packet,
+        "a packet under a GMK held ahead of its Activation time opened");
+
+  mcx::ProtectedCall other_tx, other_rx;
+  auto other = current;
+  other.csb_id = 77;
+  other.key[1] ^= 1;
+  other.properties->groups = {"sip:other@example.org"};
+  other_tx.set_group(other);
+  other_rx.set_group(other);
+  other_rx.set_group(current);
+  packet[3] = 4;
+  rejects([&] {
+    other_rx.unprotect_media(other_tx.protect_media(packet, "sip:alice@example.org"), "sip:alice@example.org");
+  });
+  mcx::ProtectedCall unknown_rx;
+  unknown_rx.set_group(current);
+  packet[3] = 5;
+  rejects(
+      [&] { unknown_rx.unprotect_media(tx.protect_media(packet, "sip:alice@example.org"), "sip:alice@example.org"); });
+}
+
+//------------------------------------------------------------------------------
 // TS 33.180 annexes E.6.9 and E.6.10: a repeated GMK with its Status now revoked, or a repeated CSK with
 // an earlier Expiry time, takes effect.
 void duplicate_metadata() {
@@ -594,6 +648,7 @@ int main() {
                     {"expiry_zero_never_expires", expiry_zero_never_expires},
                     {"inactive_keys", inactive_keys},
                     {"next_group_key_waits", next_group_key_waits},
+                    {"receive_by_mki", receive_by_mki},
                     {"duplicate_metadata", duplicate_metadata},
                     {"bounded_media_lifecycle", bounded_media_lifecycle},
                     {"unauthenticated_context_does_not_evict", unauthenticated_context_does_not_evict},
