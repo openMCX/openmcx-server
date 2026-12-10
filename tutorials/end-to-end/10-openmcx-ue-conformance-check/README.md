@@ -169,7 +169,7 @@ ISIM, so the app never sees the card's key. IMS AKA needs:
 
 - **a card** with an ISIM (private user identity `<IMSI>@<domain>`, public user identity, home domain) and an access
   rule (ARA-M) that gives the app carrier privileges. This tutorial used a sysmocom sysmoISIM-SJA5 card, written with
-  pySim through a USB PC/SC card reader;
+  pySim through a USB serial card reader;
 - **the card's subscription** in the SIP core: `tools/load-card-keys.py --card <ICCID> --default-impu <the MC user's
   identity>` loads it from a key file readable by its owner only. The card's own public user identity is barred; the
   registration binds the MC user's identity (TS 23.228 clauses 4.3.3.3, 4.3.3.4);
@@ -177,13 +177,46 @@ ISIM, so the app never sees the card's key. IMS AKA needs:
 - **the P-CSCF on the computer's network** (ESP cannot pass a container network's NAT). It deletes every IPsec security
   association of that network at start-up: do not run it on a computer with its own IPsec VPN.
 
+### Giving the app carrier privileges
+
+Android lets an app use the card's ISIM only if an access rule in the card's ARA-M names the certificate that signed
+the app. The rule holds that certificate's SHA-1 (or SHA-256) fingerprint, so **an app signed with a different key gets
+no carrier privileges**. This includes a debug build from another computer, or after `~/.android/debug.keystore` was
+made again. Settings → Network and SIM then shows carrier privileges no, and the app falls back to SIP digest.
+
+1. Read the fingerprint of the key that signs the installed app (here the debug key):
+
+   ```bash
+   keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep SHA1
+   ```
+
+2. Take the card out of the phone, put it in the reader and open [pySim](https://osmocom.org/projects/pysim)'s shell:
+   `./pySim-shell.py -p 0` for a PC/SC reader, `./pySim-shell.py -d /dev/ttyUSB0` for a serial reader.
+3. In the shell, enter the card's ADM1 from its key file (the card allows only a few wrong tries before it blocks the
+   ADM1), look at the rules, and store one for the fingerprint, written in hex without colons:
+
+   ```text
+   verify_adm <ADM1>
+   select ADF.ARA-M
+   aram_get_all
+   aram_delete_all
+   aram_store_ref_ar_do --aid ffffffffffff --device-app-id <SHA-1 fingerprint> --android-permissions 0000000000000001
+   aram_get_all
+   ```
+
+   `aram_store_ref_ar_do` adds a rule and keeps the others. `aram_delete_all` deletes every rule, so leave it out to
+   keep the earlier keys working too. `--aid ffffffffffff` (an option and its value) applies the rule to every app ID
+   on the card. The last `aram_get_all` should show the fingerprint with permissions `0000000000000001`.
+4. Put the card back in the phone and restart the app (it reads the card when it starts). Settings → Network and SIM
+   should show carrier privileges yes, ISIM present and card used slot 1, ISIM.
+
 Without such a card the app registers with SIP digest over TLS on Wi-Fi, and does not register at all on mobile data.
 Settings → Network and SIM shows which method the app chose and why:
 
 <table align="center"><tr>
 <td align="center" valign="bottom"><img src="images/android-network-sim.png" width="300" alt="The OpenMCS MC Client (Android), Settings: Calls, Provisioning, server address, and Network and SIM on Wi-Fi 5: carrier privileges yes, ISIM present, card used slot 1 ISIM, registration IMS AKA with the card, reason card and network ready, last authentication card resynchronised, protection IPsec ESP AES-128-GCM, and the functional alias Duty officer, not active"><br><b>Figure 3: The Android client: Network and SIM (in red), IMS AKA with the card.</b></td>
 <td width="40"></td>
-<td align="center" valign="bottom"><img src="images/sim-card-reader.jpg" width="320" alt="A sysmocom sysmoISIM-SJA5-S17 card, full size with the SIM to break out, and the blue USB PC/SC card reader used to write it"><br><b>Figure 4: The sysmoISIM-SJA5 card and the USB card reader.</b></td>
+<td align="center" valign="bottom"><img src="images/sim-card-reader.jpg" width="320" alt="A sysmocom sysmoISIM-SJA5-S17 card, full size with the SIM to break out, and the blue USB serial card reader used to write it"><br><b>Figure 4: The sysmoISIM-SJA5 card and the USB card reader.</b></td>
 </tr></table>
 
 [The Android capture](captures/android-ue-decrypted.pcapng) ([as on the wire](captures/android-ue.pcap), [ESP keys](captures/android-ue.esp_sa)) was recorded with such a phone (Android 16, a sysmoISIM-SJA5 card) on the system
