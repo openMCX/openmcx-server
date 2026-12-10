@@ -105,8 +105,9 @@ sleep 1
 mkdir -p captures
 "${DC[@]}" cp "capture:/captures/$CAPTURE" "${OUT%.gz}" 2>/dev/null
 gzip -9f "${OUT%.gz}"
-# The client's IPsec security associations in Wireshark's ESP SA table (README.md, step 4); only in a debug log.
-"${DC[@]}" logs --no-color "$UE" 2>/dev/null | grep -oE 'ESP SA .*' | awk '
+# The client's IPsec security associations in Wireshark's ESP SA table (README.md, step 4); only in a debug log, so
+# no match is not an error.
+"${DC[@]}" logs --no-color "$UE" 2>/dev/null | { grep -oE 'ESP SA .*' || true; } | awk '
   {
     split($3, s, ":"); split($5, d, ":"); spi = $7; alg = $9; akey = $11; ealg = $13; ekey = $15; salt = ($16 == "salt") ? $17 : ""
     if (ealg == "aes-gcm" || ealg == "aes-gcm-us") { enc = "AES-GCM with 16 octet ICV [RFC4106]"; ek = "0x" ekey salt }
