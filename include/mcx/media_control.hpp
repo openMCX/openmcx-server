@@ -75,6 +75,17 @@ struct InitiatorFloorRequest {
 };
 
 //------------------------------------------------------------------------------
+// TS 24.380 clause 6.5.2.3.3 step 2: a floor request in the active floor request queue (clause 6.3.4.4.4), with the
+// floor priority and pre-emption level it was queued with.
+struct QueuedFloorRequest {
+  std::string participant;
+  std::uint8_t priority{};
+  std::uint8_t preemptive{};
+
+  bool operator==(const QueuedFloorRequest &) const = default;
+};
+
+//------------------------------------------------------------------------------
 // TS 24.380 clause 6.3.4.4.13: the outcome of a Queued Floor Requests Cancel Request at the floor control server
 // arbitration logic: the Queued Floor Requests Result value (clause 8.2.3.25), the participants whose queued floor
 // requests were removed (each gets a Cancel Notification, step 2b), the listed participants whose requests could not
@@ -123,6 +134,10 @@ public:
     (void)users;
     return {2, {}, {}, {}};
   }
+
+  // TS 24.380 clause 6.5.2.3.3 step 2: the active floor request queue, first to be granted first, for the switch to
+  // the non-controlling mode. An arbitration without a queue has none.
+  [[nodiscard]] virtual std::vector<QueuedFloorRequest> queued_requests() const { return {}; }
 
   // TS 24.380 clause 6.3.4.4.16: a Floor Revoke Request forwarded by the interface towards an authorised participant
   // revokes the floor of the permitted participant named, with the Floor Revoke <Reject Cause> given; nothing when

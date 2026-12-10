@@ -27,6 +27,13 @@ class McpttServer final : public McServer {
 
   void send_floor_notice(Leg &leg, const FloorNotice &notice);
 
+  // floor_packet() (floor_control.cpp): the requests of other clients behind the non-controlling function of a
+  // constituent group while the arbitration holds that of one (Leg::link_waiting), and the next of them once it
+  // holds none.
+  bool link_message_waits(Leg &leg, const Session &session, const MediaPlaneController &arbitrator, FloorType type,
+                          const TrackInfo &track, const std::string &user, std::uint8_t priority);
+  void link_next_waiting(Leg &leg, const std::shared_ptr<Session> &session, MediaPlaneController &arbitrator);
+
   // floor_request() and initiator_floor_request() (floor_control.cpp): TS 24.380 clause 4.1.1.4, the effective floor
   // priority and pre-emption level of a floor request.
   struct FloorRank {

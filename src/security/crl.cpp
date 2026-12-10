@@ -233,13 +233,73 @@ bool is_current(const X509_CRL *crl) {
 }
 
 //------------------------------------------------------------------------------
+// The settings of one TLS context, in its ex_data: the verify callback it had, whether every certificate needs a
+// CRL and the CRL file read at each verification (empty: none).
+struct ContextSettings {
+  SSL_verify_cb previous = nullptr;
+  bool every_certificate = false;
+  std::string crl_file;
+};
+
+void free_settings(void *, void *settings, CRYPTO_EX_DATA *, int, long, void *) {
+  delete static_cast<ContextSettings *>(settings);
+}
+
+int settings_index() {
+  static const int index = SSL_CTX_get_ex_new_index(0, nullptr, nullptr, nullptr, free_settings);
+  return index;
+}
+
+//------------------------------------------------------------------------------
+// Helper: the settings of the context whose handshake a verification belongs to; null outside a handshake.
+const ContextSettings *settings_of(const X509_STORE_CTX *context) {
+  auto *ssl = static_cast<SSL *>(X509_STORE_CTX_get_ex_data(context, SSL_get_ex_data_X509_STORE_CTX_idx()));
+  return ssl ? static_cast<const ContextSettings *>(SSL_CTX_get_ex_data(SSL_get_SSL_CTX(ssl), settings_index()))
+             : nullptr;
+}
+
+//------------------------------------------------------------------------------
+// The CRL file of a trust store, in its ex_data: reSIProcate shares one store among its contexts, some of which it
+// may make after enable_crl_checking (they then find the file through the store).
+void free_store_file(void *, void *file, CRYPTO_EX_DATA *, int, long, void *) {
+  delete static_cast<std::string *>(file);
+}
+
+int store_file_index() {
+  static const int index = X509_STORE_get_ex_new_index(0, nullptr, nullptr, nullptr, free_store_file);
+  return index;
+}
+
+//------------------------------------------------------------------------------
+// Helper: the CRL file a verification reads: its context's, else its store's; empty without one.
+std::string crl_file_of(const X509_STORE_CTX *context) {
+  if (const auto *settings = settings_of(context); settings && !settings->crl_file.empty()) return settings->crl_file;
+  X509_STORE *store = X509_STORE_CTX_get0_store(context);
+  const auto *file =
+      store ? static_cast<const std::string *>(X509_STORE_get_ex_data(store, store_file_index())) : nullptr;
+  return file ? *file : std::string();
+}
+
+//------------------------------------------------------------------------------
 // RFC 5280 section 6.3.3 (OpenSSL's CRL lookup of a certificate being checked): the CRLs of the store (a configured
-// file) for the issuer; when none of them is current and the certificate names http distribution points, the CRL
+// file) for the issuer, and those of the context's CRL file, read now (TS 33.180 clause 6.1.1); when none of them is current and the certificate names http distribution points, the CRL
 // retrieved from the first that gives one (TS 33.310 clause 6.3.1: "based on the CRL Distribution Point ...
 // extensions in the certificates"). LDAP and other schemes are not fetched.
 STACK_OF(X509_CRL) * lookup_crls(const X509_STORE_CTX *context, const X509_NAME *issuer) {
   STACK_OF(X509_CRL) *crls = X509_STORE_CTX_get1_crls(context, issuer);
   ERR_clear_error();
+  if (const auto file = crl_file_of(context); !file.empty()) {
+    try {
+      for (const auto &crl : load_crl_file(file)) {
+        if (X509_NAME_cmp(X509_CRL_get_issuer(crl.get()), issuer) != 0) continue;
+        if (!crls) crls = sk_X509_CRL_new_null();
+        if (crls && X509_CRL_up_ref(crl.get()) == 1 && sk_X509_CRL_push(crls, crl.get()) <= 0) X509_CRL_free(crl.get());
+      }
+    } catch (const std::exception &error) {
+      ERR_clear_error();
+      report("crl_file_failed", file, error.what());
+    }
+  }
   X509 *certificate = X509_STORE_CTX_get_current_cert(context);
   if (!certificate || X509_NAME_cmp(issuer, X509_get_issuer_name(certificate)) != 0) return crls;
   for (int index = 0; crls && index < sk_X509_CRL_num(crls); ++index)
@@ -258,30 +318,11 @@ STACK_OF(X509_CRL) * lookup_crls(const X509_STORE_CTX *context, const X509_NAME 
 }
 
 //------------------------------------------------------------------------------
-// The settings of one TLS context, in its ex_data: the verify callback it had and whether every certificate needs
-// a CRL.
-struct ContextSettings {
-  SSL_verify_cb previous = nullptr;
-  bool every_certificate = false;
-};
-
-void free_settings(void *, void *settings, CRYPTO_EX_DATA *, int, long, void *) {
-  delete static_cast<ContextSettings *>(settings);
-}
-
-int settings_index() {
-  static const int index = SSL_CTX_get_ex_new_index(0, nullptr, nullptr, nullptr, free_settings);
-  return index;
-}
-
-//------------------------------------------------------------------------------
 // The verify callback of a context with CRL checking: a certificate that names no distribution point and has no CRL
 // in the store passes unchecked unless every certificate needs one; everything else goes to the context's own
 // callback (reSIProcate's logs the error) or keeps OpenSSL's result.
 int verify_with_crls(int ok, X509_STORE_CTX *context) {
-  auto *ssl = static_cast<SSL *>(X509_STORE_CTX_get_ex_data(context, SSL_get_ex_data_X509_STORE_CTX_idx()));
-  const auto *settings =
-      ssl ? static_cast<const ContextSettings *>(SSL_CTX_get_ex_data(SSL_get_SSL_CTX(ssl), settings_index())) : nullptr;
+  const auto *settings = settings_of(context);
   if (!ok && settings && !settings->every_certificate &&
       X509_STORE_CTX_get_error(context) == X509_V_ERR_UNABLE_TO_GET_CRL) {
     X509 *certificate = X509_STORE_CTX_get_current_cert(context);
@@ -309,6 +350,21 @@ void check_crl_profile(const X509_CRL *crl, const std::string &what) {
 }
 
 //------------------------------------------------------------------------------
+// TS 33.310 clause 6.1a: see mcx/crl.hpp.
+std::vector<std::shared_ptr<X509_CRL>> load_crl_file(const std::string &path) {
+  std::unique_ptr<BIO, decltype(&BIO_free)> file(BIO_new_file(path.c_str(), "r"), BIO_free);
+  if (!file) throw std::runtime_error("CRL file unreadable: " + path);
+  std::vector<std::shared_ptr<X509_CRL>> crls;
+  while (X509_CRL *crl = PEM_read_bio_X509_CRL(file.get(), nullptr, nullptr, nullptr)) {
+    crls.emplace_back(crl, X509_CRL_free);
+    check_crl_profile(crl, path);
+  }
+  ERR_clear_error();
+  if (crls.empty()) throw std::runtime_error("CRL file holds no CRL: " + path);
+  return crls;
+}
+
+//------------------------------------------------------------------------------
 // TS 33.310 clauses 6.3.1, 7.1 and 7.6: see mcx/crl.hpp. RFC 5280 section 6.3 on the whole chain
 // (X509_V_FLAG_CRL_CHECK_ALL), on the store and on the context's parameters, with the CRL lookup above.
 void enable_crl_checking(SSL_CTX *ctx, bool every_certificate) {
@@ -328,6 +384,23 @@ void enable_crl_checking(SSL_CTX *ctx, bool every_certificate) {
   if (X509_STORE_set_flags(store, flags) != 1 || X509_VERIFY_PARAM_set_flags(SSL_CTX_get0_param(ctx), flags) != 1)
     throw std::runtime_error("CRL checking: verification flags");
   SSL_CTX_set_verify(ctx, SSL_CTX_get_verify_mode(ctx), verify_with_crls);
+}
+
+//------------------------------------------------------------------------------
+// TS 33.180 clause 6.1.1, TS 33.310 clauses 6.1.1 and 6.1a: see mcx/crl.hpp. The file is read once here, so that one
+// that cannot be used fails at once, then at each verification (lookup_crls). It is kept on the context and on its
+// trust store, for the contexts that share the store.
+void enable_crl_checking(SSL_CTX *ctx, const std::string &crl_file) {
+  if (!crl_file.empty()) (void)load_crl_file(crl_file);
+  enable_crl_checking(ctx, !crl_file.empty());
+  static_cast<ContextSettings *>(SSL_CTX_get_ex_data(ctx, settings_index()))->crl_file = crl_file;
+  if (crl_file.empty()) return;
+  X509_STORE *store = SSL_CTX_get_cert_store(ctx);
+  delete static_cast<std::string *>(X509_STORE_get_ex_data(store, store_file_index()));
+  auto file = std::make_unique<std::string>(crl_file);
+  if (X509_STORE_set_ex_data(store, store_file_index(), file.get()) != 1)
+    throw std::runtime_error("CRL checking: trust store data");
+  (void)file.release();
 }
 
 //------------------------------------------------------------------------------

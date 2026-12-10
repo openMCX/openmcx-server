@@ -124,6 +124,10 @@ struct SipEngine::Impl {
     SipResponseHandler initial_handler;
     std::string ack_text;
     std::uint32_t ack_cseq = 0;
+    // RFC 3261 section 14.1 with RFC 3264 section 4: this side's re-INVITE without an offer (its CSeq): the peer offers
+    // in the 2xx and the ACK carries this answer. The body of the last ACK, sent again for a retransmitted 2xx.
+    std::uint32_t offerless_cseq = 0;
+    std::string offerless_answer, ack_body;
     bool provisional_reported = false;
     // UAS: the initial INVITE until its final answer; the application headers of the last provisional answer, which
     // the final one keeps unless it sets them itself.
@@ -161,6 +165,13 @@ struct SipEngine::Impl {
     SipResponseHandler handler;
     // The connection the last REGISTER's response came on (RFC 3261 section 18; TS 24.229 clause 5.1.1.7).
     std::optional<resip::Tuple> flow;
+    // TS 33.203 clause N.2.1.1 (SM12), RFC 7616 section 3.5: the response digest (rspauth) expected in the
+    // Authentication-Info of the 2xx to the last REGISTER sent with a digest response of qop "auth", with its cnonce
+    // and nonce count; none when that REGISTER carried no such response.
+    struct NetworkDigest {
+      std::string rspauth, cnonce, nc;
+    };
+    std::optional<NetworkDigest> network_digest;
   };
 
   // The engine's timers, each due once (SipEngine::poll fires them).
@@ -264,6 +275,7 @@ struct SipEngine::Impl {
   void register_digest(unsigned expires, std::string_view content_type, std::string_view body,
                        SipResponseHandler handler);
   void registration_result(const resip::SipMessage &message);
+  [[nodiscard]] bool network_authenticated(const resip::SipMessage &message) const;
   void end_registration();
   [[nodiscard]] std::string register_contact() const;
 
@@ -283,7 +295,7 @@ struct SipEngine::Impl {
   void invite_response(const resip::SipMessage &message, Pending &entry);
   void offer_response(const resip::SipMessage &message, Pending &entry);
   void bye_response(const resip::SipMessage &message, Pending &entry);
-  void send_ack(Dialog &dialog, std::uint32_t cseq);
+  void send_ack(Dialog &dialog, std::uint32_t cseq, const std::string &answer = {});
   void receive_in_dialog(const resip::SipMessage &message);
   void receive_cancel(const resip::SipMessage &message);
   void receive_ack(const resip::SipMessage &message);
@@ -295,7 +307,8 @@ struct SipEngine::Impl {
   void send_dialog_response(Dialog &dialog, const resip::SipMessage &request, const SipResponse &response,
                             const std::vector<SipHeader> &extra);
   void send_offer(std::string_view dialog_id, std::string_view method, std::string sdp,
-                  const std::vector<BodyPart> &parts, SipResponseHandler handler, const std::vector<SipHeader> &headers);
+                  const std::vector<BodyPart> &parts, SipResponseHandler handler, const std::vector<SipHeader> &headers,
+                  std::string offerless_answer = {});
   void end_dialog(std::string_view dialog_id, SipResponseHandler handler, const std::vector<SipHeader> &headers,
                   const std::vector<BodyPart> &parts);
   // The identifier is a copy: callers pass the dialog's own, which goes with it.

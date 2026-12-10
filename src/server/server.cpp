@@ -196,7 +196,7 @@ void McServer::leg_disconnected(const std::shared_ptr<Leg> &leg, const std::shar
                                 bool ended_here) {
   // TS 24.379 clause 6.3.3.3: the final SIP 4xx, 5xx or 6xx response of an invited member that had not accepted
   // (a required member's is forwarded to the originator with the policy to abandon, complete_setup).
-  if (!leg->active && !leg->origin && !ended_here && session->invited.contains(leg->user))
+  if (!leg->active && !leg->origin && !ended_here && (session->invited.contains(leg->user) || leg->link_required))
     session->refused[leg->user] = code >= 400 && code < 700 ? code : 480;
   leg->active = false;
   leg->answer_sent = false;
@@ -449,12 +449,15 @@ void McServer::supervise_call_timers(const std::string &group, const std::shared
   const bool timed = !priority.emergency && !(session->adhoc && priority.imminent);
   const bool tng2 =
       session->adhoc && priority.emergency && priority.emergency_deadline && now >= priority.emergency_deadline;
+  // TS 24.379 clause 6.3.3.5: TNG3 is stopped while the group's call is part of a temporary group session through
+  // this server's non-controlling function (merged, clause 10.1.1.5.2.3, or started for it, clause 10.1.1.5.2.2,
+  // where this server is no controlling function of the call), and starts again when it is split (link_gone).
+  const bool tng3 = duration && timed && session->nc_temporary.empty();
   // TS 24.379 clause 11.1.4.1 NOTE: a private call without floor control is ended only by a
   // client; it has neither T4 (Inactivity) nor the private call timer.
   const bool supervised = !session->no_media_control;
   if ((supervised && inactivity && now >= session->last_media && now - session->last_media >= inactivity) ||
-      (supervised && duration && timed && now >= session->normal_since && now - session->normal_since >= duration) ||
-      tng2 ||
+      (supervised && tng3 && now >= session->normal_since && now - session->normal_since >= duration) || tng2 ||
       (!session->private_call && !session->adhoc &&
        !sufficient_affiliation(group, session->members, session->policy, false)))
     for (const auto &leg : session_legs(*session)) bye(leg->dialog);
@@ -679,12 +682,18 @@ Json McServer::session_status(const std::string &group, const std::shared_ptr<Se
   if (session->non_controlling) {
     entry["non_controlling"] = {{"temporary_group_id", session->nc_temporary},
                                 {"merged", session->nc_merged},
-                                {"talker", session->non_controlling->talker().value_or("")}};
+                                {"originated", session->nc_originated},
+                                {"talker", session->non_controlling->talker().value_or("")},
+                                {"passive_queue", session->non_controlling->passive_queue()}};
     entry["floor_owner"] = session->non_controlling->talker().value_or("");
   }
   for (const auto &leg : session_legs(*session))
-    if (leg->function_link && !session->non_controlling)
-      entry["non_controlling_groups"][leg->user] = {{"active", leg->active}, {"talker", leg->link_talker}};
+    if (leg->function_link && !session->non_controlling) {
+      Json waiting = Json::array();
+      for (const auto &request : leg->link_waiting) waiting.push_back(request.user);
+      entry["non_controlling_groups"][leg->user] = {
+          {"active", leg->active}, {"talker", leg->link_talker}, {"waiting", waiting}};
+    }
   if (!session->hierarchy.empty()) {
     entry["hierarchy"] = session->hierarchy;
     entry["subordinate_groups"] = session->subordinate_groups;
@@ -780,6 +789,7 @@ McServer::McServer(const ServiceProfile &service, Json cfg, bool disable_tls)
   for (const auto &[group, name] : group_controllers.items())
     if (!peers_.contains(name.get<std::string>()))
       throw std::runtime_error("group controller " + name.get<std::string>() + " is not a configured server");
+  configured_peer_users(mcptt.value("participating_servers", Json::object()));
   status_ = {{"sip_transport", disable_tls ? "tcp" : "tls"},
              {"instance_id", random_id()},
              {"role", "server"},

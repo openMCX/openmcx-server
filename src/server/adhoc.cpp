@@ -496,7 +496,7 @@ void McServer::invite_adhoc_member(const std::shared_ptr<Session> &session, cons
     event("adhoc_call_invite", {{"user_id", id}, {"group_id", session->group}, {"pre_established", true}});
     return;
   }
-  leg->dialog = sip_.invite(user->sip, offer_media(*leg), service_parts(info), {}, user_route(*user, headers));
+  leg->dialog = sip_.invite(user_request_uri(*user), offer_media(*leg), service_parts(info), {}, user_route(*user, headers));
   add_leg(leg);
   event("adhoc_call_invite", {{"user_id", id}, {"group_id", session->group}, {"answer_mode", mode}});
 }
@@ -718,7 +718,7 @@ void McServer::send_adhoc_alert(const AdhocAlert &alert, const std::string &grou
       if (answer.status_code >= 200 && answer.status_code < 300)
         schedule([this, group, target] { adhoc_alert_acknowledged(group, target); });
     };
-  sip_.request("MESSAGE", user->sip, type, body,
+  sip_.request("MESSAGE", user_request_uri(*user), type, body,
                user_route(*user, {{"P-Asserted-Service", svc_.icsi},
                                   {"Accept-Contact", feature_accept()},
                                   {"Accept-Contact", icsi_accept()}}),
@@ -755,7 +755,7 @@ void McServer::adhoc_alert_acknowledged(const std::string &group, const std::str
     // Clause 6.3.3.1.24 steps 2, 3 and 6: Accept-Contact with g.3gpp.mcptt and with g.3gpp.icsi-ref, each "require"
     // and "explicit"; P-Asserted-Identity the controlling function's PSI. Step 4: the user's participating function is
     // this server (or reached through the user's peer route).
-    sip_.request("MESSAGE", user->sip, svc_.info_mime, service_info_xml_(info),
+    sip_.request("MESSAGE", user_request_uri(*user), svc_.info_mime, service_info_xml_(info),
                  user_route(*user, {{"P-Asserted-Service", svc_.icsi},
                                     {"P-Asserted-Identity", "<" + own_service_uri() + ">"},
                                     {"Accept-Contact", feature_accept()},
@@ -996,7 +996,7 @@ void McServer::send_adhoc_alert_receipt(const std::string &group, const std::str
       receipt.used_priority = alert->second.used_priority;
   // Clause 6.3.3.1.20 steps 2 and 3: Accept-Contact with g.3gpp.mcptt and with g.3gpp.icsi-ref, each "require" and
   // "explicit".
-  sip_.request("MESSAGE", target->sip, svc_.info_mime, service_info_xml_(receipt),
+  sip_.request("MESSAGE", user_request_uri(*target), svc_.info_mime, service_info_xml_(receipt),
                user_route(*target, {{"P-Asserted-Service", svc_.icsi},
                                     {"Accept-Contact", feature_accept()},
                                     {"Accept-Contact", icsi_accept()}}));

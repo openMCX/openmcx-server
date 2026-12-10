@@ -168,4 +168,26 @@ bool csk_renewal_due(const std::optional<keying::KeyMessage> &csk, std::uint64_t
   return unix_now + std::min(lead_s, key_period_s / 2) >= csk->properties->expiry_unix_seconds;
 }
 
+//------------------------------------------------------------------------------
+// TS 24.282 clause 7.3.3 with TS 33.180 clause 9.2.1.2: the uploaded CSK replaces the one held (served_users.hpp).
+void replace_csk(ServedUser &user, const keying::KeyMessage &csk, bool renewal, std::int64_t unix_now) {
+  if (renewal && user.csk && user.csk->csb_id != csk.csb_id) {
+    user.csk_replaced = user.csk;
+    user.csk_replaced_until = unix_now + csk_replaced_grace_s;
+  } else if (!renewal) {
+    user.csk_replaced.reset();
+    user.csk_replaced_until = 0;
+  }
+  user.csk = csk;
+}
+
+//------------------------------------------------------------------------------
+// The CSK received content names: the one held, or the one replaced within its grace period (served_users.hpp).
+const keying::KeyMessage *receiving_csk(const ServedUser &user, std::uint32_t id, std::int64_t unix_now) {
+  if (user.csk && user.csk->csb_id == id) return &*user.csk;
+  if (user.csk_replaced && user.csk_replaced->csb_id == id && unix_now <= user.csk_replaced_until)
+    return &*user.csk_replaced;
+  return nullptr;
+}
+
 } // namespace mcx

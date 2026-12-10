@@ -10,7 +10,10 @@ server's private call timer (maximum_duration_ms) is 30 s. An offer without a me
 control entity makes a private call without floor control (TS 24.379 clause 11.1.2.2 for the client, clauses 11.1.2.3.2
 and 11.1.2.4.2 for the participating and controlling functions). Both parties speak at once, each with the SSRC of its
 SDP, and only the clients end the call (TS 24.379 clause 11.1.4.1 NOTE). The next private call is floor-controlled again
-(TS 24.379 clause 11.1.1). Check IDs match tests/mcptt/PRIVATE_NO_FLOOR_TEST.md.
+(TS 24.379 clause 11.1.1). With separate participating and controlling servers (--split), mcptt-server invites the
+callee at the PSI of the participating server serving it (TS 24.379 clause 11.1.1.4.1 step 5, with clause 10.1.1.4.1.1
+NOTE 4: from its configured mcptt.participating_servers), also right after a restart, before that server has passed
+on anything of the callee. Check IDs match tests/mcptt/PRIVATE_NO_FLOOR_TEST.md.
 
 Specifications: TS 24.379 V19.7.0 (Rel-19).
 """
@@ -35,7 +38,7 @@ PRIVATE_CALL_TIMER_MARGIN_S = 5
 
 # ------------------------------------------------------------------------------
 def main():
-    """Run the checks PNF-01 to PNF-07 and write integration/private-no-floor-results.json."""
+    """Run the checks PNF-01 to PNF-09 and write integration/private-no-floor-results.json."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compose', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
@@ -48,6 +51,7 @@ def main():
     compose = json.loads(args.compose.read_text())
     # Over TLS the captured SIP is encrypted: the SIP wire checks need a --debug-sip lab.
     sip_on_wire = '--disable-tls' in compose['services']['client-a']['command']
+    split = 'mcptt-part-2' in compose['services']
     ids = {role: json.loads((generated / f'{role}.json').read_text())['mcptt']['user_id'] for role in ROLES}
     timers = json.loads((generated / 'mcptt-server.json').read_text())['mcptt'].get('private_call', {})
     checks, observations = [], {}
@@ -324,8 +328,11 @@ def main():
             ]
             observations['private_invites'] = len(private)
             without = [message for message in private if 'm=audio' in message and 'm=application' not in message]
-            originating = [message for message in without if message.startswith('INVITE sip:mcptt@')]
-            terminating = [message for message in without if not message.startswith('INVITE sip:mcptt@')]
+            # The controlling function's INVITE has a focus Contact (TS 24.379 clause 6.3.3.1.2 step 1); with split
+            # servers it too is addressed to a PSI (PNF-08).
+            focus = re.compile(r'(?im)^(?:Contact|m)[ \t]*:[^\r\n]*;isfocus')
+            originating = [m for m in without if m.startswith('INVITE sip:mcptt@') and not focus.search(m)]
+            terminating = [m for m in without if focus.search(m)]
             observations['without_floor'] = dict(originating=len(originating), terminating=len(terminating))
             check(
                 'PNF-07 client offers without a floor control section',
@@ -347,8 +354,50 @@ def main():
                 all(re.search(r'a=ssrc:\d+ cname:mcptt', message) for message in originating),
             )
             check('PNF-07 the following call offers floor control', any('udp MCPTT' in message for message in private))
+            if split:
+                # PNF-08 TS 24.379 clause 11.1.1.4.1 step 5 (clause 10.1.1.4.1.1 step 2 for group calls): mcptt-server
+                # invites client-b at the PSI of its participating server, client-b in <mcptt-request-uri>.
+                invited = [m for m in private if focus.search(m)]
+                named = [re.search(r'<mcptt-request-uri[^>]*>\s*<mcpttURI>\s*([^<\s]+)', m) for m in invited]
+                observations['terminating_request_uris'] = sorted({m.split(' ', 2)[1] for m in invited})
+                check(
+                    'PNF-08 mcptt-server invites the callee at its participating server\'s PSI',
+                    bool(invited) and all(m.startswith('INVITE sip:mcptt@') for m in invited),
+                    observations['terminating_request_uris'],
+                )
+                check(
+                    'PNF-08 the callee is named in <mcptt-request-uri>',
+                    bool(named) and all(found and found.group(1) == ids['client-b'] for found in named),
+                    [found.group(1) if found else None for found in named],
+                )
         else:
             observations['sip_wire_checks'] = 'skipped: SIP over TLS'
+        if split:
+            # PNF-09 TS 24.379 clause 10.1.1.4.1.1 NOTE 4: restarted, mcptt-server knows client-b's participating
+            # server from its configuration (mcptt.participating_servers) before mcptt-part-2 passes on anything of
+            # client-b (its affiliations are published again only after mcptt.registration_refresh_ms, 60 s).
+            before = status('mcptt-server').get('instance_id')
+            restarted = time.monotonic()
+            subprocess.run(cli + ['restart', '-t', '2', 'mcptt-server'], check=True, capture_output=True)
+            wait(
+                'PNF-09 mcptt-server restarted',
+                lambda: status('mcptt-server').get('instance_id') not in (None, before),
+                60,
+            )
+            time.sleep(2)
+            command('client-a', f"private {ids['client-b']} auto")
+            wait(
+                'PNF-09 client-a calls client-b through the restarted mcptt-server',
+                lambda: active('client-a', 'client-b'),
+            )
+            observations['call_after_restart_s'] = round(time.monotonic() - restarted, 1)
+            check(
+                'PNF-09 the call was set up before mcptt-part-2 published client-b\'s affiliation again',
+                observations['call_after_restart_s'] < 50,
+                observations['call_after_restart_s'],
+            )
+            command('client-a', 'hangup')
+            wait('PNF-09 the call ended at both', lambda: idle('client-a', 'client-b'))
         result['passed'] = True
     except (AssertionError, RuntimeError) as error:
         result['error'] = str(error)

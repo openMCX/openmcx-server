@@ -12,10 +12,12 @@ notifications and a refusal passed back with its warning (clauses 9.2.2.3.1, 9.2
 group and ad hoc group SDS (clauses 9.2.2.4.2 and 24); FD over HTTP (clause 10.2.4); SDS and FD over the media plane
 (clauses 9.2.3 and 10.2.5); the message store copies kept by each user's participating function (clause 21.3.1),
 those of the communications over the media plane handed over by the controlling function; the requests between the
-servers named in the servers' logs.
+servers named in the servers' logs; the functional aliases, which the controlling function owns (clauses 22.2.2.2.6,
+22.2.2.2.7 and 22.2.2.3): activation, refusal, take-over and deactivation through the participating functions, and
+SDS, FD and IP connectivity to an alias.
 
 Run against a fixture prepared with --mcdata --split-mcdata --msgstore (tools/regress.py lab mcdata-split). Check IDs
-SP-01 to SP-13.
+SP-01 to SP-18.
 
 Specifications: TS 24.282 V19.7.0 (Rel-19), TS 23.282 V19.10.0 (Rel-19).
 """
@@ -40,7 +42,7 @@ SERVING = {
 
 
 # ------------------------------------------------------------------------------
-# Run the scenario: checks SP-01 to SP-13, then write the results file.
+# Run the scenario: checks SP-01 to SP-18, then write the results file.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compose', type=Path, required=True)
@@ -584,6 +586,225 @@ def main():
                     for kind in ('one-to-one-sds', 'one-to-one-fd')
                 ),
             )
+
+        # SP-14 TS 24.282 clauses 22.2.2.2.3, 22.2.2.2.6, 22.2.2.2.7 and 22.2.2.3.3 to 22.2.2.3.5: a participating
+        # server passes its user's functional alias status changes on to the controlling server, which owns the
+        # aliases and decides; the client learns each outcome from its participating server's NOTIFY.
+        domain = group.split('@', 1)[1]
+        front_desk, patrol_car, incident_commander = (
+            f'sip:{name}.fa@{domain}' for name in ('front-desk', 'patrol-car-12', 'incident-commander')
+        )
+
+        # ------------------------------------------------------------------------------
+        # The functional aliases the controlling server holds, with the users that activated them.
+        def aliases():
+            return status('mcdata-server').get('functional_aliases') or {}
+
+        # ------------------------------------------------------------------------------
+        # The status of the role's entry for the alias at its participating server (clause 22.2.2.2.2), or None.
+        def served(role, alias):
+            entries = status(SERVING[role]).get('served_functional_aliases') or {}
+            return (entries.get(ids[role]) or {}).get(alias)
+
+        # ------------------------------------------------------------------------------
+        # Run a functional alias command and wait for its answer and the outcome of the alias in the NOTIFY.
+        def fa(role, text, outcome):
+            command(role, text)
+            alias = text.split()[2]
+            wait(
+                f'SP-14 {role}: {text} -> 200, {outcome}',
+                lambda: (
+                    (status(role).get('mcdata_fa_last_result') or {}).get('status') == 200
+                    and (status(role).get('mcdata_fa_last_result') or {}).get('action') == text.split()[1]
+                    and ((status(role).get('mcdata_fa_last_result') or {}).get('outcomes') or {}).get(alias) == outcome
+                ),
+            )
+
+        fa('client-a', f'mcdata-fa activate {front_desk}', 'activated')
+        wait(
+            'SP-14 the controlling server holds the activation and the participating server\'s entry is activated',
+            lambda: aliases().get(front_desk) == [ids['client-a']] and served('client-a', front_desk) == 'activated',
+        )
+        check(
+            'SP-14 mcdata-part-1 passed the activation on and subscribed to its user\'s status for the alias',
+            any(
+                entry.get('user_id') == ids['client-a'] and entry.get('alias') == front_desk and entry.get('activation')
+                for entry in server_events('mcdata-part-1', ['mcdata_functional_alias_onward_publish'])
+            )
+            and any(
+                entry.get('user_id') == ids['client-a'] and entry.get('alias') == front_desk
+                for entry in server_events('mcdata-part-1', ['mcdata_functional_alias_owner_subscribed'])
+            ),
+        )
+        check(
+            'SP-14 mcdata-server activated it for mcdata-part-1 and notified that server',
+            any(
+                entry.get('user_id') == ids['client-a'] and entry.get('server') == 'mcdata-part-1'
+                for entry in server_events('mcdata-server', ['mcdata_functional_alias_activated'])
+            )
+            and any(
+                entry.get('user_id') == ids['client-a'] and entry.get('alias') == front_desk and entry.get('active')
+                for entry in server_events('mcdata-server', ['mcdata_functional_alias_peer_notified'])
+            ),
+        )
+        # Clause 22.2.2.3.3 step 5 at the owning server (403), offered by the participating server (clause 3.1).
+        fa('client-b', f'mcdata-fa activate {front_desk}', 'take-over-possible')
+        # The servers' status files are written apart from the NOTIFY to the client: waited for, not read at once.
+        wait(
+            'SP-14 beyond the limit the owning server refuses and the other participating server offers the take-over',
+            lambda: aliases().get(front_desk) == [ids['client-a']] and served('client-b', front_desk) is None,
+        )
+        fa('client-b', f'mcdata-fa takeover {front_desk}', 'activated')
+        wait(
+            'SP-14 a take-over through the other participating server replaces the holder at the owning server',
+            lambda: aliases().get(front_desk) == [ids['client-b']] and served('client-b', front_desk) == 'activated',
+        )
+        wait(
+            'SP-14 the previous holder is told by its participating server that it no longer holds the alias',
+            lambda: (
+                front_desk not in status('client-a').get('mcdata_functional_aliases', [front_desk])
+                and served('client-a', front_desk) is None
+            ),
+        )
+        fa('client-c', f'mcdata-fa activate {front_desk}', 'refused')  # step 4a: outside <mcdata-user-list>
+        fa('client-c', f'mcdata-fa activate sip:nobody.fa@{domain}', 'refused')  # step 4: no such alias
+        wait(
+            'SP-14 a refused activation leaves no entry at either server',
+            lambda: aliases().get(front_desk) == [ids['client-b']] and served('client-c', front_desk) is None,
+        )
+        fa('client-c', f'mcdata-fa activate {patrol_car}', 'activated')
+        fa('client-d', f'mcdata-fa activate {patrol_car}', 'activated')
+        wait(
+            'SP-14 users of both participating servers hold patrol-car-12 at the owning server',
+            lambda: aliases().get(patrol_car) == [ids['client-c'], ids['client-d']],
+        )
+
+        # SP-15 an SDS to a functional alias through the servers (TS 24.282 clause 9.2.2.4.2 step 5b-ii): the
+        # controlling server knows the activations and answers 300; the new request reaches the selected user.
+        # With payloads protected end to end the client refuses a first request to an alias itself: no PCK target
+        # exists before the resolution (docs/LIMITATIONS.md).
+        payload_protected = bool(configs['client-a']['mcdata'].get('protect_payload'))
+        if payload_protected:
+            observations['alias_targets'] = 'not run: payloads protected end to end'
+        else:
+            text = unique('to-patrol')
+            before = [record['message_id'] for record in status('client-c').get('mcdata_sent') or []]
+            command('client-c', f'sds-fa {patrol_car} {text}')
+            wait(
+                'SP-15 the SDS to the alias is redirected with 300 by the controlling server',
+                lambda: any(
+                    record['status'] == 300 and record['message_id'] not in before
+                    for record in status('client-c').get('mcdata_sent') or []
+                ),
+            )
+            wait(
+                'SP-15 the user that activated the alias on the other participating server receives it, naming the alias',
+                lambda: (
+                    inbox('client-d', text)
+                    and inbox('client-d', text)[0]['called_functional_alias'] == patrol_car
+                    and inbox('client-d', text)[0]['from'] == ids['client-c']
+                ),
+            )
+            send(
+                'client-c',
+                f'sds-fa {incident_commander} {unique("nobody")}',
+                403,
+                '145',
+                'SP-15 an alias nobody has activated is still refused with 145',
+            )
+        # Clause 9.2.2.3.1 step 12A at the participating server: the sender's alias is presented only while activated.
+        command('client-b', f'mcdata-fa use {front_desk}')
+        text = unique('from-desk')
+        send('client-b', f'sds {ids["client-a"]} {text}', label='SP-15 an SDS from the holder of front-desk is 202')
+        wait(
+            'SP-15 the recipient sees the sender\'s activated functional alias',
+            lambda: inbox('client-a', text) and inbox('client-a', text)[0]['functional_alias'] == front_desk,
+        )
+        command('client-a', f'mcdata-fa use {front_desk}')  # client-a lost front-desk to client-b
+        text = unique('stale-desk')
+        send('client-a', f'sds {ids["client-b"]} {text}', label='SP-15 an SDS from the former holder is 202')
+        wait(
+            'SP-15 an alias the sender no longer holds is not presented',
+            lambda: inbox('client-b', text) and inbox('client-b', text)[0]['functional_alias'] == '',
+        )
+
+        # SP-16 FD over HTTP to a functional alias (TS 24.282 clause 10.2.4.4.1).
+        if not payload_protected:
+            name = f'alias-{secrets.token_hex(3)}.txt'
+            shell('client-c', f'head -c {octets} /dev/urandom | base64 | head -c {octets} > /tmp/{name}')
+            digest = shell('client-c', f'sha256sum /tmp/{name}').split()[0]
+            command('client-c', f'fd-send completed fa={patrol_car} /tmp/{name}')
+            wait(
+                'SP-16 the FD request to the alias is redirected with 300 and the file reaches the selected user',
+                lambda: (
+                    lambda sent: (
+                        [entry['status'] for entry in sent][-2:] == [300, 202]
+                        and sent[-1]['target'] == ids['client-d']
+                        and any(
+                            entry.get('name') == name and entry.get('state') == 'downloaded'
+                            for entry in status('client-d').get('mcdata_files') or []
+                        )
+                    )
+                )([entry for entry in status('client-c').get('mcdata_files_sent') or [] if entry.get('name') == name]),
+                40,
+            )
+            check(
+                'SP-16 the file delivered through the alias is identical',
+                shell('client-d', f'sha256sum /artifacts/client-d/downloads/{name}').split()[0] == digest,
+            )
+
+        # SP-17 an IP connectivity session to a functional alias (TS 24.282 clause 20.4.2 step 5a1); not with
+        # CSK-protected signalling, as the other communications over the media plane.
+        if not sealed:
+            command('client-a', f'ipcon fa={front_desk}')
+            wait(
+                'SP-17 the IP connectivity session to the alias reaches the user that activated it',
+                lambda: (
+                    (status('client-a').get('mcdata_ipconn') or {}).get('state') == 'open'
+                    and (status('client-a').get('mcdata_ipconn') or {}).get('selected') == ids['client-b']
+                    and (status('client-b').get('mcdata_ipconn') or {}).get('state') == 'open'
+                ),
+                40,
+            )
+            check(
+                'SP-17 the called client learns the alias it was reached through',
+                (status('client-b').get('mcdata_ipconn') or {}).get('called_alias') == front_desk,
+            )
+            command('client-b', 'ipcon close')
+            wait(
+                'SP-17 the session is released',
+                lambda: all(
+                    (status(role).get('mcdata_ipconn') or {}).get('state') != 'open'
+                    for role in ('client-a', 'client-b')
+                )
+                and not status('mcdata-server').get('ipconn_sessions'),
+                30,
+            )
+
+        # SP-18 deactivation (TS 24.282 clause 22.2.2.2.6 step 5, clause 22.2.2.3.3 step 11).
+        fa('client-c', f'mcdata-fa deactivate {patrol_car}', 'deactivated')
+        wait(
+            'SP-18 a deactivation reaches the owning server and removes the participating server\'s entry',
+            lambda: aliases().get(patrol_car) == [ids['client-d']] and served('client-c', patrol_car) is None,
+        )
+        fa('client-d', f'mcdata-fa deactivate {patrol_car}', 'deactivated')
+        fa('client-b', f'mcdata-fa deactivate {front_desk}', 'deactivated')
+        wait(
+            'SP-18 no activation is left at the owning server and no entry at the participating servers',
+            lambda: (
+                not aliases()
+                and not status('mcdata-part-1').get('served_functional_aliases')
+                and not status('mcdata-part-2').get('served_functional_aliases')
+            ),
+        )
+        observations['functional_aliases'] = dict(
+            onward={
+                role: len(server_events(role, ['mcdata_functional_alias_onward_publish']))
+                for role in ('mcdata-part-1', 'mcdata-part-2')
+            },
+            refused=len(server_events('mcdata-server', ['mcdata_functional_alias_rejected'])),
+            notified=len(server_events('mcdata-server', ['mcdata_functional_alias_peer_notified'])),
+        )
         result['passed'] = True
     except (AssertionError, KeyError, IndexError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         result['error'] = f'{type(exc).__name__}: {exc}'

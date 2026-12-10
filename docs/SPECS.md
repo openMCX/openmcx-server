@@ -53,6 +53,7 @@ References to these are written in the same form but not yet checked against the
 | Specification | Title (short) |
 |---|---|
 | TS 33.310 | Network domain security; authentication framework (certificates, CRLs), V19.5.0 |
+| TS 33.203 | 3G security; access security for IP-based services (annexes N and O: SIP digest, TLS), V19.1.0 (2026-01, ETSI TS 133 203), not yet in ssot-specs |
 | TS 24.229 | IP multimedia call control based on SIP and SDP (IMS) |
 | TS 29.283 | Diameter data management applications |
 | TS 29.229 | Cx and Dx interfaces (Supported-Features AVP) |

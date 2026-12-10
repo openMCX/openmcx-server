@@ -256,6 +256,16 @@ void SipEngine::reinvite_sdp(std::string_view dialog_id, std::string_view sdp, c
 }
 
 //------------------------------------------------------------------------------
+// RFC 3261 sections 14.1 and 13.2.1: a re-INVITE without an offer in a confirmed dialog; the ACK answers the 2xx's.
+void SipEngine::reinvite_without_offer(std::string_view dialog_id, std::string_view answer_sdp,
+                                       const std::vector<BodyPart> &parts, SipResponseHandler handler,
+                                       const std::vector<SipHeader> &headers) {
+  impl_->ensure_started();
+  if (answer_sdp.empty()) throw std::invalid_argument("a re-INVITE without an offer needs the ACK's answer");
+  impl_->send_offer(dialog_id, "INVITE", {}, parts, std::move(handler), headers, std::string(answer_sdp));
+}
+
+//------------------------------------------------------------------------------
 // RFC 3261 sections 15.1.1 and 9.1: ends an established call or cancels a pending one; BYE carries at most one body
 // part. Repeated ends are harmless.
 void SipEngine::bye(std::string_view dialog_id, SipResponseHandler handler, const std::vector<SipHeader> &headers,

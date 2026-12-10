@@ -106,9 +106,12 @@ class SipProbe:
             raw, remainder = self.buffer.split(b"\r\n\r\n", 1)
             lines = raw.decode().split("\r\n")
             response_headers = {}
+            # Every value of a header field, in order (a 401 or 407 carries one challenge per digest algorithm).
+            self.last_fields = []
             for line in lines[1:]:
                 key, value = line.split(":", 1)
                 response_headers[key.lower()] = value.strip()
+                self.last_fields.append((key.lower(), value.strip()))
             length = int(response_headers.get("content-length", "0"))
             while len(remainder) < length:
                 chunk = self.sock.recv(65536)
@@ -121,16 +124,32 @@ class SipProbe:
                 return code, response_headers
 
     # ------------------------------------------------------------------------------
-    def digest(self, method, uri, challenge, password=None):
+    @staticmethod
+    def challenge_values(value):
+        """The parameters of a Digest challenge or of an Authentication-Info value, names in lower case."""
+        return {
+            match[0].lower(): match[1] or match[2]
+            for match in re.findall(r'(\w+)=(?:"([^"]*)"|([^,\s]+))', value)
+        }
+
+    # ------------------------------------------------------------------------------
+    def challenges(self, code):
+        """The challenges of the last response (a 401 or 407), in the order received (RFC 7616 section 3.7)."""
+        name = "www-authenticate" if code == 401 else "proxy-authenticate"
+        return [self.challenge_values(value) for key, value in self.last_fields if key == name]
+
+    # ------------------------------------------------------------------------------
+    def digest(self, method, uri, challenge, password=None, algorithm=None, qop=True):
         """The Authorization or Proxy-Authorization header field answering the 401 or 407 challenge (RFC 3261 section
-        22.4; MD5 or SHA-256, qop=auth when offered), with password or the configured one.
+        22.4, RFC 7616 section 3.4; MD5 or SHA-256, qop=auth when offered unless qop is False), with password or the
+        configured one. With algorithm, the challenge of that algorithm among those of the last response is answered;
+        otherwise the last one listed. self.last_digest keeps what the network's response digest is made of.
         """
         code, headers = challenge
         name = "www-authenticate" if code == 401 else "proxy-authenticate"
-        values = {
-            match[0].lower(): match[1] or match[2]
-            for match in re.findall(r'(\w+)=(?:"([^"]*)"|([^,\s]+))', headers[name])
-        }
+        values = self.challenge_values(headers[name])
+        if algorithm is not None:
+            values = next(item for item in self.challenges(code) if item.get("algorithm", "MD5").upper() == algorithm)
         algorithm = values.get("algorithm", "MD5").upper()
         if algorithm not in ("MD5", "SHA-256"):
             raise RuntimeError("Unsupported digest challenge algorithm")
@@ -140,18 +159,37 @@ class SipProbe:
         realm, nonce = values["realm"], values["nonce"]
         ha1, ha2 = digest(f"{username}:{realm}:{password}"), digest(f"{method}:{uri}")
         extras = ""
-        if "qop" in values:
+        self.last_digest = None
+        if "qop" in values and qop:
             if "auth" not in values["qop"].split(","):
                 raise RuntimeError("Digest qop=auth not offered")
             cnonce = secrets.token_hex(16)
             answer = digest(f"{ha1}:{nonce}:00000001:{cnonce}:auth:{ha2}")
             extras = f', qop=auth, nc=00000001, cnonce="{cnonce}"'
+            # RFC 7616 section 3.5: rspauth is the response with A2 = ":" request-uri.
+            self.last_digest = dict(
+                cnonce=cnonce, rspauth=digest(f"{ha1}:{nonce}:00000001:{cnonce}:auth:" + digest(f":{uri}"))
+            )
         else:
             answer = digest(f"{ha1}:{nonce}:{ha2}")
         if "opaque" in values:
             extras += f', opaque="{values["opaque"]}"'
         field = "Authorization" if code == 401 else "Proxy-Authorization"
         return f'{field}: Digest username="{username}", realm="{realm}", nonce="{nonce}", uri="{uri}", response="{answer}", algorithm={algorithm}{extras}'
+
+    # ------------------------------------------------------------------------------
+    def network_authenticated(self, headers):
+        """TS 33.203 clause N.2.1.1, RFC 7616 section 3.5: whether the response carries an Authentication-Info whose
+        response digest (rspauth) is the one expected for the last digest() with qop, with its cnonce and nonce count."""
+        info = self.challenge_values(headers.get("authentication-info", ""))
+        expected = self.last_digest
+        return bool(
+            expected
+            and info.get("rspauth") == expected["rspauth"]
+            and info.get("cnonce") == expected["cnonce"]
+            and info.get("nc") == "00000001"
+            and info.get("qop") == "auth"
+        )
 
 
 # ------------------------------------------------------------------------------
@@ -192,10 +230,34 @@ def main():
         valid = sip.digest("REGISTER", registrar, challenge)
         check("sip_valid_digest_control", sip.request("REGISTER", registrar, options, authorization=valid)[0], {200})
 
+        # TS 33.203 clause N.2.1.1 (SM4, SM7, SM10) and clause N.2.3; RFC 7616 sections 3.5 and 3.7: the challenge
+        # lists SHA-256 before MD5, each with qop "auth"; a response with either algorithm is accepted and its 200
+        # (OK) carries the network's response digest; a response without qop is challenged again; the same response
+        # sent again (its nonce count already seen) is challenged with stale=true.
+        challenge = sip.request("REGISTER", registrar, options)
+        offered = sip.challenges(401)
+        check("sip_digest_challenge_sha256_then_md5", [item.get("algorithm", "").upper() for item in offered], [["SHA-256", "MD5"]])
+        check("sip_digest_challenge_qop_auth", all(item.get("qop") == "auth" for item in offered), {True})
+        check("sip_digest_challenge_nonces_differ", len({item.get("nonce") for item in offered}), {2})
+        for algorithm in ["MD5", "SHA-256"]:
+            label = algorithm.lower().replace("-", "")
+            challenge = sip.request("REGISTER", registrar, options)
+            valid = sip.digest("REGISTER", registrar, challenge, algorithm=algorithm)
+            code, headers = sip.request("REGISTER", registrar, options, authorization=valid)
+            check(f"sip_digest_{label}_accepted", code, {200})
+            check(f"sip_digest_{label}_authentication_info", sip.network_authenticated(headers), {True})
+            code, headers = sip.request("REGISTER", registrar, options, authorization=valid)
+            check(f"sip_digest_{label}_nonce_count_replay_challenged", code, {401})
+            check(f"sip_digest_{label}_nonce_count_replay_stale", all(item.get("stale", "").lower() == "true" for item in sip.challenges(401)), {True})
+            challenge = sip.request("REGISTER", registrar, options)
+            without = sip.digest("REGISTER", registrar, challenge, algorithm=algorithm, qop=False)
+            check(f"sip_digest_{label}_without_qop_challenged", sip.request("REGISTER", registrar, options, authorization=without)[0], {401})
+
         service = cfg["mcptt"]["service_uri"]
         bogus = args.forged_identity or f"sip:forged-{secrets.token_hex(6)}@{domain}"
         challenge = sip.request("PUBLISH", service, {"Event": "poc-settings"})
         check("sip_publish_requires_digest", challenge[0], {407})
+        check("sip_digest_proxy_challenge_sha256_then_md5", [item.get("algorithm", "").upper() for item in sip.challenges(407)], [["SHA-256", "MD5"]])
         valid = sip.digest("PUBLISH", service, challenge)
         check(
             "sip_forged_from_rejected",

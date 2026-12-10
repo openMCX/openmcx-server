@@ -17,10 +17,17 @@ loose Route naming mcdata-server or an mcdata-part-N, RFC 3261 section 8.1.2), n
   <mcdata-request-uri> (clause 9.2.2.4.1.1 step 6);
 - the media plane INVITEs are passed on both ways (clauses 9.2.3.3.3 and 9.2.3.4.3);
 - the controlling server hands the message store copies of the communications over the media plane to the
-  participating servers (clause 21.3.1; MESSAGE requests marked by an OpenMCX body, docs/LIMITATIONS.md).
+  participating servers (clause 21.3.1; MESSAGE requests marked by an OpenMCX body, docs/LIMITATIONS.md);
+- the functional aliases: a participating server passes each status change of its user on with a PUBLISH for one
+  alias and one user (clause 22.2.2.2.6: the alias in <mcdata-request-uri>, the user in <mcdata-calling-user-id>, the
+  per-functional alias PIDF of clause 22.3.1.2 with a <p-id-fa>, <take-over> for a take-over, no entry for a
+  deactivation), subscribes to its user's status for the alias with a per-user filter (clauses 22.2.2.2.7 and
+  22.3.2), and the controlling server notifies the status with the "expires" of the activation, or with no tuple
+  (clause 22.2.2.3.5).
 With --protected (TS 24.282 clauses 6.5 and 6.6.3.3, TS 33.180 clauses 9.3 and 9.5 between servers): every XML body of
 the MESSAGE and INVITE requests between the servers is protected: <mcdata-calling-user-id> and <mcdata-request-uri>
-are not readable, the PUBLISH requests carry their elements encrypted too, and the MCData signalling is sealed. A
+are not readable, the PUBLISH requests carry their elements encrypted too (the functional alias ones as well: the
+alias of the "entity" attribute is not readable), and the MCData signalling is sealed. A
 protected lab protects the MCData signalling with the clients' CSKs, so it has no media plane communication between
 the servers to check (docs/LIMITATIONS.md).
 
@@ -42,10 +49,14 @@ SIGNALLING = 'application/vnd.3gpp.mcdata-signalling'
 PIDF = 'application/pidf+xml'
 STORE_COPY = 'application/vnd.openmcx.mcdata-msgstore-copy+json'
 PRES_NS = 'urn:3gpp:ns:mcdataPresInfo:1.0'
+ALIAS_NS = 'urn:3gpp:ns:mcdataPresInfoFA:1.0'
+FILTER = 'application/simple-filter+xml'
+PIDF_NS = '{urn:ietf:params:xml:ns:pidf}'
 MCDATA_ICSIS = (
     'urn:urn-7:3gpp-service.ims.icsi.mcdata',
     'urn:urn-7:3gpp-service.ims.icsi.mcdata.sds',
     'urn:urn-7:3gpp-service.ims.icsi.mcdata.fd',
+    'urn:urn-7:3gpp-service.ims.icsi.mcdata.ipconn',
 )
 ENCRYPTED = re.compile(r'EncryptedData|xmlenc')
 
@@ -96,8 +107,44 @@ def main():
         for message in peer
         if message['method'] in ('MESSAGE', 'INVITE') and ';tag=' not in header(message, 'to')
     ]
-    publishes = [message for message in peer if message['method'] == 'PUBLISH']
+    # TS 24.282 clause 22.2.2.2.6: the functional alias status changes, told from the affiliations of clause 8.3.2.6
+    # by the namespace of their PIDF (clause 22.3.1.2).
+    alias_publishes = [
+        message
+        for message in peer
+        if message['method'] == 'PUBLISH' and ALIAS_NS.encode() in message['parts'].get(PIDF, message['raw'])
+    ]
+    publishes = [message for message in peer if message['method'] == 'PUBLISH' and message not in alias_publishes]
+    # Clause 22.2.2.2.7: the subscriptions to a served user's status for an alias, and the NOTIFY requests in their
+    # dialogs (clause 22.2.2.3.5; in the dialog of the SUBSCRIBE, routed to the subscriber's contact).
+    alias_subscribes = [
+        message
+        for message in peer
+        if message['method'] == 'SUBSCRIBE' and ';tag=' not in header(message, 'to') and FILTER in message['parts']
+    ]
+    alias_dialogs = {message['call_id'] for message in alias_subscribes}
+    alias_notifies = [
+        message for message in requests if message['method'] == 'NOTIFY' and message['call_id'] in alias_dialogs
+    ]
     checks, failures = [], []
+
+    # ------------------------------------------------------------------------------
+    def alias_document(message):
+        """The per-functional alias PIDF of a message as (entity, tuple id, entries, take-over, p-id-fa), the entries
+        the attributes of its <functionalAlias> elements; None when it does not parse."""
+        try:
+            root = ET.fromstring(message['parts'].get(PIDF, b''))
+        except ET.ParseError:
+            return None
+        fa = '{' + ALIAS_NS + '}'
+        tuples = root.findall(PIDF_NS + 'tuple')
+        return (
+            root.get('entity'),
+            tuples[0].get('id') if tuples else None,
+            [dict(entry.attrib) for entry in root.iter(fa + 'functionalAlias')],
+            any((element.text or '').strip() == 'true' for element in root.iter(fa + 'take-over')),
+            ''.join((element.text or '').strip() for element in root.iter(fa + 'p-id-fa')),
+        )
 
     # ------------------------------------------------------------------------------
     def check(label, condition):
@@ -140,6 +187,99 @@ def main():
         )
         and all(message['target'] == args.service for message in initial + publishes),
     )
+    check(
+        '22.2.2.2.6 steps 1 and 3 to 6: a participating server passes its users\' functional alias status changes on '
+        'to the controlling server: a PUBLISH to its PSI, Event presence, the MCData ICSI, Expires 4294967295 or 0, '
+        'the PSI of the sending server asserted',
+        bool(alias_publishes)
+        and all(
+            message['direction'] == 'up'
+            and message['target'] == args.service
+            and header(message, 'event') == 'presence'
+            and header(message, 'expires') in ('4294967295', '0')
+            and header(message, 'p-asserted-identity') == psi
+            and MCDATA_ICSIS[0] in message['headers'].get('p-asserted-service', [])
+            for message in alias_publishes
+        )
+        and {header(message, 'expires') for message in alias_publishes} == {'4294967295', '0'},
+    )
+    check(
+        '22.2.2.2.7 steps 1, 3, 4, 6 and 8: it subscribes to its user\'s status for the alias at the controlling '
+        'server: Event presence, Expires 4294967295, Accept application/pidf+xml, a simple-filter body',
+        bool(alias_subscribes)
+        and all(
+            message['direction'] == 'up'
+            and message['target'] == args.service
+            and header(message, 'event') == 'presence'
+            and header(message, 'expires') == '4294967295'
+            and 'application/pidf+xml' in header(message, 'accept')
+            and header(message, 'p-asserted-identity') == psi
+            for message in alias_subscribes
+        ),
+    )
+    check(
+        '22.2.2.3.5: the controlling server notifies each subscription, the body a PIDF',
+        alias_dialogs <= {message['call_id'] for message in alias_notifies}
+        and all(PIDF in message['parts'] for message in alias_notifies),
+    )
+    if not args.protected:
+        documents = [(message, alias_document(message)) for message in alias_publishes]
+        check(
+            '22.2.2.2.6 steps 2, 7 and 10: the alias in <mcdata-request-uri> and the "entity" of the per-functional '
+            'alias PIDF, the user in <mcdata-calling-user-id> and its tuple, a <p-id-fa>; an activation lists the '
+            'user without "expires", a deactivation lists none',
+            bool(documents)
+            and all(
+                document
+                and message['info'].get('mcdata-request-uri') == document[0]
+                and message['info'].get('mcdata-calling-user-id') == document[1]
+                and document[4]
+                and (
+                    not document[2]
+                    if header(message, 'expires') == '0'
+                    else [entry.get('user') for entry in document[2]] == [document[1]]
+                    and 'expires' not in document[2][0]
+                    and 'functionalAliasID' not in document[2][0]
+                )
+                for message, document in documents
+            ),
+        )
+        check(
+            '22.2.2.2.6 NOTE 8: a take-over request carries <take-over>',
+            any(document and document[3] for _, document in documents),
+        )
+        filters = [message['parts'][FILTER].decode('utf-8', 'replace') for message in alias_subscribes]
+        check(
+            '22.2.2.2.7 steps 2 and 8, 22.3.2: the subscription names the alias in <mcdata-request-uri>, the user in '
+            '<mcdata-calling-user-id> and the same user in its filter',
+            bool(alias_subscribes)
+            and all(
+                message['info'].get('mcdata-request-uri', '').startswith('sip:')
+                and message['info'].get('mcdata-calling-user-id', '').startswith('sip:')
+                and f'tuple[@id="{message["info"]["mcdata-calling-user-id"]}"]' in text.replace('&quot;', '"')
+                for message, text in zip(alias_subscribes, filters)
+            ),
+        )
+        notified = [alias_document(message) for message in alias_notifies]
+        check(
+            '22.2.2.3.5 step 3: a NOTIFY lists the user with the "expires" of its activation while it is active, and '
+            'has no tuple once it is not (a take-over, a deactivation)',
+            bool(notified)
+            and all(
+                document and (document[1] is None or (len(document[2]) == 1 and document[2][0].get('expires')))
+                for document in notified
+            )
+            and any(document and document[1] is None for document in notified)
+            and any(document and document[1] for document in notified),
+        )
+    else:
+        check(
+            '6.5.2 between servers: no functional alias is readable in the "entity" of a functional alias PIDF',
+            bool(alias_publishes + alias_notifies)
+            and not any(
+                re.search(rb'entity="sip:[^"@]*\.fa@', message['raw']) for message in alias_publishes + alias_notifies
+            ),
+        )
     up = [message for message in initial if message['direction'] == 'up']
     down = [message for message in initial if message['direction'] == 'down']
     check('9.2.2.3.1: participating servers pass requests on to the controlling server', bool(up))
@@ -279,6 +419,9 @@ def main():
         failures=failures,
         observations=dict(
             publishes=len(publishes),
+            alias_publishes=len(alias_publishes),
+            alias_subscriptions=len(alias_subscribes),
+            alias_notifications=len(alias_notifies),
             up=len(up),
             down=len(down),
             in_dialog=len(peer) - len(initial) - len(publishes),

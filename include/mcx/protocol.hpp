@@ -77,6 +77,10 @@ struct ForwardingEntry {
 struct McpttInfo {
   std::string access_token, session_type, request_uri, calling_user, client_id;
   std::string calling_group;
+  // TS 24.379 annex F.1.2 and F.1.3 7) (TS 24.281 annex F.1.2): <required> "true", in the SIP 183 (Session Progress)
+  // of a non-controlling function whose group document has <on-network-required> members (TS 24.379 clause
+  // 10.1.1.5.2.2 step 10) and in its INVITE to the controlling function (clause 6.3.4.1.4 step 4 f)).
+  std::optional<bool> required;
   std::optional<bool> emergency, imminent_peril, alert, broadcast;
   // <mc-org> (an xs:string after <broadcast-ind>): the mission critical organisation of an emergency alert's originator
   // (TS 24.379 clause 6.3.3.1.12 steps 2 and 3, TS 24.281 the same).

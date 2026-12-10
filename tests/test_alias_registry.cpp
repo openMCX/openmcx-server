@@ -4,7 +4,7 @@
 
 // Functional alias activations (src/server/parts/alias_registry.hpp): the per-alias admission by the alias
 // definition for each service, the take-over, the refresh, the deactivation and the queries; on split servers, the
-// owning server's status applied to a served user's entry.
+// owning server's status applied to a served user's entry, and the entries a served MCData user's PUBLISH leaves.
 //
 // Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.281 V19.6.0 (Rel-19), TS 24.282 V19.7.0 (Rel-19), TS 24.484
 // V19.6.0 (Rel-19).
@@ -129,6 +129,39 @@ void Clause_9A_2_2_2_7_OwnerStatus() {
   outcome = served_alias_owner_status("activated", true, "onward", "onward", "client");
   assert(!outcome.changed && outcome.handled.empty()); // nothing new
 }
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 22.2.2.2.3 steps 12 to 15 at the MCData server serving the user: the PUBLISH names the whole set;
+// only the aliases whose status changes are passed on to the owning server.
+void Clause_22_2_2_2_3_ServedEntries() {
+  std::map<std::string, ServedAliasEntry> entries;
+  // Step 12 c: new entries are "activating" with the client's p-id-fa, each passed on (step 15 a).
+  auto onward = served_alias_candidates(entries, {"fa", "fb"}, false, "p1", false);
+  assert((onward == std::vector<std::pair<std::string, bool>>{{"fa", true}, {"fb", true}}));
+  assert(entries.at("fa").status == "activating" && entries.at("fa").publish_id == "p1" && !entries.at("fa").take_over);
+  // Step 12 a: listed again while activating or activated: as it is, nothing passed on.
+  entries.at("fa").status = "activated";
+  onward = served_alias_candidates(entries, {"fa", "fb"}, false, "p2", true);
+  assert(onward.empty() && entries.at("fa").publish_id == "p1" && entries.at("fb").status == "activating");
+  // Step 12 b: one not listed any more becomes "deactivating" (step 15 d); step 12 c: a new one with <take-over>.
+  onward = served_alias_candidates(entries, {"fa", "fc"}, false, "p3", true);
+  assert((onward == std::vector<std::pair<std::string, bool>>{{"fb", false}, {"fc", true}}));
+  assert(entries.at("fb").status == "deactivating" && entries.at("fb").publish_id == "p3");
+  assert(entries.at("fc").status == "activating" && entries.at("fc").take_over);
+  // A deactivating entry that is still not listed is not passed on again.
+  onward = served_alias_candidates(entries, {"fa", "fc"}, false, "p4", false);
+  assert(onward.empty() && entries.at("fb").publish_id == "p3");
+  // Step 12 a ii: a deactivating entry listed again is activated again (step 15 c).
+  onward = served_alias_candidates(entries, {"fa", "fb", "fc"}, false, "p5", false);
+  assert((onward == std::vector<std::pair<std::string, bool>>{{"fb", true}}));
+  assert(entries.at("fb").status == "activating" && entries.at("fb").publish_id == "p5");
+  // Step 13: Expires 0 deactivates every entry, whatever the PUBLISH lists.
+  entries.at("fb").status = "activated";
+  onward = served_alias_candidates(entries, {"fa"}, true, "p6", false);
+  assert((onward == std::vector<std::pair<std::string, bool>>{{"fa", false}, {"fb", false}, {"fc", false}}));
+  for (const auto &[alias, entry] : entries) assert(entry.status == "deactivating" && entry.publish_id == "p6");
+  assert(served_alias_candidates(entries, {}, true, "p7", false).empty());
+}
 } // namespace
 
 //------------------------------------------------------------------------------
@@ -138,5 +171,6 @@ int main() {
   Clause_9A_2_2_3_3_Refresh();
   Clause_9A_2_2_3_6_Deactivate();
   Clause_9A_2_2_2_7_OwnerStatus();
+  Clause_22_2_2_2_3_ServedEntries();
   std::cout << "alias_registry: all checks passed\n";
 }

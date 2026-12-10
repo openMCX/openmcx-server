@@ -51,6 +51,10 @@ struct ServedUser {
   std::string id, client, sip, subscription, auth_etag, affiliation_etag, peer;
   std::set<std::string> groups;
   std::optional<keying::KeyMessage> csk;
+  // The CSK that the upload of a renewed service authorisation replaced, and until when (Unix seconds) it still opens
+  // what is received from the client (replace_csk, receiving_csk); set by the MCData server.
+  std::optional<keying::KeyMessage> csk_replaced;
+  std::int64_t csk_replaced_until = 0;
   std::int64_t expires = 0;
   // TS 24.379 clauses 7.3.3 and 7.3.4 step 8 (TS 24.281, TS 24.282 likewise): the service settings the client
   // published, cached until they expire; none before the client published any (an authorisation by REGISTER).
@@ -65,6 +69,21 @@ struct ServedUser {
 // due again at once; past its Expiry time as well.
 bool csk_renewal_due(const std::optional<keying::KeyMessage> &csk, std::uint64_t unix_now, std::uint64_t lead_s,
                      std::uint64_t key_period_s);
+
+//------------------------------------------------------------------------------
+// TS 24.282 clause 7.3.3 with clause 7.2.2 step 3 and TS 33.180 clause 9.2.1.2: the CSK a service authorisation
+// uploads replaces the one held and protects everything sent to the client from then on. When the authorisation
+// renews one in place (renewal), the CSK replaced is kept for csk_replaced_grace_s, receive-only: what the client
+// protected under it before it made the new CSK can still arrive, on the media plane (MSRP) for example, which is not
+// ordered with the SIP request. OpenMCX's choice: no specification gives a grace period (TS 33.180 clause 9.2.1.4
+// says to discard the previous CSKs, of a key download). A new binding (not a renewal) keeps no earlier CSK.
+inline constexpr std::int64_t csk_replaced_grace_s = 30;
+void replace_csk(ServedUser &user, const keying::KeyMessage &csk, bool renewal, std::int64_t unix_now);
+
+//------------------------------------------------------------------------------
+// The CSK of the user that received content names by its CSK-ID at unix_now: the CSK held, or the one replaced
+// within its grace period (replace_csk); nullptr for another ID. The caller checks the Expiry time (annex E.6.10).
+const keying::KeyMessage *receiving_csk(const ServedUser &user, std::uint32_t id, std::int64_t unix_now);
 
 //------------------------------------------------------------------------------
 // Helper: the served user with the MC service ID, or nullptr; with `live_only`, only while its service authorisation

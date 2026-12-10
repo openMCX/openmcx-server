@@ -105,9 +105,12 @@ flowchart LR
   PUBLISH per user and group (clause 9.2.2.2.6, `PeerRegistration`, `src/server/parts/peer_registration.cpp`), and
   every request it passes on asserts its own PSI with the user in `<mcptt-calling-user-id>` (clause 6.3.2.1.3,
   `McServer::relayed_to`, `with_calling_user`). The controlling server takes the user from that element
-  (`McServer::peer_requester`), learns which peer serves it (`peer_served`: a peer's user is keyed by its MC service
-  ID, which is also the Request-URI it sends towards that user through the peer), and the participating server maps
-  that Request-URI back to its user (`served_target`).
+  (`McServer::peer_requester`) and learns which peer serves it (`peer_served`: a peer's user is keyed by its MC service
+  ID), or knows it beforehand from `mcptt.participating_servers` (`configured_peer_users`). MCPTT requests towards such
+  a user go to the peer's PSI with the user in `<mcptt-request-uri>` (TS 24.379 clauses 10.1.1.4.1.1 step 2, 6.3.3.1.7
+  step 2, 6.3.3.1.11 step 4; `McServer::user_request_uri`), and the participating server takes the user from there
+  (`psi_target`, `psi_request_user` in `parts/peers.cpp`: a controlling peer's INVITE with a focus Contact or MESSAGE
+  at its PSI), or from a Request-URI naming the user, as MCVideo still sends (`served_target`).
 - **Media.** Speech (AMR-WB in RTP), video (H.264 in RTP) and the RTCP APP floor or transmission control messages go
   directly between client and server over UDP; the server relays them between the legs of a call. MCData uses MSRP
   (`src/media/msrp.cpp`) and, for IP connectivity, a GRE-in-UDP tunnel (`src/media/ipconn.cpp`).
@@ -639,8 +642,12 @@ OpenMCX applies TS 33.180 in four layers. Where each applies in the request pipe
   and 9.2.1.4), with confidentiality protection enabled (clause 7.3.7); the new CSK lasts to the end of the key period
   that contains the old one's Expiry time (`KeyClient::make_csk`). The Linux client uploads a new CSK with each service
   authorisation (TS 24.379 clause 7.2.2 step 3) and renews its authorisation itself 30 s before the Expiry time of a CSK
-  the server has not renewed. The labs `csk-renewal` and `csk-renewal-integrity` run with a two-minute key period (the
-  KMS's `security.kms_key_period_seconds`, fixture flag `--kms-key-period`).
+  the server has not renewed. The MCData server sends no key download: the client's MCData authorisation carries a new
+  CSK each time (TS 24.282 clause 7.2.2 step 3), which replaces the one held (`DataServer::authorise`, `replace_csk` in
+  `src/server/parts/served_users.cpp`); the CSK replaced by a renewal still opens what the client sent under it for
+  `csk_replaced_grace_s` (30 s, `receiving_csk`). The labs `csk-renewal` and `csk-renewal-integrity` run with a
+  two-minute key period (the KMS's `security.kms_key_period_seconds`, fixture flag `--kms-key-period`) and cover the
+  three services.
 - **Wire profile.** TS 33.180 annex E.6 leaves the Key Parameters IEI unassigned; the protected labs use an explicitly
   configured value (`--key-parameters-iei 0x79` in `tools/regress.py`). See the [limitations](LIMITATIONS.md).
 
@@ -679,7 +686,9 @@ then reads:
 - `service`: `mcptt` (default) or `mcvideo`; it must match the program (`McServer::configured_service`).
 - `trusted_core`: the SIP core host, the only non-peer source accepted.
 - The service block, named after the service (`mcptt`, `mcvideo`): `service_uri` (the PSI), `role`, `servers` (the
-  peers with their SPKs), `controller`, `group_controllers`, `functional_alias_controller`, `max_talk_ms`,
+  peers with their SPKs), `controller`, `group_controllers`, `participating_servers` (a server that controls calls:
+  {MC service ID: peer} for users served by peers, TS 24.379 clause 10.1.1.4.1.1 NOTE 4),
+  `functional_alias_controller`, `max_talk_ms`,
   `call_policy`, `private_call`, `adhoc_call`, `floor_ack`, `document_poll_ms`, `configuration_poll_ms`, and for
   MCVideo the `floor_*` timer settings and `reception_control`. A participating server without `controller`, or a
   controller that is not a configured peer, refuses to start.

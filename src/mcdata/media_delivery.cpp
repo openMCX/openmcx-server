@@ -55,11 +55,11 @@ void DataServer::media_received(const std::shared_ptr<MediaSession> &session, co
   if (message.content_type == mcdata::file_mime) return media_file_received(session, message);
   auto bodies = message.parts();
   if (const auto *owner = by_id(session->owner))
-    if (const auto *key = signalling_key(owner->sip)) {
+    if (signalling_key(owner->sip)) {
       std::vector<BodyPart> parts;
       for (const auto &[type, value] : bodies) parts.push_back({type, value});
       try {
-        parts = open_from(*key, std::move(parts));
+        parts = open_from(*owner, std::move(parts));
       } catch (const std::exception &error) {
         ++signalling_refused_;
         event("mcdata_signalling_refused", {{"user_id", owner->id}, {"media", true}, {"reason", error.what()}});

@@ -1204,25 +1204,30 @@ void McServer::pre_session_answer(const std::shared_ptr<Leg> &leg, const SipResp
     const auto open = value.find('"'), close = value.rfind('"');
     if (open != std::string::npos && close > open) warning = value.substr(open + 1, close - open - 1);
   }
-  // TS 24.379 clause 6.3.2.1.8.5 (clause 10.1.2.3.2, 2xx step 3): a priority call's 2xx gives the client a re-INVITE in
-  // the session (pre_session_priority_reinvite). An ad hoc group call's (clause 17.3.2.2.1, 2xx step 4 with clause
-  // 6.3.2.1.8.10) follows the Connect and the REFER's 200 (OK) (2xx steps 1 to 3), below.
-  const auto contact = response.contact_uri.empty() && leg->session ? leg->session->uri : response.contact_uri;
   // MCVideo (pre_session_refer): the REFER's 2xx, with the session identity, is the outcome; then the re-INVITE of a
   // priority call (TS 24.281 clause 22.3.2.2.1 2xx steps; client clause 22.2.2.2.1, re-INVITE steps) and the leg is
   // confirmed (no Acknowledge comes).
   if (pre_session_no_media_control()) {
     session->release_info_sent = false;
-    pre_session_refer_answered(*session, response, contact);
+    pre_session_refer_answered(*session, response,
+                               response.contact_uri.empty() && leg->session ? leg->session->uri : response.contact_uri);
     pre_session_priority_reinvite(*session, response);
     state(leg->dialog, SipCallState::confirmed, 200);
     return;
   }
   const bool key_reinvite =
       leg->session && leg->session->first_to_answer && response.local_media && !response.local_media->key_mgmt.empty();
-  // RFC 3261 section 14.1: one offer at a time in the session's dialog. The key re-INVITE of a first-to-answer call
-  // goes first; the priority re-INVITE follows its 2xx (below), else the key re-INVITE could not be sent.
-  if (!session->adhoc_call && !key_reinvite) pre_session_priority_reinvite(*session, response);
+  // TS 24.379 clause 6.3.2.1.8.5 (clause 10.1.2.3.2, 2xx step 3): a priority call's 2xx gives the client a re-INVITE in
+  // the session (pre_session_priority_reinvite). An ad hoc group call's (clause 17.3.2.2.1, 2xx step 4 with clause
+  // 6.3.2.1.8.10) follows the Connect and the REFER's 200 (OK) (2xx steps 1 to 3), below. A protected first-to-answer
+  // call's 2xx gives the key re-INVITE of clause 6.3.2.1.8.7 instead (below): clause 6.3.2.1.8.5 is the group calls'
+  // (clauses 10.1.1.3.1.2, 10.1.2.3.2), and a second offer in the session's dialog while one is pending fails (RFC
+  // 3261 section 14.1), which ended the call by Disconnect.
+  if (key_reinvite)
+    session->refer_priority.clear();
+  else if (!session->adhoc_call)
+    pre_session_priority_reinvite(*session, response);
+  const auto contact = response.contact_uri.empty() && leg->session ? leg->session->uri : response.contact_uri;
   if (session_type.empty() && leg->session)
     session_type = leg->session->private_call ? "private" : leg->session->chat ? "chat" : "prearranged";
   // TS 24.380 clause 8.3.3.3: an ambient listening call's Session Type is 'private' (TS 37.579-2 table 6.2.18.3.3-5).
