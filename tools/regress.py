@@ -755,6 +755,9 @@ LABS = [
     # TS 33.180 clauses 9.4.2 and 9.4.5: a participating function's relay refuses a floor SSRC it may not send with
     # under the client's CSK (488 before relaying).
     lab('split-ssrc', 'single', ['--split'] + KEYS, ['split_ssrc_scenario'], ['mcptt', 'protected', 'split']),
+    # TS 33.180 clauses 5.7.1, 5.7.2 and 7.4.2: a new GMK of the group during a protected group call; each receiver
+    # opens a packet under the GMK its MKI names, so the talker's packets under the old GMK, late, are not lost.
+    lab('gmk-rekey-call', 'single', KEYS, ['gmk_rekey_call_scenario'], ['mcptt', 'protected']),
     # RFC 3711 section 3.4: a call held during an announced transfer goes on under a downloaded CSK with its SRTCP
     # index (TS 33.180 clause 5.8.2).
     lab(

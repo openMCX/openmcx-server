@@ -88,7 +88,7 @@ bool DataServer::pre_session_refused(const SipMessage &request, const User &user
 // listener, "a=setup:passive" (the client connects), "a=sendrecv", the MCData signalling and payload types.
 MsrpMedia DataServer::pre_session_media(const PreSession &pre) const {
   auto media = pre.local;
-  media.setup = "passive";
+  media.setup = pre.active ? "active" : "passive"; // lab_hooks.hpp msrp-active-pre: this function connects
   media.direction = "sendrecv";
   media.accept_types = {mcdata::signalling_mime, mcdata::payload_mime};
   return media;
@@ -107,10 +107,17 @@ SipResponse DataServer::pre_session_invite(const SipMessage &request, const User
   SipResponse response;
   if (pre_session_refused(request, user, response)) return response;
   MsrpMedia offer;
+  std::optional<msrp::TlsConfig> tls;
+  MsrpAnswerPlan plan;
   try {
     offer = parse_msrp_sdp(sdp.body);
     if (offer.path.empty() || !offer.port) throw std::runtime_error("no MSRP URI in the offer");
-    if (offer.setup == "passive") throw std::runtime_error("an offer that listens: both sides would");
+    // RFC 4145 section 4.1 and RFC 4975 section 14 (msrp_answer_plan): an offer that would listen ("passive"), both
+    // sides would; an msrps offer this function has no certificate for.
+    if (offer.secure) tls = msrp_tls(offer);
+    plan = msrp_answer_plan(offer.setup, offer.port, offer.secure, tls.has_value(), true);
+    if (plan.refused) throw std::runtime_error(plan.reason);
+    (void)msrp::parse_uri(offer.path);
   } catch (const std::exception &error) {
     event("mcdata_pre_session_refused", {{"user_id", user.id}, {"reason", error.what()}});
     response.status_code = 488;
@@ -120,30 +127,49 @@ SipResponse DataServer::pre_session_invite(const SipMessage &request, const User
   pre->dialog = request.dialog_id;
   pre->owner = user.id;
   pre->sip = user.sip;
+  pre->client = offer;
   if (const auto registration = registration_call_ids_.find(user.sip); registration != registration_call_ids_.end())
     pre->registration = registration->second;
   pre->uri = session_service_ + ";mcdata-pre-session=" + random_id();
   pre->endpoint = std::make_shared<msrp::Endpoint>();
   const auto address = media_address();
-  try {
-    const auto local = pre->endpoint->listen(address, {{},
-                                                       [this, dialog = pre->dialog](std::string_view reason) {
-                                                         event("mcdata_pre_session_msrp_closed",
-                                                               {{"dialog", dialog}, {"reason", std::string(reason)}});
-                                                       },
-                                                       {},
-                                                       {}});
-    pre->endpoint->keep_listening();
-    pre->local.secure = local.secure;
+  // Lab only (lab_hooks.hpp msrp-active-pre): the answer says "a=setup:active", to an offer that listens
+  // (msrp_answer_plan): this function connects to the client's MSRP URI for each communication over the session
+  // (pre_session_attach), and listens on none; its own MSRP URI names port 9 (RFC 4145 section 4.1: an active endpoint
+  // has no port to be connected to).
+  if (plan.setup == "active" && lab_.take("msrp-active-pre", user.id)) {
+    pre->active = true;
+    pre->local.secure = offer.secure;
     pre->local.address = address;
-    pre->local.port = local.port;
-    pre->local.path = local.text();
-  } catch (const std::exception &error) {
-    event("mcdata_pre_session_refused", {{"user_id", user.id}, {"reason", error.what()}});
-    response.status_code = 500;
-    return response;
-  }
+    pre->local.port = 9;
+    pre->local.path = msrp::Uri{address, msrp::random_ident(), "tcp", 9, offer.secure}.text();
+    event("mcdata_lab_reaction",
+          {{"reaction", "msrp-active-pre"}, {"user_id", user.id}, {"dialog", pre->dialog}, {"tls", offer.secure}});
+  } else
+    try {
+      // TS 24.582 clause 12 with RFC 4975 section 14: an msrps session listens with TLS, the client the TLS client.
+      const auto local = pre->endpoint->listen(address,
+                                               {{},
+                                                [this, dialog = pre->dialog](std::string_view reason) {
+                                                  event("mcdata_pre_session_msrp_closed",
+                                                        {{"dialog", dialog}, {"reason", std::string(reason)}});
+                                                },
+                                                {},
+                                                {}},
+                                               tls ? &*tls : nullptr);
+      pre->endpoint->keep_listening();
+      pre->local.secure = local.secure;
+      pre->local.address = address;
+      pre->local.port = local.port;
+      pre->local.path = local.text();
+    } catch (const std::exception &error) {
+      event("mcdata_pre_session_refused", {{"user_id", user.id}, {"reason", error.what()}});
+      response.status_code = 500;
+      return response;
+    }
   pre->local = pre_session_media(*pre);
+  // RFC 8122 section 5 (RFC 4975 section 14.4): this function's certificate, for the client to check.
+  if (tls) pre->local.fingerprint = msrp::certificate_fingerprint(tls->cert_file);
   pre->sdp = msrp_sdp(pre->local, 1);
   pre_sessions_[pre->dialog] = pre;
   response.status_code = 200;
@@ -156,6 +182,8 @@ SipResponse DataServer::pre_session_invite(const SipMessage &request, const User
                                         {"session_uri", pre->uri},
                                         {"dialog", pre->dialog},
                                         {"msrp_port", pre->local.port},
+                                        {"setup", pre->local.setup},
+                                        {"tls", pre->local.secure},
                                         {"ice_offered", sdp.body.find("a=candidate") != std::string::npos}});
   return response;
 }
@@ -514,8 +542,7 @@ void DataServer::pre_session_originate(const std::string &dialog, ReferEntry ent
     return fail(std::string(get_header(answer.headers, "Warning")), answer.status_code);
   }
   // TS 24.582 clause 12: the communication uses the session's MSRP media; the listener media_invite opened goes.
-  leg->endpoint = pre->endpoint;
-  leg->endpoint->set_callbacks(media_callbacks(leg));
+  pre_session_attach(*pre, leg);
   leg->sdp = pre->sdp;
   pre->identity = answer.contact_uri.empty() ? session_identity(leg->key) : answer.contact_uri;
   mcdata::Info info;
@@ -561,10 +588,37 @@ void DataServer::pre_session_leave(const std::string &dialog) {
 }
 
 //------------------------------------------------------------------------------
-// The session is free again: no communication, the MSRP media waiting for the next connection.
+// TS 24.582 clause 12 (clause 6.2 at the participating function): a communication over the session takes the session's
+// MSRP media. This function listening (the session answered "passive"): the session's listener, to which the client
+// connects. This function connecting (lab_hooks.hpp msrp-active-pre, the session answered "active"): a new connection
+// to the client's MSRP URI of the session, bound by its empty SEND (RFC 6135), over TLS for an msrps session with the
+// client's certificate checked (msrp_tls); it carries the communication's data and closes with it (pre_session_idle,
+// TS 24.582 clause 8).
+void DataServer::pre_session_attach(PreSession &pre, const std::shared_ptr<MediaSession> &leg) {
+  if (pre.active) {
+    pre.endpoint = std::make_shared<msrp::Endpoint>();
+    try {
+      const auto tls = pre.client.secure ? msrp_tls(pre.client) : std::nullopt;
+      pre.endpoint->connect(msrp::parse_uri(pre.client.path), msrp::parse_uri(pre.local.path), media_callbacks(leg),
+                            tls ? &*tls : nullptr);
+      event("mcdata_pre_session_msrp_connect",
+            {{"user_id", pre.owner}, {"dialog", pre.dialog}, {"peer", pre.client.path}, {"tls", pre.client.secure}});
+    } catch (const std::exception &error) {
+      event("mcdata_pre_session_msrp_connect_failed",
+            {{"user_id", pre.owner}, {"dialog", pre.dialog}, {"reason", error.what()}});
+    }
+  }
+  leg->endpoint = pre.endpoint;
+  leg->endpoint->set_callbacks(media_callbacks(leg));
+}
+
+//------------------------------------------------------------------------------
+// The session is free again: no communication, the MSRP media waiting for the next connection (this function
+// connecting: the communication's connection closed, TS 24.582 clause 8).
 void DataServer::pre_session_idle(PreSession &pre) {
   pre.communication.clear();
   pre.identity.clear();
+  if (pre.active) pre.endpoint->close();
   pre.endpoint->set_callbacks({{},
                                [this, dialog = pre.dialog](std::string_view reason) {
                                  event("mcdata_pre_session_msrp_closed",

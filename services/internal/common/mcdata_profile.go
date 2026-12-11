@@ -23,7 +23,8 @@ import (
 // conforms to the schema of TS 24.484 clause 10.3.2.3. The record maps to the schema's elements:
 //
 //   - the identity: the "XUI-URI" attribute and <Common>/<MCDataUserID>; <MissionCriticalOrganization>;
-//   - the one-to-one targets: <Common>/<One-to-One-Communication>, each with the KMS in <MCData-ID-KMSURI>;
+//   - the one-to-one targets: <Common>/<One-to-One-Communication>, each with the KMS in <MCData-ID-KMSURI>, and in its
+//     <anyExt> the <EmergencyCall> with the <MCDataPrivateRecipient> of an emergency one-to-one communication;
 //   - <TxRxControl> with <MaxData1To1>; <GroupEmergencyAlert> from the alert groups;
 //   - the groups of which the user is an MCData member: <OnNetwork>/<MCDataGroupInfo> with the GMS, the IdMS token
 //     endpoint and the KMS; <MaxAffiliationsN2>, <ImplicitAffiliations>, <One-To-One-EmergencyAlert>;
@@ -82,6 +83,15 @@ type mcdataTxRxControl struct {
 // TS 24.484 clause 10.3.2.3: the One-to-One-CommunicationType, the list of <One-to-One-CommunicationListEntry>.
 type mcdataOneToOne struct {
 	Entries []mcdataOneToOneEntry `xml:"One-to-One-CommunicationListEntry"`
+	AnyExt  *mcdataOneToOneExt    `xml:"anyExt,omitempty"`
+}
+
+// ------------------------------------------------------------------------------
+// TS 24.484 clause 10.3.2.1 item 8 j ii: the <anyExt> of <Common>/<One-to-One-Communication>, with the <EmergencyCall>
+// whose <MCDataPrivateRecipient> authorises an emergency one-to-one communication (clause 10.3.2.7; TS 24.282 clause
+// 6.2.8.3.1.1).
+type mcdataOneToOneExt struct {
+	EmergencyCall profileElement
 }
 
 // ------------------------------------------------------------------------------
@@ -194,35 +204,61 @@ func mcdataProfileRights(user User) []profileRight {
 }
 
 // ------------------------------------------------------------------------------
+// TS 24.484 clause 10.3.2.3 EmergencyCallType: an <EmergencyCall> with its <MCDataGroupInitiation> (the group of
+// TS 24.282 clause 6.2.8.1.8 1): the record's emergency group, "UseCurrentlySelectedGroup" when none is named) and its
+// <MCDataPrivateRecipient>, both of which the schema's sequence requires.
+//
+// The <MCDataPrivateRecipient> <entry> (clause 10.3.2.7; TS 24.282 clauses 6.2.8.3.1.1 1)a), b) and 6.3.7.2.6): any
+// target ("LocallyDetermined") with emergency_private_any or several emergency_private_recipients (the schema holds
+// one; the server checks the list), the single recipient ("UsePreConfigured" with its MCData ID), else no target
+// ("UsePreConfigured" without a <uri-entry> value). This system has no off-network ProSe user: a zero <User-Info-ID>
+// in the <ProSeUserID-entry> the schema requires stands for none.
+func mcdataEmergencyCallElement(policy *MCDataPolicy) profileElement {
+	name := func(local string) xml.Name { return xml.Name{Space: mcdataProfileNS, Local: local} }
+	entry := func(info, uri string) profileElement {
+		return profileElement{XMLName: name("entry"), Attrs: []xml.Attr{{Name: xml.Name{Local: "entry-info"}, Value: info}},
+			Children: []profileElement{{XMLName: name("uri-entry"), Text: uri}}}
+	}
+	group := policy.EmergencyGroupEntry
+	if group == "none" {
+		group = ""
+	}
+	initiation := groupInitiationEntry(group)
+	info, uri := "UsePreConfigured", ""
+	switch {
+	case policy.EmergencyPrivateAny || len(policy.EmergencyPrivateRecipients) > 1:
+		info = "LocallyDetermined"
+	case len(policy.EmergencyPrivateRecipients) == 1:
+		uri = policy.EmergencyPrivateRecipients[0]
+	}
+	return profileElement{XMLName: name("EmergencyCall"), Children: []profileElement{
+		{XMLName: name("MCDataGroupInitiation"), Children: []profileElement{entry(initiation.EntryInfo, initiation.URI)}},
+		{XMLName: name("MCDataPrivateRecipient"), Children: []profileElement{entry(info, uri),
+			{XMLName: name("ProSeUserID-entry"), Attrs: []xml.Attr{{Name: xml.Name{Local: "index"}, Value: "0"}},
+				Children: []profileElement{{XMLName: name("User-Info-ID"), Text: "00"}}}}}}}
+}
+
+// ------------------------------------------------------------------------------
 // TS 24.484 clause 10.3.2.1 item 11 b xx H) and the MCDataGroupCallType of clause 10.3.2.3: the <MCData-group-call>
-// element of the actions' <anyExt>, with the <EmergencyCall> (its <MCDataGroupInitiation> and the
-// <MCDataPrivateRecipient> the schema's sequence requires; this system has no off-network ProSe user, a zero
-// <User-Info-ID> stands for none) and the <ImminentPerilCall> (TS 24.282 clause 6.2.8.1.8). Nil for "none".
+// element of the actions' <anyExt>, with the <EmergencyCall> (mcdataEmergencyCallElement: the client reads its
+// <MCDataGroupInitiation>, TS 24.282 clause 6.2.8.1.8; its <MCDataPrivateRecipient>, which the schema requires, is the
+// same as the one of <One-to-One-Communication>, the one TS 24.282 clause 6.2.8.3.1.1 reads) and the
+// <ImminentPerilCall> (TS 24.282 clause 6.2.8.1.8). Nil for "none".
 func mcdataGroupCallElement(policy *MCDataPolicy) *profileElement {
 	if policy.EmergencyGroupEntry == "none" {
 		return nil
 	}
 	name := func(local string) xml.Name { return xml.Name{Space: mcdataProfileNS, Local: local} }
-	entry := func(group string) profileElement {
-		e := groupInitiationEntry(group)
-		return profileElement{XMLName: name("entry"), Attrs: []xml.Attr{{Name: xml.Name{Local: "entry-info"}, Value: e.EntryInfo}},
-			Children: []profileElement{{XMLName: name("uri-entry"), Text: e.URI}}}
-	}
-	initiation := func(group string) profileElement {
-		return profileElement{XMLName: name("MCDataGroupInitiation"), Children: []profileElement{entry(group)}}
-	}
-	recipient := profileElement{XMLName: name("MCDataPrivateRecipient"), Children: []profileElement{
-		{XMLName: name("entry"), Attrs: []xml.Attr{{Name: xml.Name{Local: "entry-info"}, Value: "LocallyDetermined"}},
-			Children: []profileElement{{XMLName: name("uri-entry")}}},
-		{XMLName: name("ProSeUserID-entry"), Attrs: []xml.Attr{{Name: xml.Name{Local: "index"}, Value: "0"}},
-			Children: []profileElement{{XMLName: name("User-Info-ID"), Text: "00"}}}}}
-	imminent := policy.ImminentGroupEntry
-	if imminent == "none" {
-		imminent = ""
+	imminent := groupInitiationEntry(policy.ImminentGroupEntry)
+	if policy.ImminentGroupEntry == "none" {
+		imminent = groupInitiationEntry("")
 	}
 	return &profileElement{XMLName: name("MCData-group-call"), Children: []profileElement{
-		{XMLName: name("EmergencyCall"), Children: []profileElement{initiation(policy.EmergencyGroupEntry), recipient}},
-		{XMLName: name("ImminentPerilCall"), Children: []profileElement{initiation(imminent)}}}}
+		mcdataEmergencyCallElement(policy),
+		{XMLName: name("ImminentPerilCall"), Children: []profileElement{{XMLName: name("MCDataGroupInitiation"),
+			Children: []profileElement{{XMLName: name("entry"),
+				Attrs:    []xml.Attr{{Name: xml.Name{Local: "entry-info"}, Value: imminent.EntryInfo}},
+				Children: []profileElement{{XMLName: name("uri-entry"), Text: imminent.URI}}}}}}}}}
 }
 
 // ------------------------------------------------------------------------------
@@ -268,6 +304,15 @@ func (svc *service) mcdataProfileXML(user User) mcdataProfileXML {
 	}
 	if len(policy.Targets) > 0 {
 		doc.Common.OneToOne = oneToOne(policy.Targets, policy.TargetKMS)
+	}
+	// TS 24.484 clause 10.3.2.1 item 8 j ii: the <EmergencyCall> of the <anyExt> of <One-to-One-Communication>, the one
+	// TS 24.282 clause 6.2.8.3.1.1 reads, with <allow-emergency-private-call> (an <One-to-One-Communication> without
+	// entries when the record names no targets: the schema's list is minOccurs 0).
+	if policy.EmergencyPrivate {
+		if doc.Common.OneToOne == nil {
+			doc.Common.OneToOne = &mcdataOneToOne{}
+		}
+		doc.Common.OneToOne.AnyExt = &mcdataOneToOneExt{EmergencyCall: mcdataEmergencyCallElement(policy)}
 	}
 	if len(policy.IncomingFrom) > 0 {
 		doc.OnNetwork.AnyExt.IncomingList = oneToOne(policy.IncomingFrom, nil)

@@ -199,23 +199,22 @@ SipResponse DataServer::pre_session_adhoc(const SipMessage &request, const User 
     invite.parts.push_back({resource_lists_mime, resource_list_xml(targets)});
   if (refer.rejoin && info.participant_criteria.empty()) {
     // Clause 24.3.4.2.1: the communication the MCData session identity names; its ad hoc group's other members are
-    // the called users (as this server takes an on-demand rejoin, clause 24.4.4.1.1: a communication anew).
+    // the called users (as this server takes an on-demand rejoin, clause 24.4.4.1.1: a communication anew on the same
+    // ad hoc group, so no resource list: adhoc_recipients makes a new group of one).
     constexpr std::string_view tag = ";mcdata-session=";
     const auto at = refer.session_identity.find(tag);
     std::string key = at == std::string::npos ? std::string() : refer.session_identity.substr(at + tag.size());
     key = key.substr(0, key.find_first_of(";?>"));
-    std::vector<std::string> members;
+    bool members = false;
     if (const auto group = adhoc_session_groups_.find(key); group != adhoc_session_groups_.end()) {
       info.request_uri = group->second;
       if (const auto found = adhoc_groups_.find(group->second); found != adhoc_groups_.end())
-        for (const auto &member : found->second.members)
-          if (member != user.id) members.push_back(member);
+        members = std::ranges::any_of(found->second.members, [&](const auto &member) { return member != user.id; });
     }
-    if (members.empty()) {
+    if (!members) {
       event("mcdata_pre_refer_refused", {{"user_id", user.id}, {"reason", "no ad hoc group communication to rejoin"}});
       return reject(404, "", user.id, "pre-established-adhoc");
     }
-    invite.parts.push_back({resource_lists_mime, resource_list_xml(members)});
     invite.parts[1].body = mcdata::info_xml(info);
   }
   pre->communication = "adhoc";
@@ -246,8 +245,7 @@ SipResponse DataServer::pre_session_adhoc(const SipMessage &request, const User 
     return refused;
   }
   // TS 24.582 clause 12: the communication uses the session's MSRP media; the listener media_invite opened goes.
-  leg->endpoint = pre->endpoint;
-  leg->endpoint->set_callbacks(media_callbacks(leg));
+  pre_session_attach(*pre, leg);
   leg->sdp = pre->sdp;
   pre->identity = answer.contact_uri.empty() ? session_identity(leg->key) : answer.contact_uri;
   adhoc_session_groups_[leg->key] = leg->group;

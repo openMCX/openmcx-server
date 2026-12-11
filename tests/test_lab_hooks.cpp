@@ -98,7 +98,8 @@ static void ActionsAndDisarm() {
   assert(hooks.armed_count() == 0);
   assert(hooks.command("refuse-adhoc 403 188 user is not allowed").kind == Kind::armed);
   // invite-hold / msrp-active <MCData ID>: one user's next media plane INVITE (step 6 package N5b)
-  for (const char *verb : {"invite-hold", "msrp-active"}) {
+  // msrp-active-pre <MCData ID>: one user's next pre-established session INVITE (TS 24.582 clause 12)
+  for (const char *verb : {"invite-hold", "msrp-active", "msrp-active-pre"}) {
     assert(hooks.command(verb).kind == Kind::refused);
     assert(hooks.command(std::string(verb) + " sip:a@x sip:b@x").kind == Kind::refused);
     assert(hooks.command(std::string(verb) + " sip:alice@mcx.test").kind == Kind::armed);
@@ -106,6 +107,13 @@ static void ActionsAndDisarm() {
     assert(hooks.take(verb, "sip:alice@mcx.test"));
     assert(!hooks.take(verb, "sip:alice@mcx.test"));
   }
+  // the pre-established form is a reaction of its own: arming it leaves the on-demand one unarmed, and the other way
+  assert(hooks.command("msrp-active-pre sip:alice@mcx.test").kind == Kind::armed);
+  assert(!hooks.take("msrp-active", "sip:alice@mcx.test"));
+  assert(hooks.take("msrp-active-pre", "sip:alice@mcx.test"));
+  assert(hooks.command("msrp-active sip:alice@mcx.test").kind == Kind::armed);
+  assert(!hooks.take("msrp-active-pre", "sip:alice@mcx.test"));
+  assert(hooks.take("msrp-active", "sip:alice@mcx.test"));
   assert(hooks.command("pre-hold").kind == Kind::armed);
   assert(hooks.command("disarm").kind == Kind::action);
   assert(hooks.armed_count() == 0 && !hooks.take("pre-hold"));

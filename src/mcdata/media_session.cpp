@@ -8,6 +8,8 @@
 
 #include "data_server.hpp"
 
+#include <filesystem>
+
 namespace mcx {
 
 //------------------------------------------------------------------------------
@@ -54,12 +56,17 @@ std::string DataServer::media_address() const {
 //------------------------------------------------------------------------------
 // Helper: this server's own MSRP end of a leg, listening (setup "passive"), from which the SDP offer or answer of
 // the leg is built.
-MsrpMedia DataServer::media_offer(const std::shared_ptr<MediaSession> &session) {
+MsrpMedia DataServer::media_offer(const std::shared_ptr<MediaSession> &session, const MsrpMedia *client) {
   session->endpoint = std::make_unique<msrp::Endpoint>();
   const auto address = media_address();
-  const auto local = session->endpoint->listen(address, media_callbacks(session));
+  // RFC 4975 section 14: an msrps offer is answered msrps, this server the TLS server of the client's connection.
+  const auto tls = client && client->secure ? msrp_tls(*client) : std::nullopt;
+  if (client && client->secure && !tls) throw std::runtime_error("an msrps offer and no TLS certificate");
+  const auto local = session->endpoint->listen(address, media_callbacks(session), tls ? &*tls : nullptr);
   MsrpMedia media;
   media.secure = local.secure;
+  // RFC 8122 section 5 (RFC 4975 section 14.4): this server's certificate, for the client to check.
+  if (tls) media.fingerprint = msrp::certificate_fingerprint(tls->cert_file);
   media.address = address;
   media.port = local.port;
   media.path = local.text();
@@ -67,6 +74,26 @@ MsrpMedia DataServer::media_offer(const std::shared_ptr<MediaSession> &session) 
   media.direction = "recvonly";
   media.accept_types = {mcdata::signalling_mime, mcdata::payload_mime};
   return media;
+}
+
+//------------------------------------------------------------------------------
+// RFC 4975 sections 5.4, 14.2 and 14.4: this server's TLS toward an msrps client, from the TLS files of its SIP and
+// HTTP flows (tls.ca_file, tls.cert_file, tls.key_file): the client's certificate must chain to the CA, and either have
+// the fingerprint of the client's SDP or name the host of its MSRP URI.
+std::optional<msrp::TlsConfig> DataServer::msrp_tls(const MsrpMedia &client) const {
+  const auto tls = cfg_.value("tls", Json::object());
+  const auto file = [&](const char *field) {
+    const auto path = tls.value(field, std::string());
+    return !path.empty() && std::filesystem::is_regular_file(path) ? path : std::string();
+  };
+  msrp::TlsConfig config{file("ca_file"), file("cert_file"), file("key_file"), {}, client.fingerprint};
+  if (config.ca_file.empty() || config.cert_file.empty() || config.key_file.empty()) return std::nullopt;
+  try {
+    config.expected_name = client.path.empty() ? client.address : msrp::parse_uri(client.path).host;
+  } catch (const std::exception &) {
+    config.expected_name = client.address;
+  }
+  return config;
 }
 
 //------------------------------------------------------------------------------
@@ -81,9 +108,11 @@ void DataServer::media_connect_if_passive(const std::shared_ptr<MediaSession> &l
   try {
     const auto media = parse_msrp_sdp(sdp);
     if (media.setup != "passive") return;
-    leg->endpoint->connect(msrp::parse_uri(media.path), leg->endpoint->local(),
-                           media_callbacks(leg));
-    event("mcdata_media_connected", {{"target", leg->target}, {"setup", "active"}});
+    // RFC 4975 section 14: an msrps recipient is connected to over TLS, its certificate checked (msrp_tls).
+    const auto tls = media.secure ? msrp_tls(media) : std::nullopt;
+    leg->endpoint->connect(msrp::parse_uri(media.path), leg->endpoint->local(), media_callbacks(leg),
+                           tls ? &*tls : nullptr);
+    event("mcdata_media_connected", {{"target", leg->target}, {"setup", "active"}, {"tls", media.secure}});
   } catch (const std::exception &error) {
     event("mcdata_media_connect_failed", {{"target", leg->target}, {"reason", error.what()}});
   }
@@ -369,30 +398,35 @@ SipResponse DataServer::media_invite_from(const SipMessage &request, User &user)
                             : info.emergency == true                                        ? "emergency"
                                                                                             : "normal";
   MsrpMedia answer;
-  const auto leg = media_invite_leg(request, user, invite, level, answer);
+  const auto leg = media_invite_leg(request, user, invite, level, offer, answer);
   // TS 24.282 clause 21.3.1: what the copies of the communication in the message store are made from.
   leg->request_type = info.request_type;
   leg->file_selector = invite.file_offer.selector;
   leg->file_signalling = invite.file_offer.signalling;
   // Lab only (lab_hooks.hpp msrp-active): the answer says "a=setup:active" and this server connects to the client's
   // MSRP URI (RFC 4145, RFC 6135: its empty SEND binds the connection), the client being the passive endpoint (TS 24.582
-  // clauses 6.1.1.2.1 2)b), 6.1.2.2.1 2)b), 7.1.2.1 2)b)).
-  if (lab_.take("msrp-active", user.id)) {
+  // clauses 6.1.1.2.1 2)b), 6.1.2.2.1 2)b), 7.1.2.1 2)b)); to an msrps offer over TLS, this server the TLS client and
+  // the client's certificate checked (msrp_tls, RFC 4975 sections 5.4 and 14.4). Taken only by an offer that listens
+  // (msrp_answer_plan): an offerer that only connects is listened for, the hook left armed.
+  const bool connectable = msrp_answer_plan(offer.setup, offer.port, offer.secure, true, true).setup == "active";
+  if (connectable && lab_.take("msrp-active", user.id)) {
     answer.setup = "active";
     leg->sdp = msrp_sdp(answer, 1);
     const auto peer = msrp::parse_uri(offer.path);
     const auto local = leg->endpoint->local();
     const auto dialog = request.dialog_id;
-    pending_.push_back([this, dialog, peer, local] {
+    const auto tls = offer.secure ? msrp_tls(offer) : std::nullopt;
+    pending_.push_back([this, dialog, peer, local, tls] {
       const auto active = media_session(dialog);
       if (!active || !active->endpoint) return;
       try {
-        active->endpoint->connect(peer, local, media_callbacks(active));
+        active->endpoint->connect(peer, local, media_callbacks(active), tls ? &*tls : nullptr);
       } catch (const std::exception &error) {
         event("mcdata_lab_msrp_active_failed", {{"dialog", dialog}, {"reason", error.what()}});
       }
     });
-    event("mcdata_lab_reaction", {{"reaction", "msrp-active"}, {"user_id", user.id}, {"dialog", dialog}});
+    event("mcdata_lab_reaction",
+          {{"reaction", "msrp-active"}, {"user_id", user.id}, {"dialog", dialog}, {"tls", offer.secure}});
   }
 
   // TS 24.282 clause 10.2.5.4.4: the inviting client of a one-to-one file over the media plane is answered upon
@@ -611,10 +645,15 @@ std::optional<SipResponse> DataServer::media_invite_sdp_offer(const User &user, 
     response.status_code = 488;
     return response;
   }
-  if (offer.setup == "passive") {
+  // RFC 4145 section 4.1 and RFC 4975 section 14 (msrp_answer_plan): an offer that listens (both sides would), or an
+  // msrps offer this server has no certificate for.
+  if (const auto plan =
+          msrp_answer_plan(offer.setup, offer.port, offer.secure, !offer.secure || msrp_tls(offer), false);
+      plan.refused) {
+    event("mcdata_media_sdp_rejected", {{"user_id", user.id}, {"reason", plan.reason}});
     response.status_code = 488;
     return response;
-  } // both sides would listen
+  }
   // TS 24.282 clauses 9.2.3.3, 9.2.4.3 and 10.2.5.3: the PCK of a one-to-one communication reaches the
   // recipient unchanged in this function's own offer; a group has no PCK.
   if (!offer.key_mgmt.empty()) {
@@ -731,7 +770,8 @@ std::optional<SipResponse> DataServer::media_invite_priority(const SipMessage &r
 // communication, with this server's own MSRP end (the SDP answer, returned in answer), kept in media_.
 std::shared_ptr<DataServer::MediaSession> DataServer::media_invite_leg(const SipMessage &request, const User &user,
                                                                        const MediaInvite &invite,
-                                                                       const std::string &level, MsrpMedia &answer) {
+                                                                       const std::string &level, const MsrpMedia &offer,
+                                                                       MsrpMedia &answer) {
   const bool session = invite.session, file_request = invite.file_request;
   auto leg = std::make_shared<MediaSession>();
   leg->dialog = request.dialog_id;
@@ -754,7 +794,7 @@ std::shared_ptr<DataServer::MediaSession> DataServer::media_invite_leg(const Sip
   leg->started = monotonic_ms();
   leg->deadline = monotonic_ms() +
                   cfg_.at("mcdata").value("media", Json::object()).value(session ? "idle_ms" : "session_ms", 60000u);
-  answer = media_offer(leg);
+  answer = media_offer(leg, &offer);
   if (file_request) {
     // TS 24.282 clause 10.2.5.3.2: the answer names the signalling type and repeats the selector.
     answer.accept_types = {std::string(mcdata::signalling_mime)};

@@ -599,9 +599,14 @@ What the present standalone edition of OpenMCS does not do, and the limits of wh
   has it, and is cancelled on a group SDS session. An emergency one-to-one communication (on demand, upgraded by
   re-INVITE, or over a pre-established session) is authorised by `<allow-emergency-private-call>` with the target among
   the `<MCDataPrivateRecipient>` entries of §6.3.7.2.6 (`mcdata.emergency_private_recipients`) or any target
-  (`mcdata.emergency_private_any`, "LocallyDetermined"); these are read from the user's record and not written into
-  the MCData user profile document, whose `<EmergencyCall>` needs a ProSe entry. Fixed: such an FD used to be refused
-  with 403 and no Warning, and the recipient list was not checked.
+  (`mcdata.emergency_private_any`, "LocallyDetermined"); the server reads these from the user's record. The CMS
+  writes them into the MCData user profile document as the `<MCDataPrivateRecipient>` of the `<EmergencyCall>` in the
+  `<anyExt>` of `<Common>/<One-to-One-Communication>` (TS 24.484 §10.3.2.1 item 8 j ii, §10.3.2.7), where the client's
+  §6.2.8.3.1.1 looks: "LocallyDetermined" for any target or for several recipients (the schema holds one entry),
+  "UsePreConfigured" with the single recipient, "UsePreConfigured" without a `<uri-entry>` value for none. The
+  `<EmergencyCall>` of `<MCData-group-call>` carries the same recipient, which its schema type requires. Fixed: such
+  an FD used to be refused with 403 and no Warning, and the recipient list was not checked; the CMS used to put the
+  recipient only in `<MCData-group-call>`, always "LocallyDetermined".
 - **Size of a standalone SDS over the media plane.** A one-to-one SDS above `<max-data-size-sds-bytes>` of the
   service configuration, or a group or ad hoc group SDS above the group's limit (`<mcdata-max-data-in-single-request>`
   and `<mcdata-on-network-max-data-size-for-SDS>`), is refused by answering its MSRP SEND 403 and is not forwarded

@@ -69,12 +69,26 @@ std::size_t decode(std::string_view buffer, Message &out);
 std::string random_ident();
 
 //------------------------------------------------------------------------------
-// RFC 4975 section 14: MSRP over TLS ("msrps"): certificates from a trusted CA on both sides. The connecting side
-// checks that the listener's certificate names expected_name; the listening side requires a certificate from the
-// connector.
+// RFC 4975 section 14: MSRP over TLS ("msrps"): certificates from a trusted CA on both sides. The listening side
+// requires a certificate from the connector. The connecting side checks the listener's identity: with
+// expected_fingerprint (the "a=fingerprint" of the peer's SDP, RFC 8122 section 5: "<hash function> <hex:hex...>"), the
+// certificate the peer presents must have that fingerprint and its subjectAltName is not checked (RFC 4975 section
+// 14.4); without it, the certificate must name expected_name, the host of the peer's MSRP URI (RFC 4975 section 5.4):
+// a DNS name in a dNSName, an IPv4 or IPv6 literal in an iPAddress subjectAltName. A listening side given
+// expected_fingerprint checks the connector's certificate against it too.
 struct TlsConfig {
   std::string ca_file, cert_file, key_file, expected_name;
+  std::string expected_fingerprint;
 };
+
+//------------------------------------------------------------------------------
+// RFC 8122 section 5: the fingerprint of a PEM certificate file, "sha-256 AB:CD:...", for this endpoint's own SDP.
+std::string certificate_fingerprint(const std::string &cert_file);
+
+//------------------------------------------------------------------------------
+// RFC 8122 section 5: whether two fingerprint attribute values name the same certificate: the hash function's name
+// case-insensitively, the hex octets case-insensitively. Malformed values never match.
+bool same_fingerprint(std::string_view first, std::string_view second);
 
 //------------------------------------------------------------------------------
 // Other conformant forms of a SEND than the default: RFC 4975 section 7.1.2 "Success-Report: yes"; TS 24.582 clause
@@ -130,6 +144,18 @@ public:
   void keep_listening();
   // Replaces the callbacks given to listen() or connect(): the communication now using the endpoint.
   void set_callbacks(Callbacks callbacks);
+  // RFC 4975 sections 5.4 and 7.3 with RFC 6135 section 4 (TS 24.582 clauses 6.1.1.2.1 2.b, 6.1.1.3.1 2., 6.1.2.2.1
+  // 2.b, 7.1.2.1 2)b)): a listening endpoint whose peer is known from the SDP (its "a=path") takes a connection only
+  // when the first request on it is a SEND whose To-Path names this endpoint's session and whose From-Path names the
+  // peer's session (session matching by session-id); another first request is answered 481 (unless Failure-Report
+  // "no") and its connection closed, the listener waiting for the next one (refused_connections() counts them).
+  // Without it, the peer is learnt from the first request's From-Path. fingerprint: the "a=fingerprint" of the peer's
+  // SDP (RFC 4975 section 14.4, RFC 8122 section 5), which the certificate of an msrps connector must then have.
+  void expect_peer(const Uri &peer, const std::string &fingerprint = {});
+  std::size_t refused_connections() const;
+  // The connection alone ends; the listener, if there is one, waits for the next connection (TS 24.582 clause 12.1:
+  // the communication over a pre-established session ends, the session stays).
+  void disconnect();
   bool connected() const; // ready to send: connected, TLS handshake done, peer known
   bool secure() const;    // the connection runs over TLS and its handshake completed
   std::uint16_t port() const;

@@ -512,8 +512,13 @@ void McServer::pre_session_send(PreSession &session, const PreEstablishedMessage
     if (const auto leg = legs_.find(session.call_leg); leg != legs_.end()) socket = leg->second->floor.get();
   if (const auto relay = pre_session_relay(session)) socket = relay->floor.get();
   if (socket == nullptr) throw std::runtime_error("pre-established session without its control socket");
+  // RFC 8445 section 12: once the session's ICE completed, to the control channel's selected pair (TS 24.379
+  // clause 4.9; behind a NAT the client's mapped address, which the SDP's default address is not).
+  auto destination = std::pair<std::string, std::uint16_t>{session.remote->floor_address, session.remote->floor_port};
+  if (session.ice && session.ice->state() == IceState::Completed)
+    if (const auto selected = session.ice->selected(IceStream::Control, 1)) destination = *selected;
   try {
-    socket->send(bytes, session.remote->floor_address, session.remote->floor_port);
+    socket->send(bytes, destination.first, destination.second);
   } catch (const std::exception &error) {
     // A send failure is the call's (the state machine's retransmissions and timers decide), not the server's.
     event("pre_session_control_send_failed", {{"user_id", session.user}, {"reason", error.what()}});
@@ -1240,11 +1245,12 @@ void McServer::pre_session_answer(const std::shared_ptr<Leg> &leg, const SipResp
     offer.key_mgmt = response.local_media->key_mgmt;
     try {
       sip_.reinvite(session->dialog, offer, {},
-                    [this, dialog = session->dialog, id = leg->dialog, connect](const SipResponse &answer) {
+                    [this, dialog = session->dialog, id = leg->dialog, connect, response](const SipResponse &answer) {
                       const auto found = pre_sessions_.find(dialog);
                       if (found == pre_sessions_.end() || found->second->call_leg != id) return;
                       if (answer.status_code / 100 == 2) {
                         pre_session_send(*found->second, found->second->control->connect(connect, monotonic_ms()));
+                        pre_session_priority_reinvite(*found->second, response);
                         return;
                       }
                       pre_session_send(*found->second, found->second->control->disconnect(monotonic_ms(), std::nullopt,

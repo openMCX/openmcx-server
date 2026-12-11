@@ -12,16 +12,17 @@
 #include "mcx/keying.hpp"
 #include "mcx/security.hpp"
 
+#include <algorithm>
 #include <ctime>
 #include <exception>
 #include <limits>
 #include <map>
-#include <optional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
-#include <type_traits>
 #include <string>
+#include <type_traits>
 
 namespace mcx {
 //------------------------------------------------------------------------------
@@ -150,11 +151,12 @@ class ProtectedCall {
   }
 
   // TS 33.180 annex E.6.9 (Status bit 0: not revoked), annex E.6.4 (Activation time) and annex E.6.10 (Expiry
-  // time, 0 never expires): throws unless the key may be used now.
-  void valid(const keying::KeyMessage &key) const {
+  // time, 0 never expires): throws unless the key may be used now. The Activation time is when the key "is to be
+  // made active for transmission" (annex E.6.4): it bounds sending only ([transmit] false: receiving).
+  void valid(const keying::KeyMessage &key, bool transmit = true) const {
     const auto at = now();
-    if (!key.properties || !(key.properties->status & 1) || key.properties->activation_unix_seconds > at ||
-        expiry_of(*key.properties) <= at)
+    if (!key.properties || !(key.properties->status & 1) ||
+        (transmit && key.properties->activation_unix_seconds > at) || expiry_of(*key.properties) <= at)
       throw std::runtime_error("protected call key expired or revoked");
   }
 
@@ -204,8 +206,38 @@ class ProtectedCall {
     return output;
   }
 
-  // TS 33.180 clause 7.4.2 and clause 7.5: SRTP of group media under the selected GMK, diversified per sender by
-  // the GUK-ID (clause 5.2.3, annex F.1.3); a private call's PCK takes precedence.
+  // TS 33.180 clause 7.4.2: the GMK-ID of a received group media packet, the first half of its MKI (GMK-ID ||
+  // GUK-ID), which the 4-octet ROC follows (table E.2.2-1, RCCm3; RFC 7714 section 8: the MKI after the tag).
+  static std::uint32_t received_gmk_id(std::span<const std::uint8_t> packet) {
+    if (packet.size() < 12 + 16 + 8 + 4) throw std::invalid_argument("truncated SRTP");
+    const auto at = packet.size() - 12;
+    return (std::uint32_t(packet[at]) << 24) | (std::uint32_t(packet[at + 1]) << 16) |
+           (std::uint32_t(packet[at + 2]) << 8) | packet[at + 3];
+  }
+
+  // The GMK epoch a received packet is opened under: the one its MKI names (TS 33.180 clause 7.4.2: "To identify
+  // the security context from the media stream, a SRTP Master Key Identifier (MKI) is required"), when it is the
+  // selected one or a GMK of one of the selected one's MC group IDs (clause 5.7.1: "An MC client may have multiple
+  // active GMKs associated with a Group ID"). During a re-key (clause 5.7.2) the two ends of a call do not switch at
+  // the same instant: a sender's packets still under the old GMK, or already under the new one held ahead of its
+  // Activation time here (annex E.6.4), are opened alike. Whether the key may be used (annex E.6.9, E.6.10) is
+  // checked by the caller (valid).
+  std::uint32_t receiving_group(std::span<const std::uint8_t> packet) const {
+    const auto id = received_gmk_id(packet);
+    if (id == *active_group_) return id;
+    const auto found = group_epochs_.find(id);
+    if (found == group_epochs_.end()) throw std::runtime_error("group media under a GMK not held");
+    const auto &selected = group_epochs_.at(*active_group_).key.properties;
+    const auto &other = found->second.key.properties;
+    if (selected && other)
+      for (const auto &group : other->groups)
+        if (std::find(selected->groups.begin(), selected->groups.end(), group) != selected->groups.end()) return id;
+    throw std::runtime_error("group media under a GMK of another group");
+  }
+
+  // TS 33.180 clause 7.4.2 and clause 7.5: SRTP of group media, diversified per sender by the GUK-ID (clause 5.2.3,
+  // annex F.1.3): sent under the selected GMK (clause 5.7.1, the active one with the most recent Activation time),
+  // received under the GMK its MKI names (receiving_group); a private call's PCK takes precedence.
   std::vector<std::uint8_t> audio(std::span<const std::uint8_t> packet, const std::string &sender, bool protect) {
     if (active_private_) return private_audio(packet, protect);
     if (const auto selected = selected_group(); selected != active_group_) {
@@ -213,12 +245,12 @@ class ProtectedCall {
       next_group_.reset();
     }
     if (!active_group_ || sender.empty()) throw std::runtime_error("group media key or sender unavailable");
-    auto &epoch = group_epochs_.at(*active_group_);
+    auto &epoch = group_epochs_.at(protect ? *active_group_ : receiving_group(packet));
     auto *group_key_ = &epoch.key;
     auto &audio_ = epoch.audio;
     auto &retired_audio_ = epoch.retired;
     auto &media_use_ = epoch.uses;
-    valid(*group_key_);
+    valid(*group_key_, protect);
 
     const auto ssrc = wire_ssrc(packet, false);
     const StreamId id{ssrc, sender};
@@ -357,7 +389,8 @@ public:
   const std::optional<keying::KeyMessage> &floor_key() const { return floor_key_; }
 
   // TS 33.180 clause 7.3.3 and clause 7.4.2: selects a GMK epoch, keeping earlier unexpired epochs and their replay
-  // state; one ahead of its Activation time waits while the selected one is usable (select_group).
+  // state, under which received packets naming them by their MKI are still opened (receiving_group); one ahead of
+  // its Activation time waits while the selected one is usable (select_group), and is received under meanwhile.
   void set_group(const keying::KeyMessage &key) {
     if (!key.properties) throw std::runtime_error("GMK properties unavailable");
     auto found = group_epochs_.find(key.csb_id);
