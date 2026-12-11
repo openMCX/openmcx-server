@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Wire-level authorisation probes (sip_negative.py) in a running lab, from client-a's container.

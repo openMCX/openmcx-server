@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The 3GPP TLS profile of the services' TLS clients and servers: TS 33.210 clause 6.2, which TS 33.180 clause 6.1

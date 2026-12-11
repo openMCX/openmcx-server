@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The media storage function of the MCData content server: file upload and download over HTTP, transmission

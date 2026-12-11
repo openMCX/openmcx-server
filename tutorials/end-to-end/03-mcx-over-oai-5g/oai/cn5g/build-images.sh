@@ -50,7 +50,7 @@ for nf in "${nfs[@]}"; do
     apply() {  # <git work tree> <patch>...
       local tree=$1; shift
       for patch in "$@"; do
-        if ! git -C "$tree" -c user.name=openMCX -c user.email=noreply@openmcx.invalid am -q --3way "$patch"; then
+        if ! git -C "$tree" -c user.name=openMCS -c user.email=noreply@openmcx.invalid am -q --3way "$patch"; then
           git -C "$tree" am --abort || true
           echo "oai-cn5g-$nf: patch ${patch#"$HERE"/patches/} does not apply to $tree" >&2
           exit 1

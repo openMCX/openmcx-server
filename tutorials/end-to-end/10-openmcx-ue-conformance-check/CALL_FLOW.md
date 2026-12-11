@@ -1,4 +1,4 @@
-# Tutorial 10: call flow of TS 37.579-2 test 5.1 with the OpenMCX MC Client (Linux), step by step
+# Tutorial 10: call flow of TS 37.579-2 test 5.1 with the OpenMCS MC Client (Linux), step by step
 
 This page follows the [walk-through of test 5.1](README.md#3-run-the-test-steps) message by message. For each step of
 TS 37.579-2 V18.1.0 table 5.1.3.2-1 it gives:
@@ -6,10 +6,10 @@ TS 37.579-2 V18.1.0 table 5.1.3.2-1 it gives:
 - the messages the MC client sends and receives, with their frame numbers in the
   [reference capture](captures/linux-ue-decrypted.pcapng) (the SIP inside ESP in the clear; the same frame numbers as
   [the capture as on the wire](captures/linux-ue.pcap), see [Look at the captures](README.md#4-look-at-the-captures));
-- the points where OpenMCX or this tutorial **differs from the test's procedure**, marked **⚠ G*n*** and listed under
+- the points where OpenMCS or this tutorial **differs from the test's procedure**, marked **⚠ G*n*** and listed under
   [Gaps](#gaps) at the end.
 
-The MC client is the OpenMCX MC Client (Linux), service `mc-client`, on an IP network without 3GPP access. The OpenMCX
+The MC client is the OpenMCS MC Client (Linux), service `mc-client`, on an IP network without 3GPP access. The OpenMCS
 system takes the place of the system simulator, so this is a walk-through, not a conformance test.
 
 ## Actors
@@ -19,8 +19,8 @@ system takes the place of the system simulator, so this is a walk-through, not a
 | UE | the MC client `mc-client@mcx.test` | `172.31.109.104` |
 | P-CSCF | Kamailio with `docker/pcscf.cfg` | `172.31.109.60` |
 | SIP core | the S-CSCF and registrar (Kamailio) | `172.31.109.10` |
-| IdMS | OpenMCX IdMS | `172.31.109.40:8443` |
-| KMS | OpenMCX KMS | `172.31.109.43:8443` |
+| IdMS | OpenMCS IdMS | `172.31.109.40:8443` |
+| KMS | OpenMCS KMS | `172.31.109.43:8443` |
 | Proxy | home HTTP proxy, forward mode | `172.31.109.45:8443` |
 | CMS, GMS | configuration and group management servers, behind the proxy | `cms:8443`, `gms:8443` |
 | MCPTT | MCPTT server (also the CMS and GMS subscription target, see G4) | `172.31.109.20` |
@@ -149,7 +149,7 @@ sequenceDiagram
     participant UE
     participant PX as Proxy
     participant KMS
-    Note over UE,PX: ⚠ G3: the table sends steps 11-14 through the TLS tunnel to the HTTP proxy,<br/>OpenMCX sends them to the KMS directly
+    Note over UE,PX: ⚠ G3: the table sends steps 11-14 through the TLS tunnel to the HTTP proxy,<br/>OpenMCS sends them to the KMS directly
     UE->>KMS: TLS, server name kms (frame 613)
     UE->>KMS: (11) HTTP POST KMS Initialize with the access token, signed with the InK
     KMS->>UE: (12) 200, signed: KMS certificate (KPAK, Z_T, key period)
@@ -289,7 +289,7 @@ sequenceDiagram
 ## Gaps
 
 Each gap is one of:
-- **spec gap**: the specifications leave the detail open or contradict each other; OpenMCX keeps its behaviour and
+- **spec gap**: the specifications leave the detail open or contradict each other; OpenMCS keeps its behaviour and
   reports it ([Known limitations](../../../docs/LIMITATIONS.md));
 - **tutorial**: a choice of this tutorial or its test bed, not of the MC client.
 
@@ -299,5 +299,5 @@ Each gap is one of:
 | G2 | tutorial | SIP registration | The SIP core offers AKAv2-SHA-256 before AKAv1-MD5 (TS 33.203 clause 6.1.1) and the client answers the first; table 5.3.2.4.1-1 step 2 sends AKAv1-MD5 only, which the client also answers. | README, step 3 |
 | G3 | spec gap | 13-16 | The KMS requests go to the KMS directly. Table 5.3.2.3.1-1 steps 11-14 send them through the TLS tunnel to the HTTP proxy; TS 24.482 annex A.2.1.2 sends every request except those to the IdMS through the proxy; TS 33.180 clause 5.3.2 lets the client reach the KMS without it; and no configuration item tells the UE which applies. The option `security.kms_via_proxy` (off by default) of the Linux and Android clients sends them through the proxy. | Known limitations, "Home HTTP proxy" |
 | G4 | spec gap | 18, 19 | The configuration SUBSCRIBE goes to the MCPTT server's PSI: TS 24.484 clause 6.3.13.2.2 b) 2) names "the configured public service identity for performing subscription proxy function of the CMS", but no configuration item for it exists (Linux `cms.subscription_psi` and Android `mcptt.cms_subscription_psi` set one). The group SUBSCRIBEs go to the configured GMS-URI, in this tutorial the same PSI. | Known limitations, "CMS subscription proxy PSI" |
-| G5 | spec gap | 13-16, and every MIKEY-SAKKE use | TS 33.180 annex F.2.1.1 does not say whether ECCSI and SAKKE take the UID's 32 octets or its base64 text. The OpenMCX KMS uses the base64 text. The OpenMCX MC clients check the received key set with both forms and use the form that validates (the Linux client reports it in its status file as `key_management.uid_form`: `text` in this tutorial). | Known limitations, "MIKEY-SAKKE UID form" |
+| G5 | spec gap | 13-16, and every MIKEY-SAKKE use | TS 33.180 annex F.2.1.1 does not say whether ECCSI and SAKKE take the UID's 32 octets or its base64 text. The OpenMCS KMS uses the base64 text. The OpenMCS MC clients check the received key set with both forms and use the form that validates (the Linux client reports it in its status file as `key_management.uid_form`: `text` in this tutorial). | Known limitations, "MIKEY-SAKKE UID form" |
 | G6 | spec gap | 13-16 | The TrK and InK exchange follows TS 33.180 where its text is clear. Known limitations lists the details it leaves open: Signature-ID and TrK-ID, the key-wrap padding, the schema Id, AES-128-GCM and a Time without a zone. | Known limitations, "KMS request security (TrK/InK)" |

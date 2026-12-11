@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The group documents of the GMS: their store, their authorization, and the XCAP operations on them in the users

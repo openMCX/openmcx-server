@@ -1,4 +1,4 @@
-# Tutorial 4: tutorial 3 with the openMCX QoS RAN and core (github.com/openMCX/oai), on top of tutorial 3's
+# Tutorial 4: tutorial 3 with the openMCS QoS RAN and core (github.com/openMCS/oai), on top of tutorial 3's
 # docker-compose-5g-mcx.yaml: qos.sh runs compose with tutorial 3 as the project directory (./config, ./oai are
 # tutorial 3's) and TUTORIAL4_DIR set to this directory.
 #

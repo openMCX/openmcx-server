@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Requester authorisation and priority call conditions of the controlling function (TS 24.379 clause 6.3.3.1).

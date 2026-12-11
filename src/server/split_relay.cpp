@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Relays of calls, messages, subscriptions and media between the participating and controlling functions of a system (TS 24.379 clause 6.3.2).

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """The MCPTT server restarts: its clients learn it and are authorised and affiliated again.

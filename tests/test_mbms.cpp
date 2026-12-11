@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MBMS and 5G MBS media plane messages (include/mcx/mbms.hpp) and the MBMS usage information bodies

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Canonical XML 1.1 (W3C Recommendation 2 May 2008) of a document subset, with the processing of the attributes in

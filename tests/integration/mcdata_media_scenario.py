@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Exercise MCData over the media plane: standalone SDS (TS 24.282 clause 9.2.3, TS 24.582

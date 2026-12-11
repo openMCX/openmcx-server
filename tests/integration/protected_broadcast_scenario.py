@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Protected broadcast hierarchy calls (TS 33.180 clauses 7.3.4 and 7.3.5): the speech of a group-broadcast and of a

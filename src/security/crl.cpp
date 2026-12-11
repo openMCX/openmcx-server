@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Certificate revocation by CRLs on an OpenSSL TLS context (mcx/crl.hpp): the CRLs of a configured file and those

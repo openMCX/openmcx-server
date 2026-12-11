@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """The SIP core's network-initiated procedures of the reg event package in a running aka lab (TS 24.229 V19.7.0).

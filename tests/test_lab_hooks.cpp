@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The lab-only reactions of the MCData server (src/mcdata/lab_hooks.hpp): off unless the configuration enables them,

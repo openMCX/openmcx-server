@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MCPTT UE configuration document the CMS serves (TS 24.484 clause 8.2): the master document of the organisation

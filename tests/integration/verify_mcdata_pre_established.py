@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Check a capture of MCData pre-established sessions against TS 24.282 clauses 18.3 and 9.2.5 and TS 24.582 clause 12.

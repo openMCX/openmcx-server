@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MBMS usage information bodies of TS 24.379 annex F.2 and TS 24.281 annex F.2 (include/mcx/mbms_usage.hpp):

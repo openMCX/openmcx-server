@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Diameter user profile pull between the MCPTT server and the user database over a real SCTP peer (freeDiameter):

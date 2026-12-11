@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Dependency smoke test: reSIProcate (a SIP URI parsed), libxml2, the AMR-WB encoder and decoder (one frame each way)

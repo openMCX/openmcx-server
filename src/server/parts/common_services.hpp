@@ -1,8 +1,8 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
-// What the MC servers read from the common services: a document of the GMS or CMS (their OpenMCX internal
+// What the MC servers read from the common services: a document of the GMS or CMS (their OpenMCS internal
 // interface), and the check of access tokens against IdMS's keys. Shared by the MCPTT and MCVideo servers (McServer)
 // and the MCData server (DataServer).
 //
@@ -46,12 +46,12 @@ private:
 
 //------------------------------------------------------------------------------
 // TS 33.180 clause 5.1.2 with TS 24.379 clause 7.3.3 (TS 24.282 clause 7.3.3): the claims of the access token of a
-// service authorisation (AccessTokens::verify), or none. A token of OpenMCX's IdMS (it has "mc_id") binds the
+// service authorisation (AccessTokens::verify), or none. A token of OpenMCS's IdMS (it has "mc_id") binds the
 // asserted public user identity ("sip_uri") and the client ("mc_client_id") as well.
 std::optional<Json> service_claims(AccessTokens &tokens, const std::string &token, const ServiceProfile &svc,
                                    const std::string &asserted, const std::string &client_id);
 
 //------------------------------------------------------------------------------
-// Helper: an access token of OpenMCX's IdMS, with its binding claims (service_claims).
+// Helper: an access token of OpenMCS's IdMS, with its binding claims (service_claims).
 bool openmcx_token(const Json &claims);
 } // namespace mcx

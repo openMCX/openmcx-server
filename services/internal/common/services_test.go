@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 package common
@@ -85,8 +85,8 @@ func TestVerifyTokenRejectsExpiredAndWrongAudience(test *testing.T) {
 
 // ------------------------------------------------------------------------------
 // TS 33.180 annex B.2.2 and B.11.2: an access token of another IdMS (a subject of its own, several audiences, the
-// OAuth client as client_id, no OpenMCX claims) is accepted; one without scope, client_id or MCPTT ID is not, nor an
-// OpenMCX token without its binding claims, nor an ID token.
+// OAuth client as client_id, no OpenMCS claims) is accepted; one without scope, client_id or MCPTT ID is not, nor an
+// OpenMCS token without its binding claims, nor an ID token.
 func TestVerifyAccessTokenClaims(test *testing.T) {
 	cfg, key := testConfig(), testKey(test)
 	sign := func(claims map[string]any) string {
@@ -102,7 +102,7 @@ func TestVerifyAccessTokenClaims(test *testing.T) {
 			"scope": "openid 3gpp:mc:ptt_service", "mcptt_id": "sip:alice@mcx.test"}
 	}
 	claims, err := VerifyAccessToken(sign(other()), &key.PublicKey, cfg.Issuer, cfg.ServerClientID, testNow)
-	if err != nil || claims.OpenMCX() || claims.MCPTTID != "sip:alice@mcx.test" {
+	if err != nil || claims.OpenMCS() || claims.MCPTTID != "sip:alice@mcx.test" {
 		test.Fatalf("another IdMS's access token: %+v %v", claims, err)
 	}
 	// TS 33.180 table B.2.2.2-1 and RFC 7519 sections 4.1.1 and 4.1.3: iss and aud are checked when present, so a
@@ -140,10 +140,10 @@ func TestVerifyAccessTokenClaims(test *testing.T) {
 		"not yet valid":  func(c map[string]any) { c["nbf"] = testNow.Add(time.Minute).Unix() },
 		"an ID token":    func(c map[string]any) { c["token_type"] = "id" },
 		"text iat":       func(c map[string]any) { c["iat"] = "now" },
-		"OpenMCX, no SIP": func(c map[string]any) {
+		"OpenMCS, no SIP": func(c map[string]any) {
 			c["mc_id"], c["token_type"], c["mc_client_id"] = "alice-mc", "access", "alice-device"
 		},
-		"OpenMCX, no type": func(c map[string]any) {
+		"OpenMCS, no type": func(c map[string]any) {
 			c["mc_id"], c["sip_uri"], c["mc_client_id"] = "alice-mc", "sip:alice@ims.mcx.test", "alice-device"
 		},
 	} {

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The configuration of the participating function's pre-activated MBMS bearers (include/mcx/multicast.hpp).

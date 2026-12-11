@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Verify the MBMS delivery of group call speech (TS 24.380 clause 10) from a capture at the MCPTT server.

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Incoming MCData SIP MESSAGE requests: the participating function's checks and the dispatch to the procedures.

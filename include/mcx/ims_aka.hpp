@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // IMS AKA in the UE: a software ISIM on the MILENAGE algorithm set (hostap's implementation, dependencies/hostap) with

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Which procedure a re-INVITE in the dialog of a pre-established session belongs to, the SDP answer to a call's

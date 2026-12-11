@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // IdMS: the IdM server of TS 24.482 clause 6.3.1, with the OpenID Connect authorization code flow and PKCE of
@@ -76,7 +76,7 @@ func (svc *service) jwks(writer http.ResponseWriter, _ *http.Request) {
 
 const (
 	maxAuthorizationState = 1024
-	// The longest state, nonce and acr_values accepted (OpenMCX limits).
+	// The longest state, nonce and acr_values accepted (OpenMCS limits).
 	maxAuthorizationParameter = 1024
 	// TS 33.180 table B.4.2.2-1 (acr_values): the password-based ACR value every IdM server supports; the only
 	// one this IdMS authenticates with.
@@ -110,7 +110,7 @@ const userAuthPath = "/userauth"
 // and an S256 code challenge, RFC 7636 section 4.3), sent by GET (query) or POST (form body, OpenID Connect Core 1.0
 // section 3.1.2.1), and keeps it for five minutes. TS 24.482 clause 6.2.1 and TS 37.579-1 table 5.3.2.3.2-5: a
 // client accepting text/html gets the HTML form requesting the user name and password (inputs "user" and
-// "password", posted to userAuthPath); another (the OpenMCX native clients) gets the request ID for POST /login.
+// "password", posted to userAuthPath); another (the OpenMCS native clients) gets the request ID for POST /login.
 //
 // The nonce is optional (OpenID Connect Core 1.0 section 3.1.2.1, and not in table B.4.2.2-1); when given, the ID
 // token repeats it. TS 33.180 table B.4.2.2-1: acr_values is REQUIRED, so a request without it is refused with
@@ -202,7 +202,7 @@ func (svc *service) issuerPath() string {
 // ------------------------------------------------------------------------------
 // Helper: wantsHTML: TS 24.482 clause 6.3.1 item 2, the Authentication Request is answered with "HTTP 200 (OK) ...
 // including form data to prompt the MC user for their username and password": the HTML form, unless the request
-// asks for JSON and not HTML (the OpenMCX request ID of POST {issuer}/login, for scripts and tests), so that a client
+// asks for JSON and not HTML (the OpenMCS request ID of POST {issuer}/login, for scripts and tests), so that a client
 // sending no Accept or "*/*" gets the form.
 func wantsHTML(request *http.Request) bool {
 	accept := strings.ToLower(request.Header.Get("Accept"))
@@ -220,12 +220,12 @@ func setPageHeaders(writer http.ResponseWriter) {
 
 var signInPage = template.Must(template.New("signin").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenMCX sign-in</title>
+<title>OpenMCS sign-in</title>
 <style>body{font-family:system-ui,sans-serif;max-width:24rem;margin:4rem auto;padding:0 1rem;color:#15171c}
 .logo{display:inline-block;background:#ffc58a;border-radius:8px;padding:.4rem .7rem;font-weight:700}
 input{display:block;width:100%;box-sizing:border-box;margin:.3rem 0 1rem;padding:.55rem;font:inherit}
 button{padding:.55rem 1.1rem;font:inherit;background:#c2530f;color:#fff;border:0;border-radius:6px}</style></head>
-<body><p><span class="logo">OpenMCX</span></p><h1>Sign in</h1>
+<body><p><span class="logo">OpenMCS</span></p><h1>Sign in</h1>
 <form action="{{.Action}}" method="post">
 <label>Username: <input type="text" name="user" autocomplete="username" required autofocus></label>
 <label>Password: <input type="password" name="password" autocomplete="current-password" required></label>
@@ -244,7 +244,7 @@ func (svc *service) userAuth(writer http.ResponseWriter, request *http.Request) 
 }
 
 // ------------------------------------------------------------------------------
-// Not 3GPP (OpenMCX native clients): the sign-in of the request ID the authorization endpoint answered with, with
+// Not 3GPP (OpenMCS native clients): the sign-in of the request ID the authorization endpoint answered with, with
 // the fields request_id, username and password; html=1 marks a browser of an earlier sign-in page.
 func (svc *service) login(writer http.ResponseWriter, request *http.Request) {
 	if err := parseForm(writer, request); err != nil {

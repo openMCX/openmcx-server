@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The protection between an MC server and its peer servers under the SPK (src/server/parts/peer_protection.hpp), as

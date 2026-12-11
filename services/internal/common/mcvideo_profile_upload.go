@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCVideo user profile documents replaced by an authorised configuration management client (TS 24.484 clause 6.3.4.3

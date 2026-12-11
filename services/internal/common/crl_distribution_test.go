@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The revocation check of TLS peers by the CRL of their distribution point (crl_distribution.go): an HTTPS server
@@ -46,7 +46,7 @@ func newCRLTestPKI(t *testing.T, uri string) *crlTestPKI {
 	t.Helper()
 	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{Organization: []string{"OpenMCX test"}, CommonName: "CRL test CA"},
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{Organization: []string{"OpenMCS test"}, CommonName: "CRL test CA"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}

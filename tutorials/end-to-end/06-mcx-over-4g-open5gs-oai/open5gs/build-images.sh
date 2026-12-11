@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds tutorial 6's Open5GS image (Dockerfile): v2.8.0 with openMCX's PCRF patch, for every EPC function.
+# Builds tutorial 6's Open5GS image (Dockerfile): v2.8.0 with openMCS's PCRF patch, for every EPC function.
 # About 10 minutes.   open5gs/build-images.sh   ->  open5gs:2.8.0-mcx
 set -euo pipefail
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)

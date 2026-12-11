@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Pre-established sessions with separate participating and controlling MCData functions (TS 23.282 clause 6.4.3.1.2):

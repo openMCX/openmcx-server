@@ -1,7 +1,7 @@
-# OpenMCX: Agent Tutorial 1, the example bots of mcx-agent (tutorials/agents/01-example-bots/README.md).
+# OpenMCS: Agent Tutorial 1, the example bots of mcx-agent (tutorials/agents/01-example-bots/README.md).
 #
 # An agent user for the system of End-to-End Tutorial 1: mcx-agent, activated from MCX Admin like a phone, and the
-# three example bots of openmcx-client beside it. The agent reaches the system as the phones do, through HOST_IP and
+# three example bots of openmcs-client beside it. The agent reaches the system as the phones do, through HOST_IP and
 # the ports tutorial 1 publishes; the phones message and call it. Tutorial 1's system must be running.
 #
 #   cp .env.example .env                                   then set HOST_IP (and AGENT_IP) in .env

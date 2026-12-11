@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // IMS AKA in the UE: MILENAGE against the test sets of TS 35.208 (sets 1 and 3 to 6) and TS 35.207 (set 2), the

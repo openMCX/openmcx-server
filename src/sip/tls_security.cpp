@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The TLS profile of TS 33.210 clause 6.2 on reSIProcate's TLS (tls_security.hpp), with the revocation check of the

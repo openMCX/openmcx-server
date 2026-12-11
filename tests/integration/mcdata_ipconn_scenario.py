@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Exercise MCData IP connectivity: session setup and release (TS 24.282 clauses 20.2.1, 20.2.2,

@@ -1,10 +1,10 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The SRTCP index of the first packets a sender protects (RFC 3711 section 3.4), with the libsrtp the build links:
 // "The SRTCP index MUST be set to zero before the first SRTCP packet is sent, and MUST be incremented by one, modulo
-// 2^31, after each SRTCP packet is sent." Without OpenMCX's libsrtp patch (dependencies/libsrtp; an older development
+// 2^31, after each SRTCP packet is sent." Without OpenMCS's libsrtp patch (dependencies/libsrtp; an older development
 // image) the test is skipped (exit 77), as libsrtp 2.8.1 starts at 1.
 //
 // Specifications: TS 33.180 V19.4.0 (Rel-19); RFC 3711, RFC 7714.
@@ -36,7 +36,7 @@ std::uint32_t index_word(const Bytes &packet, std::size_t mki_length) {
 
 int main() {
 #ifndef SRTP_OPENMCX_SRTCP_INDEX_ZERO
-  std::cout << "skipped: libsrtp without OpenMCX's patch (dependencies/libsrtp), its first SRTCP index is 1\n";
+  std::cout << "skipped: libsrtp without OpenMCS's patch (dependencies/libsrtp), its first SRTCP index is 1\n";
   return 77;
 #else
   try {

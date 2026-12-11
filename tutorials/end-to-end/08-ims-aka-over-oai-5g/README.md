@@ -1,7 +1,7 @@
 # Tutorial 8: MC client registration with IMS AKA over 5GS
 
-[Tutorial 3](../03-mcx-over-oai-5g/README.md)'s 5G system (the OAI 5G core and RAN, rfsim) and OpenMCX system, with
-one MC client in the nr-UE: OpenMCX's Linux client. From switch-on to service, it goes through test 5.1 of TS
+[Tutorial 3](../03-mcx-over-oai-5g/README.md)'s 5G system (the OAI 5G core and RAN, rfsim) and OpenMCS system, with
+one MC client in the nr-UE: OpenMCS's Linux client. From switch-on to service, it goes through test 5.1 of TS
 37.579-2 by itself:
 - the nr-UE registers with the 5G core;
 - the user signs in to the IdMS;
@@ -12,7 +12,7 @@ one MC client in the nr-UE: OpenMCX's Linux client. From switch-on to service, i
 Its HTTP requests go through the **home HTTP proxy** in absolute-form, except the IdMS's and the KMS's. There are no
 phones and no dispatcher.
 
-<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 8: the MC client runs in the nr-UE; its SIP goes inside IPsec ESP over the rfsim radio, the gNB and the UPF of the OAI 5G core to the P-CSCF on the N6 network, which passes it to the SIP core over TLS; its HTTP requests go to the OpenMCX system at HOST_IP"></p>
+<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 8: the MC client runs in the nr-UE; its SIP goes inside IPsec ESP over the rfsim radio, the gNB and the UPF of the OAI 5G core to the P-CSCF on the N6 network, which passes it to the SIP core over TLS; its HTTP requests go to the OpenMCS system at HOST_IP"></p>
 
 This tutorial runs in tutorial 3's folder. It starts tutorial 3's services with those of tutorial 3's profile `ims-aka`
 (the P-CSCF and the MC client), without the dispatcher position. The configuration goes into tutorial
@@ -25,7 +25,7 @@ This tutorial runs in tutorial 3's folder. It starts tutorial 3's services with 
 - **Tutorial 3's system stopped**, and tutorial 1's: this tutorial runs the same services and ports.
 - **IPsec in the kernel**: the modules `xfrm_user`, `esp4`, `authenc` and `gcm`, with the HMAC-SHA-1 and AES-CBC
   algorithms, as in the kernels of the common Linux distributions. Step 3 loads them.
-- Nothing to compile. The tutorial uses **prebuilt images from Docker Hub**: OpenMCX's `develop` images (IMS AKA needs
+- Nothing to compile. The tutorial uses **prebuilt images from Docker Hub**: OpenMCS's `develop` images (IMS AKA needs
   a version after 1.0.0) and tutorial 3's OAI images. No phones, no radio hardware.
 
 ## 1. Set the computer's address
@@ -88,7 +88,7 @@ docker compose -f docker-compose-test-5-1.yaml ps --format 'table {{.Name}}\t{{.
 ```
 
 After about two minutes all 32 services are `(healthy)`:
-- the OpenMCX system;
+- the OpenMCS system;
 - the P-CSCF (`pcscf` and `pcscf-route`);
 - the 5G core, the gNB and the nr-UE, with `ue-route`;
 - the MC client (`ue-client`). It is healthy once it has signed in, registered with IMS AKA and been
@@ -110,7 +110,7 @@ procedures of TS 37.579-1 V18.1.0:
 - the configuration and group management subscriptions.
 
 Here it is a walk-through, not a conformance test. There is no TTCN-3 test suite (TS 37.579-5), no validated system
-simulator and no radio. The OAI 5G core and RAN and the OpenMCX system take the system simulator's place. The
+simulator and no radio. The OAI 5G core and RAN and the OpenMCS system take the system simulator's place. The
 implementation under test is the MC client in the nr-UE (`openmcx-ue-client`).
 
 The test runs by itself at every start of the system (step 4). Nothing needs doing in MCX Admin. The client is
@@ -147,7 +147,7 @@ docker exec openmcx-ue-client mcx-client --config /run/mcx/ue-client.json --comm
 docker logs openmcx-ue-client 2>&1 | grep -E '"event":"(service_logged_off|logged_off|sip_deregistered)"'
 ```
 
-Step by step (the messages of each step, with the frame numbers of the reference capture and where OpenMCX or this
+Step by step (the messages of each step, with the frame numbers of the reference capture and where OpenMCS or this
 tutorial differs from the test's procedure: [call flow](CALL_FLOW.md)):
 
 | 5.1 step | TS 37.579-1 | What the client does | Where to see it | Normative clauses |
@@ -177,7 +177,7 @@ The frame numbers below are those of the reference.
 
 It was captured on the two Docker networks:
 - the 5G core's (`192.168.71.128/26`: N2, N3, N4, SBI);
-- N6, with the OpenMCX system and the P-CSCF (`192.168.72.128/26`).
+- N6, with the OpenMCS system and the P-CSCF (`192.168.72.128/26`).
 
 It keeps:
 - NGAP and NAS-5GS (SCTP), PFCP, GTP-U (with IP fragments) and the SBI of the core functions (HTTP/2 on 8080);
@@ -187,7 +187,7 @@ It keeps:
 - the client's HTTPS: to the IdMS and the KMS directly, the rest in the TLS tunnel through the HTTP proxy. All of it
   stays encrypted.
 
-It leaves out the databases, DNS, the HTTPS between the OpenMCX services, and the simulated radio between the gNB and
+It leaves out the databases, DNS, the HTTPS between the OpenMCS services, and the simulated radio between the gNB and
 the UE (rfsimulator, TCP 4043).
 
 To read the SIP inside ESP, give Wireshark the run's security associations:

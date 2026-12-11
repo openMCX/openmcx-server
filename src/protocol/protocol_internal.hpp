@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The XML and SDP documents of the MC services (include/mcx/protocol.hpp): the internal helpers the

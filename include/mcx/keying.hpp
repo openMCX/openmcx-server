@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MIKEY-SAKKE keying: the MC key periods and UIDs, KMS authority and user key issue, ECCSI signatures, SAKKE key
@@ -32,7 +32,7 @@ struct Period {
 };
 
 //------------------------------------------------------------------------------
-// TS 33.180 annex F.2.1.1: the form of the UID that enters ECCSI and SAKKE: its base64 text (OpenMCX's form) or its
+// TS 33.180 annex F.2.1.1: the form of the UID that enters ECCSI and SAKKE: its base64 text (OpenMCS's form) or its
 // 32 octets (the ETSI test suite's reading for TS 37.579). The text does not say which (spec defect, reported).
 enum class UidForm : std::uint8_t { text, raw };
 
@@ -94,7 +94,7 @@ struct KeyParameterWireProfile {
 //------------------------------------------------------------------------------
 // TS 33.180 clause 5.2.2 and annex E.1.2: the key a MIKEY-SAKKE I_MESSAGE carries: the key (TGK), RAND, CSB-ID, the
 // timestamp and the key parameters. RAND is variable (RFC 3830 section 6.11, "RAND len ... SHOULD be at least 16");
-// OpenMCX writes 16 octets. The timestamp is kept as full NTP seconds (all eras); the wire carries the low 32 bits.
+// OpenMCS writes 16 octets. The timestamp is kept as full NTP seconds (all eras); the wire carries the low 32 bits.
 struct KeyMessage {
   std::array<std::uint8_t, 16> key{};
   Bytes random = Bytes(16);

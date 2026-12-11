@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // XML integrity and confidentiality protection of the SIP bodies (member functions of McServer).
@@ -27,11 +27,11 @@ bool csk_in_use(const keying::KeyMessage &csk) {
 
 // TS 33.180 clause 9.2.1.4 ("The MCX Server may decide to update an existing CSK at any time. This may be due to CSK
 // revocation or expiry"): how long before its Expiry time a served user's CSK is renewed by a key download, by
-// default (security.csk_renewal_lead_s; OpenMCX's choice, no specification gives a value), at most half the key
+// default (security.csk_renewal_lead_s; OpenMCS's choice, no specification gives a value), at most half the key
 // period (csk_renewal_due); and how long a renewal that got no 200 (OK) waits before it is sent again.
 constexpr std::uint64_t default_csk_renewal_lead_s = 600;
 constexpr std::uint64_t csk_renewal_retry_interval_ms = 30000;
-// OpenMCX: how often the served users' CSKs are checked for renewal.
+// OpenMCS: how often the served users' CSKs are checked for renewal.
 constexpr std::uint64_t csk_renewal_check_ms = 1000;
 } // namespace
 

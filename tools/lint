@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Check the code against docs/CODING_STYLE.md in the openmcx-lint image (nothing on the host):

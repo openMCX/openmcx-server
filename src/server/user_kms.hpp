@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The KMS of a user of this domain (TS 33.180 clause 5.2.8.2.3 Case D: the KMS URIs "supported by the domain based on

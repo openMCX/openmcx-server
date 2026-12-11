@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MC server as a client of its service configuration document (MCPTT: TS 24.484 clause 8.4, MCVideo: clause 9.4,

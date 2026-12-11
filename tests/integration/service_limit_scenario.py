@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """One service authorisation per user (TS 24.379 and TS 24.282 clause 7.3.3 steps 3a and 3b) in an admin lab.

@@ -1,4 +1,4 @@
-# OpenMCX: tutorial 8's changes to tutorial 3's services, merged into them by the include of
+# OpenMCS: tutorial 8's changes to tutorial 3's services, merged into them by the include of
 # docker-compose-test-5-1.yaml (paths relative to tutorial 3's folder).
 #
 # The services of tutorial 3's profile ims-aka (the P-CSCF and the MC client in the nr-UE) start with the

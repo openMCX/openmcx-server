@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Exercise end-to-end protected MCData payloads (TS 33.180 clause 8, TS 24.282 clause 6.6): one-to-one

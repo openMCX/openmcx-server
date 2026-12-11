@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 package common
@@ -69,7 +69,7 @@ func TestGroupDocumentRules(test *testing.T) {
 			test.Errorf("%s missing in %s", want, doc)
 		}
 	}
-	// A third-party document: the rules alone (no OpenMCX configuration) give the same rights.
+	// A third-party document: the rules alone (no OpenMCS configuration) give the same rights.
 	third := strings.Split(doc, "<configuration")[0] + "</list-service></group>"
 	if !strings.Contains(doc, "<configuration") {
 		third = doc

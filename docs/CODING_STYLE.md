@@ -1,6 +1,6 @@
-# The OpenMCX coding style
+# The OpenMCS coding style
 
-The rules for all OpenMCX code (openmcx-server, openmcx-client, openmcx-admin). The tools in section 7 check them; code that is refactored follows them at once, other
+The rules for all OpenMCS code (openmcs-server, openmcs-client, openmcs-admin). The tools in section 7 check them; code that is refactored follows them at once, other
 code as it is touched.
 
 ## 1. Names
@@ -116,7 +116,7 @@ The function's reference comment follows the separator directly (2.2).
   request checks, before building the answer, before storing or sending), above the step's comment; not after every
   statement, never between a comment and its code, and short functions without. clang-format keeps these lines but
   does not add them.
-- Every source file starts with the licence lines, then an empty line: `//`, `// OpenMCX Licence Information :
+- Every source file starts with the licence lines, then an empty line: `//`, `// OpenMCS Licence Information :
   AGPL-3.0-or-later`, `//` (`#` in Python, shell and Dockerfiles, after a `#!` line or a Dockerfile directive).
 - C++ headers: `#pragma once`; includes grouped as own header, project (`mcx/...`), third party, standard library
   (clang-format sorts them); one namespace per module.

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Verification and creation of the XML signature of a signed KMS message (SignedKmsRequest, SignedKmsResponse) under

@@ -2,7 +2,7 @@
 
 ![5G, IMS and MCX functional entity map](5g-ims-mcx-functional-entities.svg)
 
-This is an **on-network reference architecture** for an MCX service reached through 5G access. Its three columns are **UE / MCX device**, **5G Access / NG-RAN**, and the network. In the network column, **5G Core is at the bottom**, **IMS in the middle**, and **MCX at the top**. The UE at left contains corresponding 5G, IMS and MCX functions in one device. Each box is a *function*, not necessarily a separate process or server. The figure combines relevant 3GPP architectures; it is not a single normative 3GPP topology or an inventory of the current OpenMCX deployment. The [EPC-based MCPTT reference figure](https://www.aivader.com/uploads/1/3/9/0/139033062/edited/mcptt.png) informed the layout; the network functions and interfaces here follow the cited 5G specifications.
+This is an **on-network reference architecture** for an MCX service reached through 5G access. Its three columns are **UE / MCX device**, **5G Access / NG-RAN**, and the network. In the network column, **5G Core is at the bottom**, **IMS in the middle**, and **MCX at the top**. The UE at left contains corresponding 5G, IMS and MCX functions in one device. Each box is a *function*, not necessarily a separate process or server. The figure combines relevant 3GPP architectures; it is not a single normative 3GPP topology or an inventory of the current OpenMCS deployment. The [EPC-based MCPTT reference figure](https://www.aivader.com/uploads/1/3/9/0/139033062/edited/mcptt.png) informed the layout; the network functions and interfaces here follow the cited 5G specifications.
 
 Solid lines show named direct relationships. Dashed lines show **logical end-to-end** or illustrative paths. N1 terminates at the UE and AMF, and Gm terminates at the UE and P-CSCF; both cross NG-RAN. Red identifies policy control, green the user plane, purple IMS signalling, orange MCX application relationships, and teal the location-service path. Line crossings without a junction dot are separate relationships. A reference-point name identifies endpoints at its own layer; a 5QI identifies the QoS characteristics of a flow, not a network interface.
 
@@ -54,7 +54,7 @@ The figure uses reference-point notation for readability. In a 5GC deployment, m
 | Ma | I-CSCF ↔ SIP application server | Alternative IMS relationship used where the selected MCX SIP procedure calls for it. |
 | SIP-1 | MCX signalling UA ↔ SIP core | MCX signalling relationship using a profiled Gm point. |
 | SIP-2 | SIP core ↔ MCX SIP AS | MCX signalling relationship using ISC/Ma. |
-| HTTP-1; HTTP-2 | HTTP client ↔ HTTP proxy; HTTP proxy ↔ HTTP server | HTTP transport/routing for applicable MCX common-service procedures. OpenMCX's architecture uses a direct HTTPS path for CSC-1. |
+| HTTP-1; HTTP-2 | HTTP client ↔ HTTP proxy; HTTP proxy ↔ HTTP server | HTTP transport/routing for applicable MCX common-service procedures. OpenMCS's architecture uses a direct HTTPS path for CSC-1. |
 
 `Gm / SIP-1` and `ISC / SIP-2` on the figure show **one mapped relationship each**, rather than two parallel physical links. MCX service-specific and `CSC-*` names below are application-plane relationships that may use these SIP or HTTP signalling points. IMS routes SIP; the MCX service server performs call, data and video logic.
 
@@ -83,7 +83,7 @@ The diagram shows two location sources. The MCX **LMC** can report device-derive
 
 For network-derived location, [TS 23.289 §7.5.1](https://www.etsi.org/deliver/etsi_ts/123200_123299/123289/19.07.00_60/ts_123289v190700p.pdf) permits the LMS to use **N33 via NEF** or **Le via GMLC**. The figure draws the N33 route: **LMS → NEF → GMLC → AMF → LMF**. The labels are N33/Nnef, NL5/Ngmlc, NL2/Namf and NL1/Nlmf. LMF uses UE and NG-RAN positioning messages through AMF, including N1/LPP and N2/NRPPa as applicable. [TS 23.273 §§4.2, 4.4 and 6.1.2](https://www.etsi.org/deliver/etsi_ts/123200_123299/123273/19.06.00_60/ts_123273v190600p.pdf) defines that chain, including authorization and privacy handling. NEF can also obtain a cell-level location through AMF without involving GMLC/LMF, depending on the request and deployment. The drawn GMLC/LMF chain is an example for network positioning, not a claim that every location request follows it.
 
-The figure describes a standards-based integration option. It does not claim that the current OpenMCX deployment already connects to NEF, GMLC or LMF.
+The figure describes a standards-based integration option. It does not claim that the current OpenMCS deployment already connects to NEF, GMLC or LMF.
 
 ## MCX QoS and the N5 policy path
 
@@ -136,15 +136,15 @@ The linked image uses LTE/EPC points such as S1, Gx and M1. This figure uses 5GS
 | MCX common services | IdMS; KMS; LMS | MCX user authentication, MCX key distribution, and MCX location information. |
 | MCX common services | MC service user DB | Service user information consumed by MCX servers. |
 | MCX optional | ACM server; MC gateway | Administrative configuration where deployed. |
-| OpenMCX operations | MCX Admin; dispatcher | Product administration and operator endpoints. The dispatcher client is planned. These are not additional 3GPP 5GC or IMS network functions. |
+| OpenMCS operations | MCX Admin; dispatcher | Product administration and operator endpoints. The dispatcher client is planned. These are not additional 3GPP 5GC or IMS network functions. |
 
 **Identity boundary:** a 5G subscriber, an IMS public/private identity, and an MCX user identity serve different authentication and authorization purposes. Deployment-specific provisioning maps them together; they should not be treated as one account record merely because one person uses all three.
 
 **Scope of “all”:** the figure covers the principal on-network functions relevant to an MCX call, message or video session. [TS 23.501](https://www.etsi.org/deliver/etsi_TS/123500_123599/123501/19.05.00_60/ts_123501v190500p.pdf) §4.2.2 also defines other optional or specialized 5GC functions, including SEPP, NSACF, NSSAAF, NWDAF, CHF, 5G-EIR, UDSF, UCMF, EASDF, non-3GPP access functions, and analytics/data-collection functions. They are grouped or omitted from the main path for legibility.
 
-## OpenMCX mapping
+## OpenMCS mapping
 
-OpenMCX's [SIP core evaluation](sip-core-evaluation.md) describes a compact Kamailio `sip-core` with proxy, registration and application selection for its standalone profile. That is a deployment choice within the MCX signalling architecture; the IMS band depicts a generic full IMS reference deployment. The figure does not claim that OpenMCX currently deploys those three IMS entities or a 5G Core.
+OpenMCS's [SIP core evaluation](sip-core-evaluation.md) describes a compact Kamailio `sip-core` with proxy, registration and application selection for its standalone profile. That is a deployment choice within the MCX signalling architecture; the IMS band depicts a generic full IMS reference deployment. The figure does not claim that OpenMCS currently deploys those three IMS entities or a 5G Core.
 
 ## Standards used
 

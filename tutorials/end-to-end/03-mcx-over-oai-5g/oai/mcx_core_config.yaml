@@ -149,7 +149,7 @@ smf:
     secondary_ipv4: "8.8.8.8"
     secondary_ipv6: "2001:4860:4860::8888"
   ims:
-    pcscf_ipv4: "192.168.72.136"   # openMCX SIP core (Kamailio) on traffic_net
+    pcscf_ipv4: "192.168.72.136"   # openMCS SIP core (Kamailio) on traffic_net
     pcscf_ipv6: "fe80::7915:f408:1787:db8b"
   smf_info:
     sNssaiSmfInfoList:

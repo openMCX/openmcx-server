@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // SipEngine::Impl on reSIProcate: requests outside dialogs, their final
@@ -218,7 +218,7 @@ std::string SipEngine::Impl::dispatch(std::string text, Hop hop, Pending entry) 
   std::unique_ptr<resip::SipMessage> request(resip::SipMessage::make(wire, false));
   if (request == nullptr) throw std::invalid_argument("invalid SIP request");
   if (aka) aka_size_hop(*request, hop);
-  // One address lookup of the next hop's host (no NAPTR or SRV, as OpenMCX's SIP cores need), and so that the
+  // One address lookup of the next hop's host (no NAPTR or SRV, as OpenMCS's SIP cores need), and so that the
   // requests to one next hop leave in the order sent: a reSIProcate SRV lookup for a Route without port (a proxy's
   // Record-Route) would let a later request with a port overtake it. The host stays a name, which TLS verifies.
   if (hop.force_target.empty()) {
@@ -525,7 +525,7 @@ void SipEngine::Impl::registration_result(const resip::SipMessage &message) {
 // TS 33.203 clause N.2.1.1 (SM12), RFC 7616 section 3.5: whether the 2xx to a REGISTER authenticates the home network:
 // its Authentication-Info carries the response digest (rspauth) expected for the digest response the REGISTER was sent
 // with, and repeats its cnonce and nonce count. True as well when the REGISTER carried no response with qop "auth"
-// (a registrar that offers no qop, as OpenMCX 1.0.0 did, gives nothing to compare).
+// (a registrar that offers no qop, as OpenMCS 1.0.0 did, gives nothing to compare).
 bool SipEngine::Impl::network_authenticated(const resip::SipMessage &message) const {
   if (!registration || !registration->network_digest) return true;
   const auto &expected = *registration->network_digest;

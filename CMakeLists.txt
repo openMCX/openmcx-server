@@ -96,7 +96,7 @@ if(BUILD_TESTING)
     add_executable(test_service_info_schema tests/test_service_info_schema.cpp)
     target_link_libraries(test_service_info_schema PRIVATE mcx_core)
     add_test(NAME service_info_schema COMMAND test_service_info_schema ${CMAKE_CURRENT_SOURCE_DIR}/tests/schemas)
-    # Skipped (exit 77) when libsrtp lacks OpenMCX's patch (dependencies/libsrtp), as on an older development image.
+    # Skipped (exit 77) when libsrtp lacks OpenMCS's patch (dependencies/libsrtp), as on an older development image.
     set_tests_properties(srtcp_index floor_rekey PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(test_key_client tests/test_key_client.cpp src/security/key_client.cpp)
     target_link_libraries(test_key_client PRIVATE mcx_keying mcx_core)
@@ -365,7 +365,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sip/sip_engine.cpp")
         add_test(NAME multicast COMMAND test_multicast)
         # TS 24.380 clauses 8.4 to 8.6, TS 24.581 clauses 9.3 to 9.5, TS 24.379 and TS 24.281 annex F.2: the MBMS and
         # MBS subchannel control messages, the MBMS notifications and the MBMS usage information bodies.
-        # RFC 8445 and RFC 5389: OpenMCX's ICE agent (src/media/ice.cpp) and its STUN messages (src/media/stun.cpp,
+        # RFC 8445 and RFC 5389: OpenMCS's ICE agent (src/media/ice.cpp) and its STUN messages (src/media/stun.cpp,
         # with the RFC 5769 test vectors).
         add_executable(test_stun tests/test_stun.cpp)
         target_include_directories(test_stun PRIVATE src/media)

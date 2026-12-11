@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // HTTP client boundary and OIDC ID token validation: URI escaping, refusal of clear HTTP, and the RS256-signed ID
@@ -127,7 +127,7 @@ private:
 
 //------------------------------------------------------------------------------
 // TS 33.180 tables B.2.1.2-1 and B.2.1.3-1: the ID token standard claims and the mcptt_id claim, with the nonce.
-// The client_id and sip_uri claims are an OpenMCX extension (not in those tables): the identity binding the OpenMCX
+// The client_id and sip_uri claims are an OpenMCS extension (not in those tables): the identity binding the OpenMCS
 // IdMS adds, which verify_id_token checks where it is given.
 json valid_claims() {
   const auto now = std::time(nullptr);
@@ -161,7 +161,7 @@ template <typename Function> void expect_rejected(std::string_view name, Functio
 
 //------------------------------------------------------------------------------
 // TS 33.180 annex B.11.2 with tables B.2.2.2-1 and B.2.2.3-1: an access token of another IdMS (a subject of its own,
-// the MC servers among other audiences, no OpenMCX claims) is accepted, and so is one without iss or aud (RFC 7519
+// the MC servers among other audiences, no OpenMCS claims) is accepted, and so is one without iss or aud (RFC 7519
 // sections 4.1.1 and 4.1.3: checked "when this claim is present"), as the access token of the annex B.4.2.5 example;
 // one without scope, client_id or exp, of another issuer or audience, expired or of an unknown key is not.
 void access_tokens(const SigningKey &key, const json &keys) {
@@ -395,7 +395,7 @@ void home_http_proxy() {
 
 //------------------------------------------------------------------------------
 // TS 37.579-1 table 5.3.2.3.2-5 and HTML 4.01 section 17: the IdMS's user authentication form is read, its fields
-// filled and its action resolved: the form of the test view, the OpenMCX IdMS's form (hidden inputs, relative
+// filled and its action resolved: the form of the test view, the OpenMCS IdMS's form (hidden inputs, relative
 // action) and a third-party form (character references, cookies, an unchecked box, script); malformed or unfillable
 // forms are refused.
 void html_forms() {
@@ -420,7 +420,7 @@ void html_forms() {
   if (!openmcx || mcx::html_form_fields(*openmcx, "bob", "pw") !=
                       std::map<std::string, std::string>{
                           {"request_id", "r&1"}, {"html", "1"}, {"username", "bob"}, {"password", "pw"}})
-    throw std::runtime_error("the OpenMCX IdMS form fields");
+    throw std::runtime_error("the OpenMCS IdMS form fields");
   if (mcx::resolve_https_reference("https://idms.test/idms/authorize?x=1#f", "login") != "https://idms.test/idms/login")
     throw std::runtime_error("relative-path action");
 
@@ -524,7 +524,7 @@ int main() {
   if (verified.at("mcptt_id") != "sip:alice@mcx.test") throw std::runtime_error("valid signed JWT claims not returned");
 
   // TS 33.180 table B.2.1.2-1: sub is any identifier IdMS never reassigns (a third-party IdMS gives a UUID), and
-  // an IdMS other than OpenMCX's names no client_id or sip_uri.
+  // an IdMS other than OpenMCS's names no client_id or sip_uri.
   auto changed = claims;
   changed["sub"] = "6f1c2a9e-2b5d-4c1e-9a43-0d7d1f1e2b3c";
   changed.erase("client_id");

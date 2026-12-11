@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # The radio of the --srsran lab (tools/prepare-prearranged-test.py): srsRAN 4G 23.11 (srsepc, srsmbms, srsenb, srsue)

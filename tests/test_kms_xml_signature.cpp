@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Verification of the XML signature of a signed KMS message (include/mcx/kms_xml_signature.hpp). The fixtures are

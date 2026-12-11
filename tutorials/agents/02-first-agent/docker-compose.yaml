@@ -1,4 +1,4 @@
-# OpenMCX: Agent Tutorial 2, build your first agent (tutorials/agents/02-first-agent/README.md).
+# OpenMCS: Agent Tutorial 2, build your first agent (tutorials/agents/02-first-agent/README.md).
 #
 # Your agent, my-agent.py, in place of the example chat bot of Agent Tutorial 1: it reaches the agent bots of that
 # tutorial over MCP on HTTP (127.0.0.1:8765), with the token kept in that tutorial's volume. Agent Tutorial 1 must be

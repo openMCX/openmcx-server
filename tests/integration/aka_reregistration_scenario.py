@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """IMS AKA re-registration (TS 33.203 V19.1.0 clauses 7.4.0, 7.4.1a and 7.4.2a) in a running aka lab, on client-a.

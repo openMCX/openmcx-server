@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """IMS AKA admission and temporary sets at the P-CSCF (aka_admission.py) in a running aka lab, from client-c's

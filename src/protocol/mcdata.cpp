@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCData coding: the application/vnd.3gpp.mcdata-info+xml body (TS 24.282 annex D.1), the communication storage

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Ad hoc group calls over a pre-established session.
@@ -20,7 +20,7 @@ calls over the session to mcptt-server; the others are reached the usual way. Th
     Refer-To is the session identity with the MCPTT-Info in its hname "body" (clause 17.3.4.2.1), no longer refused 400;
     the INVITE goes to the session identity and the call has client-a again.
 
-Not run by the server's CI on its own: it needs the client of the openmcx-client branch adhoc-pre-established (its
+Not run by the server's CI on its own: it needs the client of the openmcs-client branch adhoc-pre-established (its
 "adhoc", "adhoc criteria", "adhoc-release", "hangup" and "rejoin" commands go over an established session).
 
 Specifications: TS 24.379 V19.7.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19), RFC 3515, RFC 4488.

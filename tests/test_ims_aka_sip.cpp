@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The IMS AKA UE of the SIP engine against the raw P-CSCF of tests/run_ims_aka.py: the roles of this program are the

@@ -1,4 +1,4 @@
-# OpenMCX: tutorial 3's changes to the shared services of docker-compose-5g-core.yaml, merged into it by the include
+# OpenMCS: tutorial 3's changes to the shared services of docker-compose-5g-core.yaml, merged into it by the include
 # of docker-compose-5g-mcx.yaml (and of tutorial 5's docker-compose-srsran-mcx.yaml).
 #
 # The setup provisions the test user client-d for IMS AKA (TS 33.203; TS 33.180 clause 6.2.1, 3GPP access): its

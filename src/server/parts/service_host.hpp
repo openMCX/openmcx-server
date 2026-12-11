@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // What every service part needs from its server (McServer for MCPTT and MCVideo, DataServer for MCData): the protection

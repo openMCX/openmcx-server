@@ -8,10 +8,10 @@ services:
       - ../../build/mcx-user-db:/usr/local/bin/mcx-user-db:ro
   client-a:
     volumes:
-      - ../../../openmcx-client/linux/build/mcx-client:/usr/local/bin/mcx-client:ro
+      - ../../../openmcs-client/linux/build/mcx-client:/usr/local/bin/mcx-client:ro
   client-b:
     volumes:
-      - ../../../openmcx-client/linux/build/mcx-client:/usr/local/bin/mcx-client:ro
+      - ../../../openmcs-client/linux/build/mcx-client:/usr/local/bin/mcx-client:ro
   http-proxy:
     volumes:
       - ../../build/mcx-http-proxy:/usr/local/bin/mcx-http-proxy:ro

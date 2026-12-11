@@ -1,9 +1,9 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Device certificates: the TLS client certificates the SIP core requires, issued for a PKCS#10 request of a
-// signed-in client and revoked with a CRL (OpenMCX's own MCX Admin integration, not a 3GPP procedure).
+// signed-in client and revoked with a CRL (OpenMCS's own MCX Admin integration, not a 3GPP procedure).
 //
 // Specifications: RFC 5280, RFC 2986, RFC 6750.
 package common
@@ -98,7 +98,7 @@ func loadDeviceIssuer(cfg *CredentialsConfig) (*deviceIssuer, error) {
 
 // ------------------------------------------------------------------------------
 // Helper: caTiming: the backdate of issued certificates and the CRL's validity, refresh and clock skew, local policy
-// of OpenMCX's own CA (CredentialsConfig); absent or zero periods take the defaults, which are pending maintainer
+// of OpenMCS's own CA (CredentialsConfig); absent or zero periods take the defaults, which are pending maintainer
 // choice (no spec value).
 func (issuer *deviceIssuer) caTiming(cfg *CredentialsConfig) error {
 	seconds := func(name string, value *int, fallback time.Duration) (time.Duration, error) {

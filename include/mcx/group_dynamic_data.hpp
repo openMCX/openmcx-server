@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The subscription to group dynamic data (TS 24.281 clauses 8.2.1.6, 8.2.2.2.16, 8.2.2.3.9 and 8.2.2.3.10): the

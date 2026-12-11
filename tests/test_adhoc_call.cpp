@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Ad hoc group call: the resource list of invited users, the controlling function's admission checks with their
@@ -458,7 +458,7 @@ int main() {
   // (ad hoc group identity -> recipients and matching users), driven by the request kinds as parsed from the wire.
   {
     const std::string adhoc = "sip:adhoc-x@mcx.test", client = "urn:uuid:ca7d82f8-ad0c-403d-b9cf-0f9bee86cb3c";
-    // Clause 12.1A.1.1 / 12.1A.3.1: the initiation, as the OpenMCX client sends it.
+    // Clause 12.1A.1.1 / 12.1A.3.1: the initiation, as the OpenMCS client sends it.
     const auto initiation = parse_mcptt_info(
         "<?xml version=\"1.0\"?><mcpttinfo xmlns=\"urn:3gpp:ns:mcpttInfo:1.0\"><mcptt-Params><mcptt-client-id>"
         "<mcpttString>" +

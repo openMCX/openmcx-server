@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MIKEY-SAKKE key distribution and MCData payload security: the MIKEY-SAKKE UID, I_MESSAGE creation and opening for

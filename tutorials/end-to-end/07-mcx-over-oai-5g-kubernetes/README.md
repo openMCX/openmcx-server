@@ -1,16 +1,16 @@
 # Tutorial 7: MCX over the OAI 5G core and RAN (rfsim) on Kubernetes, with Helm
 
-Tutorial 3 on Kubernetes: the same OpenMCX system, phones, OAI 5G core, gNB and nr-UE with the dispatcher position
+Tutorial 3 on Kubernetes: the same OpenMCS system, phones, OAI 5G core, gNB and nr-UE with the dispatcher position
 inside it, and the same MCPTT QoS over **N5** (a dedicated QoS flow with **5QI 65** for the dispatcher's speech), but
 installed with two Helm charts on a one-node Kubernetes cluster instead of Docker Compose:
 
-- the **OpenMCX chart** ([`helm/openmcx`](../../../helm/openmcx/README.md)): the OpenMCX servers, common services, SIP
+- the **OpenMCS chart** ([`helm/openmcx`](../../../helm/openmcx/README.md)): the OpenMCS servers, common services, SIP
   core and MCX Admin, one pod per Compose service of tutorial 1, with the MCPTT server's N5 settings
   ([`openmcx-values.yaml`](openmcx-values.yaml));
 - the **5G chart** of this tutorial ([`oai-5g/`](oai-5g/)): the OAI 5G core, the gNB, the nr-UE with the dispatcher
-  position, and the route between the OpenMCX pods and the UEs.
+  position, and the route between the OpenMCS pods and the UEs.
 
-<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 7: a kind cluster on this computer; the phones reach the OpenMCX pods over the Wi-Fi through the node's hostPorts; the dispatcher runs in the nr-UE pod and reaches them over the rfsim radio, the gNB pod and the UPF pod (N3, N6); the MCPTT server asks the PCF for MCPTT QoS over N5"></p>
+<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 7: a kind cluster on this computer; the phones reach the OpenMCS pods over the Wi-Fi through the node's hostPorts; the dispatcher runs in the nr-UE pod and reaches them over the rfsim radio, the gNB pod and the UPF pod (N3, N6); the MCPTT server asks the PCF for MCPTT QoS over N5"></p>
 
 The cluster is **kind** (Kubernetes in Docker): one node, a Docker container on this computer, which publishes the
 phones' ports on `HOST_IP` as tutorial 3's Compose file does. Both charts go into one namespace, `openmcx`, so that the
@@ -29,7 +29,7 @@ names tutorial 3's configuration uses (`oai-pcf`, `mcptt-server`, `oai-amf`, ...
   [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/), [Helm](https://helm.sh/docs/intro/install/)).
   The tutorial was tested with kind v0.33.0 (Kubernetes v1.37.0 node), kubectl v1.37.1 and Helm v4.3.1.
 - **Wireshark** for step 7 (and its `editcap` for a capture of your own).
-- **The images**, from Docker Hub as in tutorial 3: OpenMCX's (`openmcx/openmcx-*:1.0.0`), the OAI 5G core with the
+- **The images**, from Docker Hub as in tutorial 3: OpenMCS's (`openmcx/openmcx-*:1.0.0`), the OAI 5G core with the
   N5 changes (`openmcx/oai-{amf,pcf,smf,upf}:mcx-n5`, see tutorial 3's [`oai/cn5g/`](../03-mcx-over-oai-5g/oai/cn5g/README.md))
   and OAI's own. The node pulls them when the pods start (about 4 GB the first time).
 
@@ -50,7 +50,7 @@ of this computer's addresses: SIP over TLS (5061), IdMS, HTTP proxy, KMS, MCX Ad
 Creating it takes a few minutes: Docker sets up one forwarding per port. kind makes `kind-openmcx` kubectl's
 current context.
 
-## 2. Install the OpenMCX system
+## 2. Install the OpenMCS system
 
 `HOST_IP` is this computer's address on the Wi-Fi, as in tutorial 1:
 
@@ -221,7 +221,7 @@ receives it sees it, and is reduced by port as tutorial 3's:
   block), so Wireshark shows the SIP messages without further setup;
 - every UDP flow (speech and floor control) and ICMP.
 
-The databases, DNS, the encrypted HTTPS between the OpenMCX services, the MCPTT server's Diameter (DTLS over SCTP) to
+The databases, DNS, the encrypted HTTPS between the OpenMCS services, the MCPTT server's Diameter (DTLS over SCTP) to
 the user database, the cluster's own traffic (Kubernetes API, kubelet) and the simulated radio between the gNB and
 the UE (rfsimulator, TCP 4043) are left out.
 
@@ -305,7 +305,7 @@ kubectl -n openmcx cp ${POD#pod/}:/tmp/tutorial-7.pcap tutorial-7.pcap
 kubectl -n openmcx delete $POD
 ```
 
-To decrypt the SIP, the SIP core must write its TLS secrets: install the OpenMCX system in step 2 with
+To decrypt the SIP, the SIP core must write its TLS secrets: install the OpenMCS system in step 2 with
 `--set sipCore.tlsKeylog=true` added (troubleshooting only, never in production: the file decrypts all SIP, access
 tokens included). Then put the secrets into the capture, as the reference has them:
 
@@ -327,10 +327,10 @@ the reference:
 
 ```bash
 helm uninstall oai-5g -n openmcx                         # the 5G network; the node's route goes with it
-helm uninstall openmcx -n openmcx                        # the OpenMCX system
+helm uninstall openmcx -n openmcx                        # the OpenMCS system
 ```
 
-`helm install` (steps 2 and 3) starts them again. The OpenMCX configuration (Secret `openmcx-config`) and the data
+`helm install` (steps 2 and 3) starts them again. The OpenMCS configuration (Secret `openmcx-config`) and the data
 (users, groups, messages; PersistentVolumeClaims) outlive `helm uninstall openmcx`, so the activated phones keep
 working. To start over with a new system (new CA: activate the phones again), delete them too, or the whole cluster:
 
@@ -357,17 +357,17 @@ activate the position again after a new install.
   nr-UE's in tutorial 3: the UE, the route of `HOST_IP` through its tunnel `oaitun_ue1`, and the dispatcher position.
   The position's `sip-core` is `HOST_IP` (a host alias), as for the phones. When the UE has no PDU session three
   minutes after its start, the kubelet starts it again (a liveness probe).
-- **The phones** reach the OpenMCX pods on `HOST_IP`: kind's node publishes the ports (`kind-cluster.sh`), and the
+- **The phones** reach the OpenMCS pods on `HOST_IP`: kind's node publishes the ports (`kind-cluster.sh`), and the
   edge pods bind them in the node (`hostPort`). Docker and the node's port mapping keep the phone's address, which the
   SIP core checks against the SDP.
 - **The UEs**: the `ue-pool-route` DaemonSet replaces tutorial 3's `host-network.sh` and needs no sudo, but runs
-  privileged in the node's network: it routes the UE pool 12.1.1.0/24 through the UPF pod, makes the OpenMCX pods'
+  privileged in the node's network: it routes the UE pool 12.1.1.0/24 through the UPF pod, makes the OpenMCS pods'
   packets to the UE pool leave from `HOST_IP` (SNAT), and sends the UE pool's packets for `HOST_IP` to the node's
   hostPorts. That last rule is kind's part: the node is a container behind the computer's address, so packets for
   `HOST_IP` would otherwise leave the node, and come back with the node's address instead of the UE's. Only the UE pool's packets go
   this way; this computer and the phones still reach `HOST_IP` as before.
 - **N5**: the MCPTT server reaches the PCF as `oai-pcf` and the PCF the server as `mcptt-server`, both in the
-  namespace. The OpenMCX chart's value `mcptt.pcf` is the `pcf` block of `mcptt-server.json`; without it, as in
+  namespace. The OpenMCS chart's value `mcptt.pcf` is the `pcf` block of `mcptt-server.json`; without it, as in
   tutorial 1, the server never contacts a PCF.
 - **Another cluster**: the charts are not tied to kind. On a one-node cluster on this computer (k3s, MicroK8s, ...)
   `HOST_IP` is the node's own address: `ue-pool-route` then only routes and sets SNAT. Its hostPort rule needs the CNI's

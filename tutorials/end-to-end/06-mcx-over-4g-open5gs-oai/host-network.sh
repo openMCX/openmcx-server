@@ -1,16 +1,16 @@
 #!/bin/sh
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
-# Tutorial 6: this computer's part of the path between the OpenMCX system and the LTE UEs (run with sudo).
+# Tutorial 6: this computer's part of the path between the OpenMCS system and the LTE UEs (run with sudo).
 #
 #   sudo ./host-network.sh add       before `up`
 #   sudo ./host-network.sh remove    after `down`
 #
 # - The UE pool 10.45.0.0/16 is reached through the UPF, the P-GW's user plane (its SGi address): replies of the
-#   OpenMCX system to a UE go back through the LTE user plane.
-# - Packets of the OpenMCX containers to the UE pool leave from HOST_IP, the address the UE reaches the system at:
+#   OpenMCS system to a UE go back through the LTE user plane.
+# - Packets of the OpenMCS containers to the UE pool leave from HOST_IP, the address the UE reaches the system at:
 #   the UE sees the same address both ways, and the PCRF's packet filters (the server's address in the SDP, HOST_IP)
 #   match the speech the P-GW carries. Not those of the P-CSCF (192.168.74.140), which reaches the UE through the UPF
 #   itself: its IPsec security associations with the UE are bound to its own address (TS 33.203 clause 7.1).

@@ -1,16 +1,16 @@
 #!/bin/sh
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
-# Tutorial 3: this computer's part of the path between the OpenMCX system and the 5G UEs (run with sudo).
+# Tutorial 3: this computer's part of the path between the OpenMCS system and the 5G UEs (run with sudo).
 #
 #   sudo ./host-network.sh add       before `up`
 #   sudo ./host-network.sh remove    after `down`
 #
-# - The UE pool 12.1.1.0/24 is reached through the UPF (its N6 address): replies of the OpenMCX system to a UE go back
+# - The UE pool 12.1.1.0/24 is reached through the UPF (its N6 address): replies of the OpenMCS system to a UE go back
 #   through the 5G user plane.
-# - Packets of the OpenMCX containers to the UE pool leave from HOST_IP, the address the UE reaches the system at:
+# - Packets of the OpenMCS containers to the UE pool leave from HOST_IP, the address the UE reaches the system at:
 #   the UE sees the same address both ways, and the PCF's packet filters (the server's address in the SDP, HOST_IP)
 #   match the speech the UPF carries. Not those of the P-CSCF (192.168.72.140), which reaches the UE through the UPF
 #   itself: its IPsec security associations with the UE are bound to its own address (TS 33.203 clause 7.1).

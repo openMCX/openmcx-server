@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Location criteria of functional aliases in the user profile documents (TS 24.484 clauses 8.3.2.1, 9.3.2.1 and

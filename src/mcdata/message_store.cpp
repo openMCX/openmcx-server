@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MCData message store: control of the storage of communications and the deposit of stored communications.
@@ -342,7 +342,7 @@ void DataServer::store_media_file(const MediaSession &session, const std::string
 // see the media, TS 24.582 clauses 6.3 and 7.3; here the MSRP media go to the controlling function, split.cpp): a SIP
 // MESSAGE request to the PSI of the participating function with the mcdata-info of the communication (the user in
 // <mcdata-request-uri>, the originator in <mcdata-calling-user-id>, the one-to-one partner of an outgoing copy in
-// <mcdata-called-party-id>), its MCData bodies, the file if there was one, and an OpenMCX body that marks the request
+// <mcdata-called-party-id>), its MCData bodies, the file if there was one, and an OpenMCS body that marks the request
 // as a copy to store (store_copy_mime: the direction and the file's name), protected between the servers as every
 // request. A copy above max_store_copy_bytes is not handed over.
 void DataServer::hand_over_copy(const std::string &user, const std::string &peer, bool outgoing,

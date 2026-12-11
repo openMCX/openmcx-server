@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Signs the clients of a Keycloak lab (tools/prepare-prearranged-test.py --keycloak) in on Keycloak's own login

@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Tutorial 4: MCVideo over 5G with N5. The MCVideo server asks the PCF for the QoS of its 5G legs, as tutorial 3's

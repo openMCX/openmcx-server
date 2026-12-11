@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // ICE for a pre-established session (include/mcx/ice.hpp): two agents on real UDP sockets on the loopback address,

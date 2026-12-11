@@ -1,5 +1,5 @@
 {{- /*
-MCX Admin (openMCX/openmcx-admin): web console and API for users and groups, activation codes for the phones. It
+MCX Admin (openMCS/openmcs-admin): web console and API for users and groups, activation codes for the phones. It
 seeds its database from the configuration's site.json on the first start and projects the users for the MCPTT user
 database into the shared volume.
 */ -}}

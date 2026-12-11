@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Check a running --crl-distribution-point lab: revocation by the CRL distribution point the certificates name.
@@ -10,7 +10,7 @@
 Every certificate of the lab CA names http://crl:8080/lab.crl (TS 33.310 clause 6.1.3a), served over plain HTTP by
 the crl service (clause 7.1); the CRL lists one spare client certificate, revoked-client.
 
-1. Retrieval (TS 33.310 clauses 6.3.1 and 7.6): the OpenMCX programs that verified a peer fetched the CRL from the
+1. Retrieval (TS 33.310 clauses 6.3.1 and 7.6): the OpenMCS programs that verified a peer fetched the CRL from the
    distribution point (the crl service's access log, by source container) and report it ("crl_fetched" events of the
    MCPTT server and the clients); none reports a failed fetch.
 2. Revocation, TLS lab only (the debug TCP lab has no SIP TLS listener): from the crl service's network namespace,

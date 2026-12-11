@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // SEAL location management server (SLM-S) in the LMS role: client reports and history, subscriptions,
@@ -42,7 +42,7 @@ const (
 	sealLocationNS   = "urn:3gpp:ns:sealLocationInfo:1.0"
 	sealExtensionNS  = "urn:openmcx:ns:sealLocation:1.0"
 	sealBase         = "/seal-lm/v1"
-	// OpenMCX: how often the subscriptions' timers (TLM-1, TLM-2) are checked.
+	// OpenMCS: how often the subscriptions' timers (TLM-1, TLM-2) are checked.
 	sealTickInterval = 500 * time.Millisecond
 )
 
@@ -158,7 +158,7 @@ type sealAnyExt struct {
 	ReportURI     string             `xml:"urn:openmcx:ns:sealLocation:1.0 report-uri,omitempty"`
 	HistoryURI    string             `xml:"urn:openmcx:ns:sealLocation:1.0 history-uri,omitempty"`
 	HistoryResult *sealHistoryResult `xml:"urn:3gpp:ns:sealLocationInfo:1.0 history-loc-result-report"`
-	// OpenMCX: where the client polls for the SLM-S's requests (seal_location_demand.go).
+	// OpenMCS: where the client polls for the SLM-S's requests (seal_location_demand.go).
 	RequestURI string `xml:"urn:openmcx:ns:sealLocation:1.0 request-uri,omitempty"`
 	// TS 24.545 clause 6.2.5.3: the user whose triggers a VAL server cancels, in <anyExt> (see sealCancelTarget).
 	VALUserID *sealContent `xml:"urn:3gpp:ns:sealLocationInfo:1.0 VAL-user-id"`

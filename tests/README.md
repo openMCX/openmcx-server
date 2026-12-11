@@ -1,6 +1,6 @@
 # Tests
 
-The automated tests of the OpenMCX servers: unit tests of the protocol code, and lab scenarios that start a fresh
+The automated tests of the OpenMCS servers: unit tests of the protocol code, and lab scenarios that start a fresh
 system in Docker, drive the clients through a procedure, check the state the clients and servers report, and check
 the messages on the wire.
 

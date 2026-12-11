@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
-"""The OpenMCX chart's configuration Secret.
+"""The OpenMCS chart's configuration Secret.
 
 In the cluster (the chart's setup Job, in the openmcx-setup image): when the Secret does not exist, write a new
 system's configuration with the tutorial's setup (/opt/tutorials/configure.py, for HOST_IP), set the external ports
@@ -80,7 +80,7 @@ def secret_files(config):
         files[key] = path.read_bytes()
     missing = [key for key in REQUIRED if key not in files]
     if missing:
-        sys.exit(f'not a complete openMCX configuration: missing {", ".join(missing)} (a directory a system '
+        sys.exit(f'not a complete openMCS configuration: missing {", ".join(missing)} (a directory a system '
                  'has run with holds root-owned files: read it with sudo)')
     admin = config / 'ADMIN.txt'
     if admin.is_file():

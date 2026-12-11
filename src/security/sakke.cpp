@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // SAKKE, the Sakai-Kasahara Key Encryption of RFC 6508, with parameter set 1 of RFC 6509 (the SAKKE of TS 33.180

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Verify the XML integrity protection of the SIP signalling in a clear-SIP capture at an MC server.
@@ -12,7 +12,7 @@ signatures body of TS 24.379 annex F.6; W3C XML Signature Syntax and Processing 
     bodies, and each of those is referenced by a Reference whose cid URL (%-decoded) names it, with the SHA-256
     digest of the body's octets;
   - every Signature carries SignedInfo with a CanonicalizationMethod, a SignatureMethod (HMAC-SHA256) and a
-    SignatureValue; OpenMCX signs with Exclusive XML Canonicalization 1.0;
+    SignatureValue; OpenMCS signs with Exclusive XML Canonicalization 1.0;
   - negative: once a user's service authorisation that uploaded a CSK (a PUBLISH, or the client REGISTER in a
     third-party REGISTER, with an application/mikey body) was answered 200 (OK), no later message between that user
     and the server carries an XML body without signatures (the client REGISTER inside a third-party REGISTER is
@@ -234,7 +234,7 @@ def main():
     signed_messages, unsigned, broken, exempted = 0, [], [], 0
     for message in messages:
         # The test's own hand-made requests (sip_negative.py and the scenarios' probes, Call-ID "security-...") are
-        # not OpenMCX signalling.
+        # not OpenMCS signalling.
         if message['call_id'] in exempt or message['call_id'].startswith('security-'):
             exempted += 1
             continue

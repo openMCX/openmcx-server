@@ -1,6 +1,6 @@
-# OpenMCX 1.0.0 — release notes
+# OpenMCS 1.0.0 — release notes
 
-Release 1.0.0, 2026-10-15: the first release of the **standalone edition** of OpenMCX, 3GPP Release 19 mission-critical
+Release 1.0.0, 2026-10-15: the first release of the **standalone edition** of OpenMCS, 3GPP Release 19 mission-critical
 services (MCX) for an IP network. One MC system, on-network, with the three services MCPTT, MCData and MCVideo, their
 common services, a SIP core, the clients and MCX Admin, as containers that start on one computer.
 
@@ -74,19 +74,19 @@ versions the code follows are in [docs/SPECS.md](docs/SPECS.md).
 
 | Part | Repository | What it is | Images (Docker Hub `openmcx/`) |
 |---|---|---|---|
-| Servers and common services | [openmcx-server](https://github.com/openMCX/openmcx-server) | MCPTT, MCVideo and MCData servers (participating and controlling functions); IdMS, GMS, CMS, KMS, LMS, Credential Service, content server, message store, notification server; HTTP proxy; user database; the tutorials and the lab tools | `openmcx-mcptt-server`, `openmcx-mcvideo-server`, `openmcx-mcdata-server`, `openmcx-common`, `openmcx-http-proxy`, `openmcx-user-db`, `openmcx-setup`, `openmcx-kamailio` |
-| Clients | [openmcx-client](https://github.com/openMCX/openmcx-client) | The Android app (`android/apk/openmcx-client-v1.apk`, Android 13 or later), the dispatcher position in the browser, and `mcx-client`, the headless Linux client | `openmcx-client`, `openmcx-dispatcher` |
-| MCX Admin | [openmcx-admin](https://github.com/openMCX/openmcx-admin) | MC user profiles, groups and rights, client activation | `openmcx-admin` |
-| Helm chart (experimental) | [openmcx-server `helm/openmcx`](helm/openmcx/README.md) | The tutorial 1 system on Kubernetes or OpenShift; validated with `helm lint`, `helm template` and kubeconform, **not yet installed on a cluster** | (the images above) |
+| Servers and common services | [openmcs-server](https://github.com/openMCS/openmcs-server) | MCPTT, MCVideo and MCData servers (participating and controlling functions); IdMS, GMS, CMS, KMS, LMS, Credential Service, content server, message store, notification server; HTTP proxy; user database; the tutorials and the lab tools | `openmcx-mcptt-server`, `openmcx-mcvideo-server`, `openmcx-mcdata-server`, `openmcx-common`, `openmcx-http-proxy`, `openmcx-user-db`, `openmcx-setup`, `openmcx-kamailio` |
+| Clients | [openmcs-client](https://github.com/openMCS/openmcs-client) | The Android app (`android/apk/openmcx-client-v1.apk`, Android 13 or later), the dispatcher position in the browser, and `mcx-client`, the headless Linux client | `openmcx-client`, `openmcx-dispatcher` |
+| MCX Admin | [openmcs-admin](https://github.com/openMCS/openmcs-admin) | MC user profiles, groups and rights, client activation | `openmcx-admin` |
+| Helm chart (experimental) | [openmcs-server `helm/openmcx`](helm/openmcx/README.md) | The tutorial 1 system on Kubernetes or OpenShift; validated with `helm lint`, `helm template` and kubeconform, **not yet installed on a cluster** | (the images above) |
 
-Every OpenMCX image, `openmcx-kamailio` (Kamailio 6.1.4) and `openmcx-admin` included, is published with the one tag
+Every OpenMCS image, `openmcx-kamailio` (Kamailio 6.1.4) and `openmcx-admin` included, is published with the one tag
 `1.0.0`, the tag the tutorials and the Helm chart use.
 
 | Repository | Release commit |
 |---|---|
-| openmcx-server | tag `v1.0.0` |
-| openmcx-client | tag `v1.0.0` (`9fcea43`) |
-| openmcx-admin | tag `v1.0.0` (`e8a3587`) |
+| openmcs-server | tag `v1.0.0` |
+| openmcs-client | tag `v1.0.0` (`9fcea43`) |
+| openmcs-admin | tag `v1.0.0` (`e8a3587`) |
 
 The digests of the published images; `docker pull openmcx/<image>@sha256:<digest>` gets exactly the release
 image, whatever happens to the tag later.
@@ -105,7 +105,7 @@ image, whatever happens to the tag later.
 | `openmcx-dispatcher` | `sha256:9f25d7c3fd0df8aeac636e94d08fbf3545b8f70991da43986d0a9dc05d9fb87d` |
 | `openmcx-admin` | `sha256:4580fd66441814930e46288b27685e7cd9338f44f86add0caedf08a1f61989ac` |
 
-The third-party images of the 5G and 4G tutorials, built by OpenMCX, all modified except srsUE (their patches, notices
+The third-party images of the 5G and 4G tutorials, built by OpenMCS, all modified except srsUE (their patches, notices
 and build scripts are in the tutorial folders):
 
 | Image | Tutorials | Digest |
@@ -127,8 +127,8 @@ The [tutorials](tutorials/README.md) run the whole system on one computer from t
 - End to end: [1, MCX over Wi-Fi with two Android phones](tutorials/end-to-end/01-mcx-over-wlan-android/README.md);
   [2, the dispatcher](tutorials/end-to-end/02-dispatcher-with-android/README.md);
   [3, over an OAI 5G core with QoS over N5](tutorials/end-to-end/03-mcx-over-oai-5g/README.md);
-  [4, over srsRAN 5G](https://github.com/openMCX/openmcx-server/blob/v1.0.0/tutorials/end-to-end/04-mcx-over-srsran-5g/README.md);
-  [5, over a 4G core with QoS over Rx](https://github.com/openMCX/openmcx-server/blob/v1.0.0/tutorials/end-to-end/05-mcx-over-4g-open5gs-oai/README.md). The RAN of
+  [4, over srsRAN 5G](https://github.com/openMCS/openmcs-server/blob/v1.0.0/tutorials/end-to-end/04-mcx-over-srsran-5g/README.md);
+  [5, over a 4G core with QoS over Rx](https://github.com/openMCS/openmcs-server/blob/v1.0.0/tutorials/end-to-end/05-mcx-over-4g-open5gs-oai/README.md). The RAN of
   tutorials 3 to 5 is simulated.
 - [Unit test tutorials](tutorials/unit-tests): one feature each, with its SIP and media flow captured and explained
   against the specification.
@@ -137,7 +137,7 @@ The [tutorials](tutorials/README.md) run the whole system on one computer from t
 
 What the present edition does not include (off-network, interconnection, MBMS, pre-established sessions, several devices per
 user and others) and the known limits of what it implements are listed, checked against the code of this release, in
-[LIMITATIONS.md](docs/LIMITATIONS.md). OpenMCX is not an interoperability-certified implementation: it has not yet been
+[LIMITATIONS.md](docs/LIMITATIONS.md). OpenMCS is not an interoperability-certified implementation: it has not yet been
 tested against independent implementations.
 
 ## Verification of this release
@@ -156,5 +156,5 @@ manifests valid.
 
 ## Licence
 
-OpenMCX is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE).
+OpenMCS is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE).
 Third-party software and its licences: [NOTICE](NOTICE).

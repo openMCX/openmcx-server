@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // IMS AKA registration of SipEngine::Impl on reSIProcate (SipConfig::aka), the port of src/sip/ims_aka.cpp: the UE's

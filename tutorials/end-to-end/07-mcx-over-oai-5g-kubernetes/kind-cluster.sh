@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Tutorial 7: the one-node kind cluster (Kubernetes in Docker) the tutorial runs on.
@@ -10,7 +10,7 @@
 #
 # The node publishes the ports the phones use on HOST_IP, as tutorial 3's Compose file does: SIP over TLS (5061),
 # IdMS, HTTP proxy, KMS, MCX Admin and Credential Service (8443-8447), and the MCPTT and MCVideo servers' media
-# (UDP 4000-4099, 5000-5099, 7000-7099, 7200-7299, 7400-7499). The OpenMCX chart binds them in the node (hostPort).
+# (UDP 4000-4099, 5000-5099, 7000-7099, 7200-7299, 7400-7499). The OpenMCS chart binds them in the node (hostPort).
 set -eu
 NAME=openmcx
 NODE_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5

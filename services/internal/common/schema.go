@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // XML Schema validation (libxml2) of the group, GMOP and user profile documents the GMS and the CMS accept.

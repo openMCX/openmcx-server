@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Certificate revocation by CRLs on an OpenSSL TLS context: the CRLs of a configured file and the CRLs retrieved over
@@ -21,7 +21,7 @@
 
 namespace mcx {
 
-// The limits of CRL retrieval (OpenMCX's choices; TS 33.310 gives none), process-wide.
+// The limits of CRL retrieval (OpenMCS's choices; TS 33.310 gives none), process-wide.
 struct CrlRetrievalLimits {
   // The whole fetch: connection, request and the CRL received.
   std::chrono::milliseconds fetch_timeout{5000};

@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Tutorial tooling: activate the agent's MC client from an MCX Admin activation link, once (Agent Tutorial 1). The

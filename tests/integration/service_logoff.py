@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Service authorisation limit, log-off and the end of a binding, on the wire; run inside the lab's network with a
@@ -165,7 +165,7 @@ def main():
     try:
         cfg = json.loads(pathlib.Path(args.config).read_text())
         token = access_token(cfg)
-        # The MC client ID the OpenMCX IdMS bound to the token (mc_client_id, the account's first one; client_id is the
+        # The MC client ID the OpenMCS IdMS bound to the token (mc_client_id, the account's first one; client_id is the
         # OAuth client, TS 33.180 table B.2.2.2-1); a server refuses another one in the PUBLISH (TS 24.379 clause
         # 7.3.3 step 6).
         payload = token.split(".")[1]

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // openmcx-mcptt-server: the entry point of the MCPTT server (class McpttServer, mcptt_server.hpp).

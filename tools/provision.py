@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Create an isolated lab's credentials and configuration without overwriting it.
@@ -302,7 +302,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=pathlib.Path, default=ROOT / "config/lab.json")
     parser.add_argument("--output", type=pathlib.Path, default=ROOT / "config/generated")
-    # The validity of the lab CA and of the certificates it signs, in days (OpenMCX's own CA: its validity period is
+    # The validity of the lab CA and of the certificates it signs, in days (OpenMCS's own CA: its validity period is
     # local policy); 30 by default: default pending maintainer choice (no spec value).
     parser.add_argument("--certificate-days", type=positive_days, default=30)
     # Card-backed IMS AKA users ("card": ICCID): the owner-only key file of the cards (CSV with at least iccid and imsi
@@ -386,7 +386,7 @@ def main():
         "-days",
         args.certificate_days,
         "-subj",
-        "/CN=OpenMCX local lab CA",
+        "/CN=OpenMCS local lab CA",
         "-addext",
         "basicConstraints=critical,CA:TRUE,pathlen:0",
         "-addext",
@@ -789,7 +789,7 @@ TLS_CA = "/config/tls/ca.crt";
                 msgstore={"store": "mcdata"},
                 # TS 24.481 clause 6.3.13.2.1 step b, TS 24.483 clause 8.2.9 GMSURI: the GMS subscription proxy PSI of
                 # the group document and group key subscriptions; the MCPTT PSI (the MCPTT server provides that
-                # function, as openmcx-admin's <GMS-URI>) unless the lab names one apart ("gms_user").
+                # function, as openmcs-admin's <GMS-URI>) unless the lab names one apart ("gms_user").
                 gms={
                     "subscription_psi": f"sip:{source['gms_user']}@{domain}" if source.get("gms_user") else service
                 },
@@ -931,7 +931,7 @@ TLS_CA = "/config/tls/ca.crt";
         template = "#!define WITH_AKA\n" + template
     save("kamailio.cfg", template)
     # TS 33.203 clause O.2.1: "The P-CSCF shall not request a certificate in a Server Hello Message from the UE."
-    # OpenMCX's default is the opposite: every peer of the SIP core, the clients included, presents a certificate of
+    # OpenMCS's default is the opposite: every peer of the SIP core, the clients included, presents a certificate of
     # the system CA (the lab's, or the device certificate of the Credential Service, whose revocation list then closes
     # SIP access for a revoked device). "sip_core": {"client_certificates": "none"} follows the annex: the SIP core's
     # TLS asks for no certificate, except from a peer that names it "sip-core" (the server name indication of the

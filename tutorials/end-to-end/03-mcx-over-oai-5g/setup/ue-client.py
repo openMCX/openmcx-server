@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Tutorial 3's addition to tutorial 1's configuration (tutorials 5 and 6 use it too): the MC client in the UE, which

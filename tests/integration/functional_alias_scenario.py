@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Exercise functional aliases (TS 24.379 clause 9A) and their use in calls.
@@ -178,7 +178,7 @@ def main():
             lambda: active_aliases().get(patrol_car) == [ids['client-c'], ids['client-d']],
         )
 
-        # FA-02 an alias the user may not change (TS 24.379 clause 9A.2.2.2.3 steps 4A and 4B; OpenMCX's
+        # FA-02 an alias the user may not change (TS 24.379 clause 9A.2.2.2.3 steps 4A and 4B; OpenMCS's
         # <FunctionalAliasList> is the aliases whose <mcptt-user-list> names the user) is refused by the
         # participating function.
         command('client-c', f'fa activate {duty_officer}')

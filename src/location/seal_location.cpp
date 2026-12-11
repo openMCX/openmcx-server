@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // SEAL location management documents: the location-info XML (application/vnd.3gpp.seal-location-info+xml) that
@@ -275,7 +275,7 @@ std::vector<location::Trigger> triggers(xmlNode *criteria) {
 
 //------------------------------------------------------------------------------
 // TS 24.545 clause 6.2.2.3.1: reads the location reporting configuration a client receives (the location elements
-// requested, <triggering-criteria>, <minimum-interval-length>) and, in the OpenMCX <anyExt> extension, where it
+// requested, <triggering-criteria>, <minimum-interval-length>) and, in the OpenMCS <anyExt> extension, where it
 // reports and polls for requests.
 Configuration parse_configuration(std::string_view xml) {
   const auto doc = document(xml);

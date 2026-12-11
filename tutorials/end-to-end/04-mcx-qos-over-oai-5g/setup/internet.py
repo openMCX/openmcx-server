@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Tutorial 4: a best-effort PDU session on the MC UEs, DNN "internet", 5QI 9, pool 12.1.2.0/24,

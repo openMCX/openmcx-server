@@ -35,7 +35,7 @@ published images list both, with the submodule commits, in `/usr/share/doc/openm
 | [oai-cn5g-upf](https://github.com/OPENAIRINTERFACE/oai-cn5g-upf) | v2.2.1 | `451c27daa4b38bd03a5cb5b92412743364ff8ae0` |
 
 **License:** this directory is under the Collaborative Standards Software License v1.0 (CSSL), not the license of the
-rest of openmcx-server. The patent license granted with OAI covers study, testing and research only; see `NOTICE`.
+rest of openmcs-server. The patent license granted with OAI covers study, testing and research only; see `NOTICE`.
 
 **PCF details:** AppSessionContext media components become the PCC rule `mcx-<appSessionId>-<n>` and a QoS decision.
 Audio maps to 5QI 65 GBR, with GBR = MBR = marBw. Reservation priority PRIO_16 maps to ARP 1, PRIO_12 to PRIO_15 to

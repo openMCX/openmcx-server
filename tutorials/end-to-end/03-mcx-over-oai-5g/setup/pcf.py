@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Tutorial 3's addition to tutorial 1's configuration: the MCPTT server's "pcf" block (N5, TS 29.514).

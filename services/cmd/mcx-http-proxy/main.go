@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // mcx-http-proxy exposes only the public common-service reference points: the HTTP proxy of TS 24.482 clause 5.4

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCVideo media: the H.264 encoder and decoder, the RTP payload format (packetization mode 1) and the test pattern.

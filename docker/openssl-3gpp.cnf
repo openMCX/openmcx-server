@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # OpenSSL configuration of the Kamailio image (SIP core and P-CSCF, docker/Dockerfile.kamailio, OPENSSL_CONF): the

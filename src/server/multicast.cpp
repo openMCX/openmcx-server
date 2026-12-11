@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The participating function's handling of the MBMS listening status reports (TS 24.379 clauses 14.2.3 and 14.2.4,

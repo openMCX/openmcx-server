@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds tutorial 5's srsRAN images from the pinned sources (Dockerfile): the gNB with openMCX's patches
+# Builds tutorial 5's srsRAN images from the pinned sources (Dockerfile): the gNB with openMCS's patches
 # (patches/srsran-project/, NOTICE) and srsUE unmodified. About 25 minutes each.
 #   srsran/build-images.sh            both;  srsran/build-images.sh gnb  or  ue
 set -euo pipefail

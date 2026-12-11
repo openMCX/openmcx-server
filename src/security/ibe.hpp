@@ -1,13 +1,13 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The identity-based primitives of MIKEY-SAKKE on OpenSSL: ECCSI signatures (RFC 6507) over NIST P-256 with SHA-256
 // and SAKKE key encapsulation (RFC 6508) with parameter set 1 of RFC 6509, the two TS 33.180 clause 5 uses. The
 // values are octet strings in the canonical forms of RFC 6507 section 3.2 and RFC 6508 section 4; the KMS secrets and
-// the signing pair have the layouts below, which are the stored forms of OpenMCX's KMS keys and key sets.
+// the signing pair have the layouts below, which are the stored forms of OpenMCS's KMS keys and key sets.
 //
-// Private to src/security/: mcx/keying.hpp is the interface the rest of OpenMCX uses.
+// Private to src/security/: mcx/keying.hpp is the interface the rest of OpenMCS uses.
 //
 // Specifications: RFC 6507, RFC 6508, RFC 6509, TS 33.180 V19.4.0 (Rel-19).
 #pragma once

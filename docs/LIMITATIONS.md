@@ -1,6 +1,6 @@
-# The OpenMCX limitations
+# The OpenMCS limitations
 
-What the present standalone edition of OpenMCX does not do, and the limits of what it does. What it supports is in the
+What the present standalone edition of OpenMCS does not do, and the limits of what it does. What it supports is in the
 [feature list](FEATURES.md). Each item was checked against the code of release 1.0.0.
 
 ## Not in present edition
@@ -32,7 +32,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   REGISTER cannot tell the client, which got its 200 (OK) from the SIP core's registrar.
 - **Keys.** The MC servers and the GMS fetch their keys with the requests of TS 33.180 annex D.2, with an access token
   of their own (clause 5.3.3). TS 33.180 gives access tokens to MC users only (clause 5.1, annex B) and does not say how
-  a server or the GMS obtains one or which identity it names; OpenMCX makes each a confidential OAuth client of the
+  a server or the GMS obtains one or which identity it names; OpenMCS makes each a confidential OAuth client of the
   IdMS that obtains its token with the client credentials grant (RFC 6749 section 4.4), with its public service
   identity (the GMS URI) as subject. A KMS of another vendor serves them if it accepts such tokens of the IdMS.
 - **KMS request security (TrK/InK).** The KMS and the key management clients use direct HTTPS (TS 33.180 clause 5.3.2,
@@ -60,7 +60,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
     contacted at (TS 24.484 clause 7.2.2.7 `<kms>`) can differ, and no configuration item gives the first: the Linux
     and Android clients' `security.kms_id`, by default the address;
 - **ECCSI and SAKKE implementation.** ECCSI (RFC 6507) and SAKKE (RFC 6508, parameter set 1 of RFC 6509) are
-  OpenMCX's own, on OpenSSL (`src/security/eccsi.cpp`, `src/security/sakke.cpp`). They reproduce the test data of
+  OpenMCS's own, on OpenSSL (`src/security/eccsi.cpp`, `src/security/sakke.cpp`). They reproduce the test data of
   RFC 6507 and RFC 6508 appendix A, and refuse
   hostile inputs: points off the curve or outside E(F_p)[q] (Z_T and the RSK are checked to be of order q),
   Identifiers outside the range 2 to q - 1, KMS secrets that do not match their public keys (`tests/test_ibe.cpp`,
@@ -108,9 +108,9 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   TS 33.180 clauses 9.3.4.2 and 9.3.5 leave "known ... through other means", is handled as before.
 - **Profile.** The default lab keeps media and floor protection off; the protected fixtures use an explicitly configured
   E.6 numeric wire profile that has not been qualified against an independent peer. TS 33.180 assigns no code to
-  DP_AES_128_GCM or DP_AES_256_GCM (table 8.5.4.1-1, spec defect, reported): DP_AES_256_GCM, which OpenMCX accepts for
+  DP_AES_128_GCM or DP_AES_256_GCM (table 8.5.4.1-1, spec defect, reported): DP_AES_256_GCM, which OpenMCS accepts for
   MCData signalling under the CSK (annex F.1.5), is recognised only when the profile names its code
-  (`key_parameter_profile.algorithm_256`), and OpenMCX sends DP_AES_128_GCM (the default of NOTE 6).
+  (`key_parameter_profile.algorithm_256`), and OpenMCS sends DP_AES_128_GCM (the default of NOTE 6).
 - **SSRCs under shared keys.** Each endpoint keeps the history of RFC 7714 section 8.4: an SSRC it issued, or one it
   holds a stream for under its keys, is not given out again. The MC client and the MC server both protect SRTCP under
   the client's CSK. The SSRC the other side allocates for an endpoint's floor or transmission control messages (TS
@@ -130,7 +130,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   (reported). CSK renewal (TS 33.180 clauses 9.2.1.2 and 9.2.1.4; see the [feature list](FEATURES.md)) works for MCPTT,
   MCVideo and MCData, with these deviations: the specifications give no renewal time, so the server's lead
   (`security.csk_renewal_lead_s`, 600 s), the clients' own renewal 30 s before the Expiry time and a CSK's Expiry
-  time at the end of its maker's identity key period (annex E.6.10 ties it to no period) are OpenMCX's choices; a CSK a
+  time at the end of its maker's identity key period (annex E.6.10 ties it to no period) are OpenMCS's choices; a CSK a
   key download replaces is kept, receive-only and within its Expiry time, for the server's requests already protected
   under it (clause 9.2.1.4 says to discard it); nothing orders a key download against an authorisation renewal the
   client sends at the same moment (each side takes the key it saw last; both end on the same key in practice); floor and
@@ -139,13 +139,13 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   renewal 30 s before the Expiry time: the MCData server sends no key download (above). For what is in flight when
   the MCData CSK changes (an MSRP SEND request is not ordered with the SIP PUBLISH), the CSK replaced is kept
   receive-only and within its Expiry time for 30 s, by the MCData server from the renewal and by the client from the
-  server's 200 (OK) (OpenMCX's choice: no specification gives a grace period); a client restarted without logging off
+  server's 200 (OK) (OpenMCS's choice: no specification gives a grace period); a client restarted without logging off
   (a new publication) leaves no earlier CSK. Not done: a retry of an MCData message refused because the server did not
   hold the new CSK yet (it follows the PUBLISH on the same connection, so this needs the SIP core to reorder them).
 - **MCData between servers.** The protection under the SPK towards the other MCData servers configured in
   `mcdata.servers` (see the [feature list](FEATURES.md)) applies to the requests and responses between separate
   participating and controlling MCData servers (lab mcdata-split-protected; not towards an interconnected MCData
-  system, which OpenMCX does not have). Choices where the texts leave it open: TS 24.282 clause 6.6.3.3
+  system, which OpenMCS does not have). Choices where the texts leave it open: TS 24.282 clause 6.6.3.3
   protects the MCData Data signalling between the functions "if protection is configured" without naming the
   configuration; it is taken to be `<allow-signalling-protection>`, which TS 24.484 clause 10.4.2.7 item 12 describes
   as the protection "of MCData signalling" between MCData servers. As the MCPTT and MCVideo servers do towards their
@@ -156,7 +156,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   primary method" of clause 6.1a, is not supported, so a certificate whose distribution points are all LDAP fails the
   handshake (no valid CRL can be had); OCSP (clause 6.1b, "should") is not supported either. A certificate without a
   distribution point is accepted unchecked unless a CRL file is configured (clause 6.1.3a makes the extension mandatory
-  for TLS entity certificates; clause 6.3.1 refuses an empty one only for NEs and SEGs). The limits are OpenMCX's
+  for TLS entity certificates; clause 6.3.1 refuses an empty one only for NEs and SEGs). The limits are OpenMCS's
   choices, fixed in the code (`mcx::CrlRetrievalLimits`, Go `DefaultCRLRetrievalLimits`), not configuration keys: a
   fetch is given 5 s in all, a CRL at most 1 MiB, the cache 32 distribution points (least recently used evicted); a
   CRL is used until its nextUpdate but fetched again after an hour, so a newly revoked certificate is refused within
@@ -181,7 +181,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   488 when the GMS refuses it or no GMK comes within 10 s.
 - **SIP core access.** TS 33.180 clause 6.2.1 requires IMS AKA (TS 33.203) for SIP core access, also with a SIP core
   that is not an IMS, and TS 33.203 annexes N.1 and O.1.1 exclude SIP digest and TLS access security on access networks
-  defined by 3GPP. OpenMCX chooses the scheme per private user identity, as the HSS stores it (TS 29.228 clause 6.3.1
+  defined by 3GPP. OpenMCS chooses the scheme per private user identity, as the HSS stores it (TS 29.228 clause 6.3.1
   step 4): an identity provisioned for IMS AKA registers through the P-CSCF with a software ISIM (K and OPc of its own,
   MILENAGE, or the test algorithm of TS 34.108 clause 8.1.2 for a conformance test system; see below), the security agreement and
   IPsec ESP security associations in transport mode, SIP over TCP or UDP inside them (UDP: requests of 1300 bytes or
@@ -238,7 +238,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   use.
   On non-3GPP access (Wi-Fi, a control room, the labs) TS 33.180 allows SIP digest with TLS (TS 33.203 annexes N and O;
   ETSI TS 103 765-2 clause 6.1.1 does the same for FRMCS on-board applications); what is done is in
-  [FEATURES.md](FEATURES.md) (SIP digest). Where OpenMCX still departs from those annexes:
+  [FEATURES.md](FEATURES.md) (SIP digest). Where OpenMCS still departs from those annexes:
   - **Client certificates (annex O.2.1).** By default the SIP core asks every peer, the clients included, for a
     certificate of the system CA, which the annex forbids ("The P-CSCF shall not request a certificate in a Server
     Hello Message from the UE"). It is kept as the default because it is used: a client's device certificate comes
@@ -260,7 +260,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
     from the MD5 one, so such an identity gets it at its next SIP credential).
   - **A client older than this change** (1.0.0) does not check the Authentication-Info of the 200 (OK); the current
     clients refuse a registration whose 200 (OK) to a response with qop "auth" lacks a valid one, and accept a
-    registrar that offers no qop (an OpenMCX 1.0.0 SIP core) as before. The 1.0.0 Android app counts one nonce
+    registrar that offers no qop (an OpenMCS 1.0.0 SIP core) as before. The 1.0.0 Android app counts one nonce
     count for all its challenges, so the SIP core's nonce-count check (clause N.2.3) answers many of its requests
     with a new challenge (stale) first; it answers that and works, with more round trips.
   - **Not done:** the SIP digest proxy authentication's check that the asserted identity is in the implicit
@@ -675,10 +675,10 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
     end to end stays encrypted), under the name of its file-selector and its `type` when the selector has one.
   - On split MCData servers the MSRP media go to the controlling server, so it hands each user's copy of a
     communication over the media plane to the participating server of that user in a SIP MESSAGE request with an
-    OpenMCX body (`application/vnd.openmcx.mcdata-msgstore-copy+json`: the direction, the file's name and type), which
+    OpenMCS body (`application/vnd.openmcx.mcdata-msgstore-copy+json`: the direction, the file's name and type), which
     is not a 3GPP procedure. Every such communication of a user a peer serves is handed over, the participating server
     deciding whether it is stored; a copy above 4 MiB is not handed over and so not stored; a hand-over that fails is
-    not repeated; the OpenMCX body is not protected between the servers (the mcdata-info and the MCData signalling
+    not repeated; the OpenMCS body is not protected between the servers (the mcdata-info and the MCData signalling
     bodies are, as in every request between them).
 
 ### Documents and location
@@ -723,7 +723,7 @@ What the present standalone edition of OpenMCX does not do, and the limits of wh
   and only the authorised case has steps: no response or warning text is given for a report that is not authorised,
   and nothing ties the location reporting configuration (clause 13.2.2 and its counterparts, a "may") to the right to
   report. The MCPTT, MCVideo and MCData servers authorise every report unless the user's location rights in the user
-  profile set `report` to false, an OpenMCX setting with no 3GPP element; such a report is refused with 403 (warning
+  profile set `report` to false, an OpenMCS setting with no 3GPP element; such a report is refused with 403 (warning
   100 "function not allowed" from the MCPTT and MCVideo servers, no Warning header field from the MCData server, whose
   table has no code for it), and the user is still sent the location reporting configuration.
 - **Location in call requests** (spec defect). With an implicit floor request the Linux client includes its location

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Key management documents: the KMS response XML (KmsInit, KmsKeyProv, KmsCertCache) over TLS, the KMS Redirect
@@ -548,7 +548,7 @@ IdentityKeys parse_kms_keyprov(std::string_view xml, const PublicParameters &par
   // TS 33.180 annex F.2.1.1 does not say which UID form enters ECCSI and SAKKE (spec defect, reported): with
   // raw_then_text, the key set is validated for the 32 octets first (the ETSI test suite's reading,
   // f_ECCSI_GenerateSskPvtPair; maintainer decision 2026-11-02, a labelled exception to rule 7), then for the base64
-  // text (OpenMCX's form). The RFC 6507 5.1.2 and RFC 6508 6.1.2 checks are the ones made in any case; a key set
+  // text (OpenMCS's form). The RFC 6507 5.1.2 and RFC 6508 6.1.2 checks are the ones made in any case; a key set
   // valid in neither form is refused.
   if (detection == UidDetection::raw_then_text) {
     auto raw = parameters;

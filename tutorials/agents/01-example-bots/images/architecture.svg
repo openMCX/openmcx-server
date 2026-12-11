@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <title>Agent Tutorial 1: the phones of Alice and Bob reach tutorial 1's OpenMCX system over the Wi-Fi; on the computer, the agent bots (mcx-agent and its MC client) reaches the system the same way, and the chat, voice and video bots reach the agent over MCP on 127.0.0.1:8765</title>
+  <title>Agent Tutorial 1: the phones of Alice and Bob reach tutorial 1's OpenMCS system over the Wi-Fi; on the computer, the agent bots (mcx-agent and its MC client) reaches the system the same way, and the chat, voice and video bots reach the agent over MCP on 127.0.0.1:8765</title>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#5b6472"/>
@@ -38,9 +38,9 @@
   <text x="122" y="296" text-anchor="middle" font-size="12" fill="#1f6b43">MCP over HTTP, token</text>
   <text x="122" y="313" text-anchor="middle" font-size="12" fill="#1f6b43">127.0.0.1:8765</text>
 
-  <!-- OpenMCX system -->
+  <!-- OpenMCS system -->
   <rect x="462" y="56" width="170" height="300" rx="16" fill="#fff7ed" stroke="#ea8a1a" stroke-width="2"/>
-  <text x="547" y="82" text-anchor="middle" font-size="14" font-weight="700" fill="#9a4b05">OpenMCX system</text>
+  <text x="547" y="82" text-anchor="middle" font-size="14" font-weight="700" fill="#9a4b05">OpenMCS system</text>
   <text x="547" y="99" text-anchor="middle" font-size="11" fill="#9a4b05">tutorial 1</text>
   <g font-size="12" fill="#1f2937" text-anchor="middle">
     <rect x="477" y="110" width="140" height="34" rx="8" fill="#ffffff" stroke="#f0b46b"/>
@@ -64,11 +64,11 @@
     <rect x="696" y="100" width="160" height="96" rx="18" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.5"/>
     <text x="776" y="134" text-anchor="middle" font-weight="600">Phone A</text>
     <text x="776" y="154" text-anchor="middle" font-size="12" fill="#4b5563">alice</text>
-    <text x="776" y="172" text-anchor="middle" font-size="12" fill="#4b5563">OpenMCX app</text>
+    <text x="776" y="172" text-anchor="middle" font-size="12" fill="#4b5563">OpenMCS app</text>
     <rect x="696" y="222" width="160" height="96" rx="18" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.5"/>
     <text x="776" y="256" text-anchor="middle" font-weight="600">Phone B</text>
     <text x="776" y="276" text-anchor="middle" font-size="12" fill="#4b5563">bob</text>
-    <text x="776" y="294" text-anchor="middle" font-size="12" fill="#4b5563">OpenMCX app</text>
+    <text x="776" y="294" text-anchor="middle" font-size="12" fill="#4b5563">OpenMCS app</text>
   </g>
   <path d="M696 148 L632 180" stroke="#5b6472" stroke-width="1.6" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
   <path d="M696 270 L632 240" stroke="#5b6472" stroke-width="1.6" fill="none" marker-end="url(#arrow)" marker-start="url(#arrow)"/>

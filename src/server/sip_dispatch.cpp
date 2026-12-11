@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Incoming SIP requests: dispatch of every request to the MCPTT and MCVideo procedures (member functions of McServer).
@@ -340,7 +340,7 @@ void McServer::service_authorization(const SipMessage &message, SipResponse &res
   }
   const auto &claims = *checked;
 
-  // An OpenMCX token's subject is the MCPTT ID; an MCVideo server binds the token's MCVideo ID instead
+  // An OpenMCS token's subject is the MCPTT ID; an MCVideo server binds the token's MCVideo ID instead
   // (token_subject_valid). TS 33.180 table B.2.2.2-1 has no subject: another IdMS's token is not checked for it.
   if (openmcx_token(claims) && !token_subject_valid(claims)) throw std::runtime_error("access token subject mismatch");
   const auto id = claims.at(svc_.id_claim).get<std::string>();

@@ -1,13 +1,13 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
-// Prototype (not part of any program): reSIProcate 1.14 as the SIP stack of OpenMCX, driven from one OpenMCX-owned
+// Prototype (not part of any program): reSIProcate 1.14 as the SIP stack of OpenMCS, driven from one OpenMCS-owned
 // event loop. Two user agents (alice, bob) on loopback TCP run, in one process and one epoll poll group:
 //   - an INVITE with reliable provisional responses (RFC 3262: 183 with RSeq and Require: 100rel, PRACK) and session
 //     timers (RFC 4028: Session-Expires negotiated, with --refresh the refresh is awaited), answer, ACK, BYE;
 //   - a subscription (RFC 6665: SUBSCRIBE, 200, NOTIFY with a body, a second NOTIFY, termination);
-// while an OpenMCX-style UDP media socket, registered in the same poll group, receives a packet every 20 ms from a
+// while an OpenMCS-style UDP media socket, registered in the same poll group, receives a packet every 20 ms from a
 // sender thread: the delay from sending to handling shows whether media still waits for the SIP stack (the PJSIP loop
 // of src/server/server.cpp waits up to 5 ms; measured median 2.75 ms per relayed packet).
 //
@@ -361,7 +361,7 @@ private:
   std::shared_ptr<resip::SipMessage> held_accept_;
 };
 
-// An OpenMCX-style UDP media socket in the poll group: each datagram carries its send time; the handler records the
+// An OpenMCS-style UDP media socket in the poll group: each datagram carries its send time; the handler records the
 // delay from sending to handling.
 class MediaSocket : public resip::FdPollItemIf {
 public:
@@ -507,7 +507,7 @@ bool same_parts(const std::vector<std::pair<std::string, std::string>> &received
 }
 
 //------------------------------------------------------------------------------
-// One turn of the OpenMCX event loop: one epoll wait for everything (both stacks' sockets and the media socket), then
+// One turn of the OpenMCS event loop: one epoll wait for everything (both stacks' sockets and the media socket), then
 // each stack's timers and each DUM's queue.
 void turn(Agent &alice, Agent &bob, unsigned wait_ms) {
   alice.stack.process(wait_ms);

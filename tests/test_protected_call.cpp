@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Protected calls: the SRTP contexts of group media (GMK), private call media (PCK) and the SRTCP contexts of

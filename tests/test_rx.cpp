@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Rx client of the MC service server against a PCRF over a real Diameter peer (freeDiameter, TCP): the service

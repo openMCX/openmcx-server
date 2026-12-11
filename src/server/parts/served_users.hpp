@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The users an MC server serves, shared by the MCPTT and MCVideo servers (McServer, whose user adds the call keys and
@@ -75,7 +75,7 @@ bool csk_renewal_due(const std::optional<keying::KeyMessage> &csk, std::uint64_t
 // uploads replaces the one held and protects everything sent to the client from then on. When the authorisation
 // renews one in place (renewal), the CSK replaced is kept for csk_replaced_grace_s, receive-only: what the client
 // protected under it before it made the new CSK can still arrive, on the media plane (MSRP) for example, which is not
-// ordered with the SIP request. OpenMCX's choice: no specification gives a grace period (TS 33.180 clause 9.2.1.4
+// ordered with the SIP request. OpenMCS's choice: no specification gives a grace period (TS 33.180 clause 9.2.1.4
 // says to discard the previous CSKs, of a key download). A new binding (not a renewal) keeps no earlier CSK.
 inline constexpr std::int64_t csk_replaced_grace_s = 30;
 void replace_csk(ServedUser &user, const keying::KeyMessage &csk, bool renewal, std::int64_t unix_now);

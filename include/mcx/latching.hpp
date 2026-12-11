@@ -1,11 +1,11 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Symmetric RTP (RFC 4961) and the latching of a client's media and media plane control addresses at the media
 // distribution function: with the server option media.latching, a server learns where a client's packets come from
 // and sends to that address and port, so that a client behind a NAT is reached at its translated address instead of
-// the one its SDP gives. TS 24.380 and TS 24.581 send to the SDP address; latching is an OpenMCX option (off by
+// the one its SDP gives. TS 24.380 and TS 24.581 send to the SDP address; latching is an OpenMCS option (off by
 // default), with RFC 6263 keepalives from the client to open the binding before the client sends media.
 //
 // A stream latches once per negotiated SDP, on its first packet that passes the checks the stream applies anyway:

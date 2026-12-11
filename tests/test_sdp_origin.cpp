@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The "o=" line of the SDP one side sends in a dialog (src/sip_common/sip_common.hpp, SdpOrigin): RFC 3264 section 8 keeps the

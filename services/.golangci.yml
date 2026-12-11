@@ -1,4 +1,4 @@
-# OpenMCX Go checks (docs/CODING_STYLE.md), golangci-lint 2.14 (the openmcx-lint image), run by tools/lint.
+# OpenMCS Go checks (docs/CODING_STYLE.md), golangci-lint 2.14 (the openmcx-lint image), run by tools/lint.
 version: "2"
 run:
   modules-download-mode: vendor

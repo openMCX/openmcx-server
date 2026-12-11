@@ -1,8 +1,8 @@
-# OpenMCX with Keycloak as its IdMS (tutorials/end-to-end/09-keycloak-idms/README.md).
+# OpenMCS with Keycloak as its IdMS (tutorials/end-to-end/09-keycloak-idms/README.md).
 #
 # The MCPTT and MCData servers, the common services (GMS, CMS, KMS, LMS, content server, message store, notification
-# server, HTTP proxy, user database) and the SIP core, from the OpenMCX images; Keycloak, from its own image, in the
-# place of OpenMCX's IdMS; a dispatcher for this computer's browser. Two phones on the same Wi-Fi reach the
+# server, HTTP proxy, user database) and the SIP core, from the OpenMCS images; Keycloak, from its own image, in the
+# place of OpenMCS's IdMS; a dispatcher for this computer's browser. Two phones on the same Wi-Fi reach the
 # system through this computer (HOST_IP); the phones and the dispatcher's operator sign in on Keycloak's page.
 #
 #   cp .env.example .env                                              then set HOST_IP in .env

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MCPTT server: its construction and the MCPTT-only rules of the shared core's service hooks: the SDP of an
@@ -150,7 +150,7 @@ std::optional<std::string> McpttServer::ambient_direction_refusal(const MediaDes
 }
 
 //------------------------------------------------------------------------------
-// OpenMCX: the subject of an access token of OpenMCX's IdMS is the MCPTT ID.
+// OpenMCS: the subject of an access token of OpenMCS's IdMS is the MCPTT ID.
 bool McpttServer::token_subject_valid(const Json &claims) const {
   return claims.value("sub", "") == claims.value(svc_.id_claim, "");
 }

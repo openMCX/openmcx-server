@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // SipEngine::Impl on reSIProcate: INVITE dialogs on the transaction layer (prototype/resiprocate/PLAN.md phase 3c,

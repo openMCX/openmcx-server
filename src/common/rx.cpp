@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Rx client of the MC service server in the AF role (TS 23.379 clause 7.5.2.6, MCPTT-5): the service information of a

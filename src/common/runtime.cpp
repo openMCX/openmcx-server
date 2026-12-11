@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Process runtime of the clients and servers: the configuration, UDP sockets, the control FIFO, the status file
@@ -433,7 +433,7 @@ void debug_line(std::string_view text) {
   localtime_r(&now, &local);
   char stamp[32];
   std::strftime(stamp, sizeof(stamp), "%Y/%m/%d %H:%M:%S", &local);
-  std::string line = std::string(stamp) + " OpenMCX DEBUG [" + log_program() + "] " + std::string(text) + "\n";
+  std::string line = std::string(stamp) + " OpenMCS DEBUG [" + log_program() + "] " + std::string(text) + "\n";
   std::cerr << line << std::flush;
 }
 

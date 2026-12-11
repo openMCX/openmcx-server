@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // XML signalling protection: the XPK-derived keys, XML content and URI attribute encryption, re-encryption by an
@@ -394,7 +394,7 @@ int main() {
         unknown.replace(unknown.find(base), base.size(), "http://example.org/c14n");
         rejects([&] { (void)verify(unknown, bodies, key); }, "an unknown CanonicalizationMethod");
       }
-      // OpenMCX signs with Exclusive XML Canonicalization 1.0 without comments (XMLDSig clause 6.5; Canonical XML
+      // OpenMCS signs with Exclusive XML Canonicalization 1.0 without comments (XMLDSig clause 6.5; Canonical XML
       // 1.0 is mandatory to accept, not to send), as 1.0.0 did, and its own signatures verify.
       const auto own = sign(bodies, key, "urn:3gpp:ns:mcpttSignedDoc:1.0");
       check(own.find("<ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/>") !=

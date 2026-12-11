@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MBMS and 5G MBS subchannel control messages and the MBMS notifications (include/mcx/mbms.hpp), coded on the

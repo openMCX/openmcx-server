@@ -7,9 +7,9 @@
       |_|
 ```
 
-# Project OpenMCX — 3GPP Release 19 MCx services
+# Project OpenMCS — 3GPP Release 19 MCx services
 
-The project **OpenMCX** implements **3GPP Release 19 mission-critical services (MCx)** for an IP network: the common service core,
+The project **OpenMCS** implements **3GPP Release 19 mission-critical services (MCx)** for an IP network: the common service core,
 **MCPTT** (mission-critical push to talk), **MCData** (mission-critical data) and **MCVideo** (mission-critical
 video). It runs as a set of containers — a SIP core, application servers, common services and clients —
 and every feature is exercised by automated scenarios in a fresh lab. Off-network (ProSe) operation is outside this
@@ -17,8 +17,8 @@ build.
 
 This is the **standalone edition**: one MC system for all three services. What exists only between two MC systems
 (interconnection, MC gateway servers, migration) is not part of it. The clients are in
-[openmcx-client](https://github.com/openMCX/openmcx-client) and MCX Admin in
-[openmcx-admin](https://github.com/openMCX/openmcx-admin).
+[openmcs-client](https://github.com/openMCS/openmcs-client) and MCX Admin in
+[openmcs-admin](https://github.com/openMCS/openmcs-admin).
 
 **Containerised deployment** on Ubuntu 24.04 LTS (default) and Ubuntu 26.04 LTS ([building](docs/BUILD.md)).
 
@@ -72,7 +72,7 @@ It is not an interoperability-certified implementation: see the [limitations](do
 
 ## Licence
 
-Project OpenMCX is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE).
+Project OpenMCS is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE).
 Third-party software and its licences: [NOTICE](NOTICE).
 
 Contact: [contact@openmcx.com](mailto:contact@openmcx.com)

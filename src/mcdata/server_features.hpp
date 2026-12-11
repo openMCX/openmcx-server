@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The decisions of the MCData server features of TS 24.282 step 6 package D, kept apart from the SIP engine so that

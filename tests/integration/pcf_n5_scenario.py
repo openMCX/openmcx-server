@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """N5 AF role: mcptt-server requests MCPTT QoS from a PCF (TS 29.514 Npcf_PolicyAuthorization).
@@ -8,7 +8,7 @@
 Run against a fixture prepared with --pcf --priority --floor-queue --private-call:
 mock-pcf (tests/integration/mock_pcf.go) records every request over HTTP/2 cleartext
 and can send notifications to the server. Check IDs N5-01..N5-07 are listed in
-docs/architecture/5g-ims-mcx-functional-entities.md (OpenMCX N5 AF).
+docs/architecture/5g-ims-mcx-functional-entities.md (OpenMCS N5 AF).
 """
 import argparse
 import json

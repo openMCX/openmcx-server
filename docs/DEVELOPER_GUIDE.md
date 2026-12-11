@@ -1,6 +1,6 @@
-# OpenMCX server developer guide
+# OpenMCS server developer guide
 
-How the OpenMCX server is built, how a request flows through it, and how to add or fix a 3GPP procedure. It is
+How the OpenMCS server is built, how a request flows through it, and how to add or fix a 3GPP procedure. It is
 written for a developer who knows C++, Go or Python and joins the project. What the system supports is in the
 [feature list](FEATURES.md); how to build the images is in [building](BUILD.md); how to run and drive a lab is in
 [using the lab](USAGE.md). The 3GPP functional entities and reference points are described in
@@ -27,7 +27,7 @@ Contents:
 
 ### 1.1 Programs and containers
 
-OpenMCX is one MC system with three MC service servers, the common services, a SIP core and a user database. Each
+OpenMCS is one MC system with three MC service servers, the common services, a SIP core and a user database. Each
 program runs in a container of its own ([images and containers](IMAGES.md)).
 
 | Program | Language | Source | What it is |
@@ -45,7 +45,7 @@ program runs in a container of its own ([images and containers](IMAGES.md)).
 The MCPTT and MCVideo servers are the same C++ core (`McServer`, `src/server/server.hpp`) with a different service
 profile and media plane control; the MCData server is a separate class (`DataServer`, `src/mcdata/data_server.hpp`)
 that shares only the service parts in `src/server/parts`. The clients (`mcx-client`, the Android app, the
-dispatcher) live in the [openmcx-client](https://github.com/openMCX/openmcx-client) repository and build against this
+dispatcher) live in the [openmcs-client](https://github.com/openMCS/openmcs-client) repository and build against this
 repository's libraries.
 
 An MCPTT or MCVideo server runs as `both` (combined participating and controlling functions, the default),
@@ -56,7 +56,7 @@ two participating servers (`mcptt-server`, `mcptt-part-1`, `mcptt-part-2`).
 
 ```mermaid
 flowchart LR
-  subgraph UE["MC client (openmcx-client)"]
+  subgraph UE["MC client (openmcs-client)"]
     C[mcx-client / Android / dispatcher]
   end
   subgraph Core["SIP core"]
@@ -311,7 +311,7 @@ TS 24.379 clause 7.3.3 (TS 24.281 clause 7.3.3), with TS 24.379 clause 6.6.2.
    signature by a key of the IdMS's JWKS, `iss` and `aud` (the MC servers' audience) where the token has them
    (table B.2.2.2-1 requires neither; RFC 7519 sections 4.1.1 and 4.1.3), `exp`, the claims of tables
    B.2.2.2-1 and B.2.2.3-1 (`scope`, which must hold the service's scope, `client_id`, the MC service ID claim). A
-   token of OpenMCX's IdMS (it has `mc_id`) binds the SIP URI (`sip_uri`) and the MC client ID (`mc_client_id`) as
+   token of OpenMCS's IdMS (it has `mc_id`) binds the SIP URI (`sip_uri`) and the MC client ID (`mc_client_id`) as
    well, and `token_subject_valid` (a service hook) checks its subject; another IdMS's token has the annex B claims
    only. A failure is 403 with the service authorisation Warning (step 6 of the clause).
 6. The MCPTT server pulls the user profile over Diameter (`diameter_->pull`).
@@ -486,14 +486,14 @@ its service hooks (`src/mcvideo/mcvideo_server.hpp`):
 
 ## 5. State machines
 
-### 5.1 What the specifications define and what OpenMCX implements
+### 5.1 What the specifications define and what OpenMCS implements
 
 The stage 3 specifications describe some behaviour as formal state machines (named states, events, timers) and the
-rest as procedures (numbered steps per clause). OpenMCX implements the on-network server side. The client-side
-machines are the client's (openmcx-client), and the off-network machines (TS 24.379 clauses 10.2, 10.3, 11.2 and 12.2;
+rest as procedures (numbered steps per clause). OpenMCS implements the on-network server side. The client-side
+machines are the client's (openmcs-client), and the off-network machines (TS 24.379 clauses 10.2, 10.3, 11.2 and 12.2;
 TS 24.380 clause 7; TS 24.581 clause 7) are outside this build.
 
-| Specification state machine | Clause | OpenMCX file / type | Notes |
+| Specification state machine | Clause | OpenMCS file / type | Notes |
 |---|---|---|---|
 | Floor control server, general floor control: 'G: Floor Idle', 'G: Floor Taken', 'G: pending Floor Revoke' | TS 24.380 clause 6.3.4 | `FloorArbitrator` in `include/mcx/floor.hpp`, `src/media/floor.cpp`; `FloorState { Idle, Taken, PendingRevoke }` in `include/mcx/media_control.hpp` | The state is derived, not stored: no owner is 'G: Floor Idle', an owner with `revoked_at_ms_` set is 'G: pending Floor Revoke', otherwise 'G: Floor Taken' (`FloorArbitrator::state`). 'Start-stop' and 'Releasing' are the life of the `Session`. 'G: Floor Initialising' (clause 6.3.4.8), unicast media flow control and dual floor control (clause 6.3.6) are not implemented |
 | Floor control server towards the floor participant: 'U: not permitted and Floor Idle', 'U: not permitted and Floor Taken', 'U: permitted', 'U: pending Floor Revoke', 'U: not permitted but sends media', 'U: not permitted and initiating' | TS 24.380 clause 6.3.5 | `McpttServer::floor_packet`, `floor_request`, `send_floor_notice` (`src/mcptt/floor_control.cpp`); per leg `Leg::floor_granted`, `floor_sequence`, `floor_retries` (`FloorAckRetry`) | No per-participant state variable: the participant's state follows from the arbitrator (owner, queue, pending revoke) and the leg. Media from a participant that is not the owner is dropped in `McServer::audio_packet`; see section 5.6 |
@@ -570,7 +570,7 @@ timer) are in `McServer::supervise_call_timers` (`src/server/server.cpp`), with 
 
 ### 5.4 SIP call handling: procedures, not a machine
 
-TS 24.379 describes call setup and release as procedures. OpenMCX keeps their state in plain structures:
+TS 24.379 describes call setup and release as procedures. OpenMCS keeps their state in plain structures:
 
 - `Session` (one call at the controlling function, keyed by group, or `private:<id>` for a private call) holds the
   call type flags, members, policy, priority, the `MediaPlaneController`, `established`, `created`, `last_media` and
@@ -605,7 +605,7 @@ TS 24.379 describes call setup and release as procedures. OpenMCX keeps their st
 
 ## 6. Security and protection layers
 
-OpenMCX applies TS 33.180 in four layers. Where each applies in the request pipeline:
+OpenMCS applies TS 33.180 in four layers. Where each applies in the request pipeline:
 
 | Layer | Keys | Where | Code |
 |---|---|---|---|
@@ -668,7 +668,7 @@ OpenMCX applies TS 33.180 in four layers. Where each applies in the request pipe
 overwrite an existing output; `tools/prepare-prearranged-test.py` generates a lab of its own in a new directory.
 `--certificate-days` sets how long the lab CA and the certificates it signs last (30 days by default).
 
-The validity and issue periods of OpenMCX's own CA are local policy (RFC 5280 sections 3.3 and 5.1.2.5); their
+The validity and issue periods of OpenMCS's own CA are local policy (RFC 5280 sections 3.3 and 5.1.2.5); their
 defaults are pending the maintainer's choice (no spec value). In the `credentials` block of `site.json`
 (`CredentialsConfig`): `certificate_days`, the lifetime of an issued device certificate (30); `certificate_backdate_s`,
 how far its notBefore lies before its issue (300); `crl_validity_days`, the time from a CRL's issue to its nextUpdate
@@ -823,7 +823,7 @@ Every C++ program logs one JSON object per line to stdout with `mcx::event(kind,
 (`"log_level"` in the configuration, overridden by `MCX_LOG`; `mcx::log_level()`) is `info` by default; `debug` adds
 a human-readable line on stderr per SIP message (`mcx::debug_line`, from a logging handler on every transport of the
 SIP stack, set only at that level, `src/sip/lifecycle.cpp`) and, in the Go services, per HTTP request (`services/internal/common/request_log.go`), each
-starting with the date, time and `OpenMCX DEBUG [<program>]`. stdout stays the JSON event stream. See
+starting with the date, time and `OpenMCS DEBUG [<program>]`. stdout stays the JSON event stream. See
 [using the lab](USAGE.md#7-troubleshooting-logs-and-readable-sip). For example:
 
 ```json
@@ -891,7 +891,7 @@ tools/regress.py --images <tag> --client-image openmcx-client:<tag> --all --tran
 are in `artifacts/regress-<stamp>/` (`summary.md`, `summary.json`, per lab the generated configuration, logs,
 `status.json` and captures). `tools/lab-clean` reports anything left behind.
 
-`--android CLIENT_TREE` runs, after these labs, the Android client's regression of that openmcx-client checkout
+`--android CLIENT_TREE` runs, after these labs, the Android client's regression of that openmcs-client checkout
 (`android/tools/regress.py`, its `android/docs/REGRESSION.md`) on the same `--image`, this checkout's fixture
 generator and SIP core image, with `--client-image` as its Linux peer. `--android-select`, `--android-scenarios` and
 `--android-jobs` pass its `--select`, `--scenarios` and `--jobs`; without `--all` or `--select` only the Android units
@@ -954,7 +954,7 @@ The convention is in [CODING_STYLE.md section 2](CODING_STYLE.md#2-specification
 
 ### 10.3 Strict 3GPP compliance
 
-OpenMCX follows the Release 19 texts at the versions in [SPECS.md](SPECS.md). When the code and the text differ, the
+OpenMCS follows the Release 19 texts at the versions in [SPECS.md](SPECS.md). When the code and the text differ, the
 text wins, unless the text itself is wrong:
 
 1. Check the clause, its steps and the related tables in the pinned version.

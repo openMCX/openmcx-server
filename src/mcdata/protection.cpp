@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCData signalling and XML protection with clients (CSK): signalling payloads, XML confidentiality and XML integrity;

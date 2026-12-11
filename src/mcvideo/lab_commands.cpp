@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Lab-only transmission control commands of the MCVideo server (members of McvideoServer): stimuli a conformance

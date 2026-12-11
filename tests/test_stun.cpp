@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The STUN messages of ICE connectivity checks (src/media/stun.hpp): the sample request and IPv4 response of RFC 5769

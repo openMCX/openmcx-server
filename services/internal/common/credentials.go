@@ -1,9 +1,9 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The Credential Service of the accounts managed by MCX Admin: SIP digest credentials issued to signed-in clients,
-// and suspended, resumed or retired on MCX Admin's request (OpenMCX's own MCX Admin integration, not a 3GPP
+// and suspended, resumed or retired on MCX Admin's request (OpenMCS's own MCX Admin integration, not a 3GPP
 // procedure).
 //
 // Specifications: TS 29.228 V19.2.0, TS 33.180 V19.4.0 (Rel-19); RFC 2617, RFC 6750.
@@ -46,7 +46,7 @@ type CredentialsConfig struct {
 	IssuerCertFile  string `json:"issuer_cert_file,omitempty"`
 	IssuerKeyFile   string `json:"issuer_key_file,omitempty"`
 	CertificateDays int    `json:"certificate_days,omitempty"`
-	// OpenMCX's own CA, whose validity and issue periods are local policy (RFC 5280 section 3.3: CRLs are issued
+	// OpenMCS's own CA, whose validity and issue periods are local policy (RFC 5280 section 3.3: CRLs are issued
 	// periodically, at an interval the CA chooses; section 5.1.2.5: nextUpdate is the issuer's), with defaults pending
 	// maintainer choice (no spec value): certificate_backdate_s, how far an issued certificate's notBefore lies
 	// before its issue (300 s when absent); crl_validity_days, the time from a CRL's issue to its nextUpdate (30

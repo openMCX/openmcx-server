@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCData IP connectivity and its media plane: a GRE-in-UDP tunnel (RFC 8086 over RFC 2784) negotiated with an

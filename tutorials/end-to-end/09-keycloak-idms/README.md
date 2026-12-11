@@ -1,7 +1,7 @@
 # Tutorial 9: sign in with Keycloak as IdMS
 
-An MC system whose identity management server (IdMS) is not OpenMCX's but **Keycloak**, an open-source OpenID Connect
-server. Two phones and a dispatcher sign in **on Keycloak's own page**, and the OpenMCX servers accept the
+An MC system whose identity management server (IdMS) is not OpenMCS's but **Keycloak**, an open-source OpenID Connect
+server. Two phones and a dispatcher sign in **on Keycloak's own page**, and the OpenMCS servers accept the
 tokens Keycloak issues.
 
 <p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 9: two phones on the Wi-Fi and a dispatcher sign in on Keycloak's page at HOST_IP:8443; the MCPTT and MCData servers check Keycloak's tokens against its keys; the common services and the SIP core as in tutorial 1, without MCX Admin"></p>
@@ -22,11 +22,11 @@ accounts live in Keycloak.
 ## What you need
 
 - **Docker** with Docker Compose v2 (2.24 or later) on a Linux computer, and its **IPv4 address on the Wi-Fi**.
-- **Two Android phones** on the same Wi-Fi, with the **OpenMCX app** from the `develop` build
-  ([`android/apk/openmcx-client-develop.apk`](https://github.com/openMCX/openmcx-client/tree/main/android/apk)), and a
+- **Two Android phones** on the same Wi-Fi, with the **OpenMCS app** from the `develop` build
+  ([`android/apk/openmcx-client-develop.apk`](https://github.com/openMCS/openmcs-client/tree/main/android/apk)), and a
   **screen lock** (Android installs a CA certificate only on a locked phone).
 - **A browser** on this computer, for the dispatcher and Keycloak's console.
-- The images from Docker Hub: OpenMCX's `develop` images (Keycloak as IdMS needs a version after 1.0.0) and
+- The images from Docker Hub: OpenMCS's `develop` images (Keycloak as IdMS needs a version after 1.0.0) and
   Keycloak's `quay.io/keycloak/keycloak:26.3.3`.
 
 ## 1. Set the address
@@ -168,7 +168,7 @@ certificate → Remove.
 - **The servers** check each access token themselves (TS 33.180 annex B.11.2): its signature against Keycloak's keys
   (from its discovery document), the issuer, the MC servers' audience, the expiry, the scope of the service
   (`3gpp:mc:ptt_service`, `3gpp:mc:data_service`), `client_id` and the MC service ID. The common services verify the
-  signature with the system's IdMS key. OpenMCX's own IdMS is not running.
+  signature with the system's IdMS key. OpenMCS's own IdMS is not running.
 - **The phones** have no password in their profile, so the app signs in in a Chrome tab (RFC 8252: the system
   browser, not a view inside the app) and receives the code on its loopback redirect URI. Its own connections to
   Keycloak trust the profile's CA and the phone's CAs.
@@ -184,7 +184,7 @@ certificate → Remove.
 
 The same steps work with any IdMS that follows TS 33.180 annex B. It needs an OAuth client for the MC clients (public,
 PKCE S256) with their redirect URIs, the MC scopes, and the claims `mcptt_id` (and `mcdata_id`, `mcvideo_id`) in both
-tokens and `client_id` in the access token. The OpenMCX servers take its issuer as `common.issuer` and the audience of
+tokens and `client_id` in the access token. The OpenMCS servers take its issuer as `common.issuer` and the audience of
 its access tokens as `common.token_audience`. An IdMS whose certificate a public CA issued needs no CA installed on the
 phones.
 

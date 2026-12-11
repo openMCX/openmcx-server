@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Group document subscriptions: the GMS subscription proxy function and the xcap-diff NOTIFYs (members of McServer).

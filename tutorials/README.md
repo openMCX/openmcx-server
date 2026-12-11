@@ -1,6 +1,6 @@
-# The OpenMCX Tutorials
+# The OpenMCS Tutorials
 
-Step-by-step guides that run a complete OpenMCX system from the published Docker images.
+Step-by-step guides that run a complete OpenMCS system from the published Docker images.
 
 ## End to End Tutorials
 
@@ -9,16 +9,16 @@ and RANs.
 
 | # | Tutorial | What you build |
 |---|---|---|
-| 1 | [MCX&nbsp;over&nbsp;WLAN&nbsp;with&nbsp;the&nbsp;Android&nbsp;App](end-to-end/01-mcx-over-wlan-android/README.md) | The OpenMCX servers; two Android phones on the Wi-Fi with calls, messages and video. |
+| 1 | [MCX&nbsp;over&nbsp;WLAN&nbsp;with&nbsp;the&nbsp;Android&nbsp;App](end-to-end/01-mcx-over-wlan-android/README.md) | The OpenMCS servers; two Android phones on the Wi-Fi with calls, messages and video. |
 | 2 | [MCX&nbsp;over&nbsp;WLAN&nbsp;with&nbsp;the&nbsp;Android&nbsp;Phones&nbsp;and&nbsp;Dispatcher&nbsp;client](end-to-end/02-dispatcher-with-android/README.md) | Tutorial 1 plus a dispatcher position in the browser. |
 | 3 | [MCX&nbsp;over&nbsp;the&nbsp;OAI&nbsp;5G&nbsp;core&nbsp;and&nbsp;RAN&nbsp;(RFSIM)](end-to-end/03-mcx-over-oai-5g/README.md) | Tutorial 1 plus the OAI 5G core and RAN (simulated radio); the dispatcher over 5G with MCPTT QoS over N5. |
-| 4 | [MCX&nbsp;QoS&nbsp;over&nbsp;the&nbsp;OAI&nbsp;5G&nbsp;core&nbsp;and&nbsp;RAN&nbsp;(RFSIM)](end-to-end/04-mcx-qos-over-oai-5g/README.md) | Tutorial 3 with openMCX's QoS gNB and UPF: 5QI scheduling, GBR admission, MC video under load. |
+| 4 | [MCX&nbsp;QoS&nbsp;over&nbsp;the&nbsp;OAI&nbsp;5G&nbsp;core&nbsp;and&nbsp;RAN&nbsp;(RFSIM)](end-to-end/04-mcx-qos-over-oai-5g/README.md) | Tutorial 3 with openMCS's QoS gNB and UPF: 5QI scheduling, GBR admission, MC video under load. |
 | 5 | [MCX&nbsp;over&nbsp;the&nbsp;OAI&nbsp;5G&nbsp;core&nbsp;and&nbsp;srsRAN&nbsp;(ZeroMQ)](end-to-end/05-mcx-over-srsran-5g/README.md) | Tutorial 3 with the srsRAN gNB and srsUE (simulated radio). |
 | 6 | [MCX&nbsp;over&nbsp;a&nbsp;4G&nbsp;core&nbsp;(Open5GS)&nbsp;and&nbsp;the&nbsp;OAI&nbsp;LTE&nbsp;RAN&nbsp;(RFSIM)](end-to-end/06-mcx-over-4g-open5gs-oai/README.md) | Tutorial 3 on 4G: Open5GS EPC and OAI LTE RAN; MCPTT QoS over Rx (QCI 65). |
 | 7 | [MCX&nbsp;over&nbsp;the&nbsp;OAI&nbsp;5G&nbsp;core&nbsp;and&nbsp;RAN&nbsp;(RFSIM)&nbsp;on&nbsp;Kubernetes](end-to-end/07-mcx-over-oai-5g-kubernetes/README.md) | Tutorial 3 on Kubernetes (kind), installed with Helm. |
 | 8 | [MC&nbsp;client&nbsp;registration&nbsp;with&nbsp;IMS&nbsp;AKA&nbsp;over&nbsp;5GS](end-to-end/08-ims-aka-over-oai-5g/README.md) | An MC client in the 5G UE with IMS AKA, IPsec and the home HTTP proxy: test 5.1 of TS 37.579-2. |
 | 9 | [Sign&nbsp;in&nbsp;with&nbsp;Keycloak&nbsp;as&nbsp;IdMS](end-to-end/09-keycloak-idms/README.md) | Keycloak as the IdMS for the phones and the dispatcher. |
-| 10 | [OpenMCX&nbsp;UE&nbsp;conformance&nbsp;check](end-to-end/10-openmcx-ue-conformance-check/README.md) | Test 5.1 of TS 37.579-2 for OpenMCX's MC clients (Linux, Android) against OpenMCX, on IP access. |
+| 10 | [OpenMCS&nbsp;UE&nbsp;conformance&nbsp;check](end-to-end/10-openmcx-ue-conformance-check/README.md) | Test 5.1 of TS 37.579-2 for OpenMCS's MC clients (Linux, Android) against OpenMCS, on IP access. |
 
 Each tutorial has its own folder in `end-to-end/` with its Docker Compose file and `.env.example`; tutorial 7 has its
 Helm chart and values instead, tutorials 4 and 8 build on tutorial 3's folder and `.env`, and tutorial 10 needs no
@@ -59,9 +59,9 @@ link is planned; it gets its link when the tutorial is published.
 
 ## Agent Tutorials
 
-Programs that take part in mission critical communication as an MC user, on mcx-agent (openmcx-client `agent/`): its
+Programs that take part in mission critical communication as an MC user, on mcx-agent (openmcs-client `agent/`): its
 tools over MCP, and agents built on them. They add an agent to the system and phones of End-to-End Tutorial 1; the
-agent's image is built from openmcx-client.
+agent's image is built from openmcs-client.
 
 | # | Tutorial | What you build |
 |---|---|---|

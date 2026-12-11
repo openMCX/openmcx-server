@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """AKA-06: no unprotected messages on the P-CSCF's protected ports; run inside an IMS AKA UE's container.

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The KM client's TrK and InK (include/mcx/transport_keys.hpp): loading the pre-provisioned keys, the key selection

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCData media plane sessions over MSRP: SDS and FD INVITEs and priority re-INVITEs.
@@ -72,7 +72,7 @@ MsrpMedia DataServer::media_offer(const std::shared_ptr<MediaSession> &session) 
 //------------------------------------------------------------------------------
 // RFC 4145 section 4.1 with TS 24.582 clause 6.1.1.2.1: a recipient that answers this server's "a=setup:actpass" offer
 // (media_deliver) with "a=setup:passive" listens, and this server connects to its MSRP URI from the endpoint it already
-// holds; an "active" answer (the OpenMCX clients') connects to that endpoint's listener instead.
+// holds; an "active" answer (the OpenMCS clients') connects to that endpoint's listener instead.
 void DataServer::media_connect_if_passive(const std::shared_ptr<MediaSession> &leg, const SipResponse &answer) {
   std::string sdp = answer.content_type.starts_with("application/sdp") ? answer.body : std::string();
   for (const auto &part : answer.parts)

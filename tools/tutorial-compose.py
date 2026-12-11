@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Tutorial tooling: turns a lab that tools/prepare-prearranged-test.py generated into the Docker Compose file of a
@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-# The published OpenMCX images on Docker Hub, written out in full in the tutorial (no variables): one tag, the release,
+# The published OpenMCS images on Docker Hub, written out in full in the tutorial (no variables): one tag, the release,
 # for every image.
 HUB = 'docker.io/openmcx'
 OPENMCX_TAG = '1.0.0'
@@ -111,7 +111,7 @@ def image(name, entrypoint):
 
 # ------------------------------------------------------------------------------
 def openmcx_program(published):
-    """Whether a published image runs an OpenMCX program (its debug log switch applies)."""
+    """Whether a published image runs an OpenMCS program (its debug log switch applies)."""
     program = published.rsplit('/', 1)[-1].split(':', 1)[0]
     return program in {*PROGRAMS.values(), 'openmcx-client', 'openmcx-dispatcher'}
 
@@ -229,7 +229,7 @@ def main():
         # cap_add: NET_ADMIN of the IMS AKA client and the P-CSCF, for their IPsec security associations (TS 33.203).
         for key in ('profiles', 'entrypoint', 'command', 'environment', 'init', 'tmpfs', 'healthcheck', 'cap_add'):
             value = lab_service.get(key)
-            # The debug log switch of the OpenMCX programs (docs/USAGE.md section 7): off unless the reader sets
+            # The debug log switch of the OpenMCS programs (docs/USAGE.md section 7): off unless the reader sets
             # MCX_LOG=debug when running the tutorial.
             if key == 'environment' and openmcx_program(service['image']):
                 value = {**(value or {}), 'MCX_LOG': '${MCX_LOG:-info}'}
@@ -274,7 +274,7 @@ def main():
     named = [renames.get(role, role) for role in ('client-a', 'client-b', 'client-c', 'client-d')]
     clients = 'client-a to client-d' if not renames else ', '.join(named[:-1]) + ' and ' + named[-1]
     header = [
-        f'# OpenMCX: {args.title} ({folder}/README.md).',
+        f'# OpenMCS: {args.title} ({folder}/README.md).',
         '#',
         ('# The regression lab of this feature' if 'unit-tests' in folder else '# A lab of the regression\'s generator')
         + ', from the published images: the '

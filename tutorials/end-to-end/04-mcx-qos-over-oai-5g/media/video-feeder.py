@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Write noise pictures (raw I420) into an MC client's live FIFO (mcvideo.live) at its frame rate, so that its H.264

@@ -1,7 +1,7 @@
 # Tutorial 7: tutorial 3's 5G network on Kubernetes (README.md of the tutorial). Install it in the namespace of the
 # openmcx chart: the MCPTT server reaches the PCF as oai-pcf, the PCF the MCPTT server as mcptt-server.
 
-# HOST_IP: the address the phones, and the dispatcher inside the nr-UE, reach the OpenMCX system on (the openmcx
+# HOST_IP: the address the phones, and the dispatcher inside the nr-UE, reach the OpenMCS system on (the openmcx
 # chart's externalAddress). Required.
 externalAddress: ""
 
@@ -41,7 +41,7 @@ dispatcher:
     size: 64Mi
     storageClass: ""
 
-# The node's part of the path between the OpenMCX pods and the UEs (tutorial 3's host-network.sh): a DaemonSet that,
+# The node's part of the path between the OpenMCS pods and the UEs (tutorial 3's host-network.sh): a DaemonSet that,
 # on every node, routes the UE pool through the UPF pod and lets the pods' packets to the UE pool leave from
 # externalAddress. On a kind node it also gives the node externalAddress (a /32 on lo), so that the UE's packets for
 # HOST_IP reach the hostPorts there instead of leaving the node. Privileged, host network and PID.

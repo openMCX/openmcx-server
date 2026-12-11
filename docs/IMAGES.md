@@ -1,4 +1,4 @@
-# The OpenMCX images and containers
+# The OpenMCS images and containers
 
 Which image runs which program, and which lab container runs it. How to build them: `docs/BUILD.md`.
 
@@ -12,7 +12,7 @@ Which image runs which program, and which lab container runs it. How to build th
 | `openmcx-common` | `mcx-common` (IdMS, GMS, CMS, KMS, LMS, message store, content and notification servers, Credential Service) and `mcx-keytool` | Ubuntu 24.04 slim | 190 MB |
 | `openmcx-http-proxy` | `mcx-http-proxy` (TS 24.482 annex A.2.2.2) | Ubuntu 24.04 slim | 180 MB |
 | `openmcx-user-db` | `mcx-user-db`: user profiles over Diameter (TS 29.283) | Ubuntu 24.04 slim | 133 MB |
-| `openmcx-client` (openmcx-client) | `mcx-client`: the MC client for all three services | Ubuntu 24.04 slim | 181 MB |
+| `openmcx-client` (openmcs-client) | `mcx-client`: the MC client for all three services | Ubuntu 24.04 slim | 181 MB |
 | `openmcx-all` | every server program (the former single image) | development image | 1.68 GB |
 | `openmcx-kamailio` | Kamailio 6.1.4: SIP core | development image | |
 | `openmcx-sipdb` | MySQL 8.0 for the SIP core | MySQL | |
@@ -22,7 +22,7 @@ Which image runs which program, and which lab container runs it. How to build th
 
 Before the split every container ran the 1.6 GB `openmcx` image with all programs and their debug information.
 
-Every long-running OpenMCX program prints the OpenMCX banner naming itself when it starts.
+Every long-running OpenMCS program prints the OpenMCS banner naming itself when it starts.
 
 ## Lab containers
 
@@ -39,4 +39,4 @@ System A; system B's containers carry a `-b` suffix (servers) or a `b-` prefix (
 | `sip-core` | `openmcx-kamailio` | SIP core (P-/S-CSCF role) |
 | `sip-db` | `openmcx-sipdb` | SIP core database |
 | `client-a` ... `client-f` | `openmcx-client` | MC clients |
-| `mcxadmin` (admin labs) | `openmcx-admin` (openmcx-admin) | MCX Admin |
+| `mcxadmin` (admin labs) | `openmcx-admin` (openmcs-admin) | MCX Admin |

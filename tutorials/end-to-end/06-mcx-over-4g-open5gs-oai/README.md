@@ -7,7 +7,7 @@ MCPTT server asks the EPC's PCRF, over **Rx** (TS 29.214, the MCPTT-5 reference 
 mission-critical voice: the EPC sets up a **dedicated bearer with QCI 65** for the dispatcher's speech, down to the
 radio.
 
-<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 6: the phones reach the OpenMCX system over the Wi-Fi; the dispatcher runs inside the OAI LTE UE and reaches it over the rfsim radio, the OAI eNB, the S-GW and P-GW (S1-U, SGi) of the Open5GS EPC; the MCPTT server asks the PCRF for MCPTT QoS over Rx, and the PCRF installs a QCI 65 rule over Gx"></p>
+<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 6: the phones reach the OpenMCS system over the Wi-Fi; the dispatcher runs inside the OAI LTE UE and reaches it over the rfsim radio, the OAI eNB, the S-GW and P-GW (S1-U, SGi) of the Open5GS EPC; the MCPTT server asks the PCRF for MCPTT QoS over Rx, and the PCRF installs a QCI 65 rule over Gx"></p>
 
 The phones reach the system on the Wi-Fi as in tutorial 1; their calls get no 4G QoS (they are not on 4G). The MCPTT
 server asks for QoS only for call legs of UEs in the LTE pool (10.45.0.0/16): a UE on another access, such as the
@@ -26,7 +26,7 @@ position and the phones keep SIP digest over TLS.
 - **A Linux computer** with Docker and Docker Compose v2, about 8 CPU cores free (the rfsimulator's eNB and UE keep
   several cores busy), **sudo** (step 3) and the kernel's IPsec (the `xfrm_user`, `esp4`, `authenc` and `gcm` modules, with
   `hmac(sha1)` and `cbc(aes)`), for the IMS AKA client's security associations.
-- **The images**, from Docker Hub: OpenMCX's (`openmcx/openmcx-*:develop`, the `main` branch: IMS AKA, the P-CSCF and
+- **The images**, from Docker Hub: OpenMCS's (`openmcx/openmcx-*:develop`, the `main` branch: IMS AKA, the P-CSCF and
   the MC client in the UE need a version after 1.0.0) and three patched images:
   - `openmcx/open5gs:2.8.0-mcx`: Open5GS v2.8.0 for every EPC function, with a PCRF change: an MCPTT AF session's
     audio gets QCI 65 (and an MCVideo session's video QCI 67), as TS 23.379 clause 5.7.3 asks, instead of the QCI 1
@@ -83,7 +83,7 @@ docker compose -f docker-compose-4g-mcx.yaml up -d
 docker compose -f docker-compose-4g-mcx.yaml ps --format 'table {{.Name}}\t{{.Status}}'
 ```
 
-After about two minutes every service is `(healthy)`: the OpenMCX system, the EPC (`epc-mme`, `epc-hss`,
+After about two minutes every service is `(healthy)`: the OpenMCS system, the EPC (`epc-mme`, `epc-hss`,
 `epc-sgwc`, `epc-sgwu`, `epc-smf`, `epc-upf`, `epc-pcrf`, `epc-mongo`; `epc-subscriber` loads the UE's subscription
 and exits), the eNB, the LTE UE, `ue-route`, the dispatcher, the P-CSCF (`pcscf`, `pcscf-route`) and the IMS AKA
 client (`ue-client`, healthy once it is authorised). `openmcx-ue-route` shows the UE's address:
@@ -148,7 +148,7 @@ dispatcher with PTT, Bob talking back, the hang-up, and the phones' MC log-off. 
 directly. The frame numbers below are those of the reference.
 
 It was captured on the two Docker networks, the EPC's (`192.168.73.128/26`: S1, S11, S5, Gx, Rx and S6a) and SGi
-with the OpenMCX system (`192.168.74.128/26`), and reduced by port so that every TCP segment of a kept stream stays:
+with the OpenMCS system (`192.168.74.128/26`), and reduced by port so that every TCP segment of a kept stream stays:
 
 - S1AP and NAS-EPS (SCTP), GTPv2-C, PFCP (Open5GS splits the SGW and the PGW into control and user plane), GTP-U
   (with IP fragments) and Diameter (Rx, Gx and S6a);
@@ -160,7 +160,7 @@ with the OpenMCX system (`192.168.74.128/26`), and reduced by port so that every
   encrypted ESP payloads** (as in tutorial 8);
 - every UDP flow (speech and floor control) and ICMP.
 
-The databases, DNS, the encrypted HTTPS between the OpenMCX services and the simulated radio between the eNB and the
+The databases, DNS, the encrypted HTTPS between the OpenMCS services and the simulated radio between the eNB and the
 UE (rfsimulator, TCP 4043) are left out.
 
 The UE's packets appear more than once: inside GTP-U between the eNB (`192.168.73.140`), the SGW-U
@@ -235,7 +235,7 @@ rm -rf config                                            # with down -v: start o
 
 As in [tutorial 8](../08-ims-aka-over-oai-5g/README.md#5-walk-through-of-ts-37579-2-test-51), on 4G and with the HTTP proxy's path mode: the implementation
 under test is the MC client of `client-d` in the LTE UE (`openmcx-ue-client`); the Open5GS EPC, the OAI eNB and the
-OpenMCX system take the system simulator's place. It is a walk-through, not a conformance test (no TTCN-3 test suite,
+OpenMCS system take the system simulator's place. It is a walk-through, not a conformance test (no TTCN-3 test suite,
 no validated system simulator, a simulated radio). It runs by itself at every start (step 4); with `MCX_LOG=debug` in
 `.env` the logs hold every SIP message and HTTP request, and the client's debug log the keys of its IPsec security
 associations (lines `ESP SA`), so that Wireshark can decrypt its SIP: treat it as secret.
@@ -255,7 +255,7 @@ it.
 
 ## How it is put together
 
-- **Two compose files**: `docker-compose-4g-core.yaml` has tutorial 1's OpenMCX services, unchanged, on the EPC's
+- **Two compose files**: `docker-compose-4g-core.yaml` has tutorial 1's OpenMCS services, unchanged, on the EPC's
   **SGi network** (`openmcx-4g-sgi`, 192.168.74.128/26) and the Open5GS EPC on the **EPC network** (`openmcx-4g-core`,
   192.168.73.128/26). `docker-compose-4g-mcx.yaml` includes it and adds the eNB and the LTE UE (OAI's CI USIM:
   IMSI 208960100000001, APN `oai.ipv4`), the dispatcher and the MC client of `client-d` in the UE's network namespace,

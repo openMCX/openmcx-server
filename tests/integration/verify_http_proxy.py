@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Verify, in the HTTP proxy's request log of a lab in forward mode (--http-proxy-mode forward, --log-level debug),

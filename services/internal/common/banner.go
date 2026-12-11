@@ -1,8 +1,8 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
-// The OpenMCX startup banner, printed by every long-running OpenMCX program (OpenMCX, no 3GPP specification).
+// The OpenMCS startup banner, printed by every long-running OpenMCS program (OpenMCS, no 3GPP specification).
 package common
 
 import (
@@ -11,7 +11,7 @@ import (
 )
 
 // ------------------------------------------------------------------------------
-// PrintBanner writes the OpenMCX banner naming the program on stderr, as the C++ programs do
+// PrintBanner writes the OpenMCS banner naming the program on stderr, as the C++ programs do
 // (include/mcx/banner.hpp); stdout stays free for the program's output.
 func PrintBanner(program string) {
 	fmt.Fprint(os.Stderr, `

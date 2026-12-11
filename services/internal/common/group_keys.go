@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Group keys: the GMK epochs the GMS generates, persists and rotates on a membership change, and the Group Key

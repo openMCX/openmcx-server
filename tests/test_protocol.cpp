@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCPTT and MCVideo protocol bodies: mcpttinfo, mcvideoinfo, location, conference-info, PIDF, regroup, profiles, SDP.

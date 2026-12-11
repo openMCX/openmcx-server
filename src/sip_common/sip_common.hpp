@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The SIP engine's stack-independent helpers (sip_common.cpp), apart from the engine on reSIProcate (src/sip/).

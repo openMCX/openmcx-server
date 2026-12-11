@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // ECCSI and SAKKE known-answer data as hexadecimal: the published test data of RFC 6507 appendix A (KSAK 0x12345,

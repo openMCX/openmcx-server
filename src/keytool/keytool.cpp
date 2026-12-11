@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // mcx-keytool: key operations on a JSON request from stdin for the KMS and the GMS: KMS authority and user keys, KMS

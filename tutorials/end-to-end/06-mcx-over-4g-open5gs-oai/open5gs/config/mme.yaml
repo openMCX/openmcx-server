@@ -30,5 +30,5 @@ mme:
     integrity_order: [EIA2, EIA1, EIA0]
     ciphering_order: [EEA0, EEA1, EEA2]
   network_name:
-    full: openMCX
+    full: openMCS
   mme_name: openmcx-mme

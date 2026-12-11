@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The location-info documents of the SEAL location management protocol over HTTP (TS 24.545 clause 7,
@@ -51,7 +51,7 @@ struct Configuration {
   unsigned periodic = 0;         // <periodic-report>, seconds
   unsigned minimum_interval = 0; // <minimum-interval-length>, seconds
   std::string report_uri, history_uri;
-  // OpenMCX <anyExt> extension: where the client polls for the SLM-S's requests (TS 24.545 clauses 6.2.3.2, 6.2.5.2).
+  // OpenMCS <anyExt> extension: where the client polls for the SLM-S's requests (TS 24.545 clauses 6.2.3.2, 6.2.5.2).
   std::string request_uri;
   // The <location-information> requested and the <triggering-criteria> (TriggeringCriteriaType, TS 24.545 clause
   // 7.4), in the model of the MC location reporting (TS 24.379 annex F.3.3), whose triggers they mirror:
@@ -61,7 +61,7 @@ struct Configuration {
 };
 
 //------------------------------------------------------------------------------
-// TS 24.545 clause 6.2.2.3.1: reads the location reporting configuration a client receives and, in the OpenMCX
+// TS 24.545 clause 6.2.2.3.1: reads the location reporting configuration a client receives and, in the OpenMCS
 // <anyExt> extension, where it reports.
 Configuration parse_configuration(std::string_view xml);
 

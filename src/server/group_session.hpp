@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Whether a group call at the controlling MCPTT function is still ongoing for a new request (TS 24.379 clause

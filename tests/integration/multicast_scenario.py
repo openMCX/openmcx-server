@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """MBMS delivery of a prearranged group call's speech over a pre-activated MBMS bearer (TS 24.379 clause 14,

@@ -1,8 +1,8 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
-// ICE for a pre-established session (include/mcx/ice.hpp): OpenMCX's own full agent with host candidates, one check
+// ICE for a pre-established session (include/mcx/ice.hpp): OpenMCS's own full agent with host candidates, one check
 // list per stream, the connectivity checks of RFC 8445 section 7 over STUN (src/media/stun.hpp) and regular
 // nomination, driven from the caller's poll loop.
 //

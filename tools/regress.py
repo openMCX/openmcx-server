@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Lab tooling: runs the integration scenarios of the lab matrix below. It implements no 3GPP
@@ -36,14 +36,14 @@ Examples:
   tools/regress.py --image openmcx:0.72 --client-image openmcx-client:0.72 --select mcdata --tls
   tools/regress.py --image openmcx:0.72 --client-image openmcx-client:0.72 --select smoke,mcdata --duration 4h   # soak
   tools/regress.py --image openmcx-all:0.72 --client-image openmcx-client:0.72 --select smoke \
-      --android ../openmcx-client --android-select =base                # then the Android client's units
+      --android ../openmcs-client --android-select =base                # then the Android client's units
 
---android CLIENT_TREE runs, after these labs, the Android client's regression of that openmcx-client checkout
+--android CLIENT_TREE runs, after these labs, the Android client's regression of that openmcs-client checkout
 (android/tools/regress.py) against the same server image, this checkout's fixture generator and SIP core image, with
 the client image as its Linux peer; its summary is included in summary.json and summary.md, and a failure there fails
 the run.
 
-The client image is built from the openmcx-client repository (linux/tools/build-image).
+The client image is built from the openmcs-client repository (linux/tools/build-image).
 """
 
 import argparse
@@ -181,7 +181,7 @@ LABS = [
         ['mcdata_sds_scenario', 'outbound_flow_scenario'],
         ['smoke', 'mcdata'],
     ),
-    # mcx-agent, the MCData plumbing for AI agents (openmcx-client agent/): client-a runs as the agent with the chat
+    # mcx-agent, the MCData plumbing for AI agents (openmcs-client agent/): client-a runs as the agent with the chat
     # bot and the alias front-desk, client-c chats with it. Needs the openmcx-agent image as --client-image; with a
     # plain client image the scenario reports itself skipped.
     lab('mcdata-agent', 'single', ['--private-call', '--mcdata'], ['mcdata_agent_scenario'], ['agent', 'mcdata']),
@@ -1417,7 +1417,7 @@ def android_command(args, output, listing=False):
     """The Android client's regression (android/tools/regress.py of the --android checkout) with this run's images."""
     tool = Path(args.android).resolve() / 'android/tools/regress.py'
     if not tool.exists():
-        sys.exit(f'{tool} not found: --android names an openmcx-client checkout')
+        sys.exit(f'{tool} not found: --android names an openmcs-client checkout')
     command = ['python3', str(tool)]
     if listing:
         command.append('--list')
@@ -1467,7 +1467,7 @@ def main():
         help='per-program images openmcx-<program>:TAG instead of --image (tools/build-images TAG)',
     )
     parser.add_argument(
-        '--client-image', help='mcx-client image (built by linux/tools/build-image in the openmcx-client repository)'
+        '--client-image', help='mcx-client image (built by linux/tools/build-image in the openmcs-client repository)'
     )
     parser.add_argument(
         '--select',
@@ -1498,7 +1498,7 @@ def main():
         help='debug TCP (default), TLS, or both at once in one pool (results under <output>/tcp and /tls)',
     )
     parser.add_argument(
-        '--admin-image', help='the MCX Admin image, for the admin labs (built from the openmcx-admin repository)'
+        '--admin-image', help='the MCX Admin image, for the admin labs (built from the openmcs-admin repository)'
     )
     parser.add_argument(
         '--standard-db',
@@ -1512,7 +1512,7 @@ def main():
     parser.add_argument(
         '--android',
         metavar='CLIENT_TREE',
-        help='then run the Android regression of this openmcx-client checkout (android/tools/regress.py)',
+        help='then run the Android regression of this openmcs-client checkout (android/tools/regress.py)',
     )
     parser.add_argument('--android-select', help='its --select (default: every Android unit)')
     parser.add_argument('--android-scenarios', help='its --scenarios, e.g. S1,S2,S3')

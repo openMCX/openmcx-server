@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Group documents: their retrieval from the GMS (TS 24.282 clause 6.3.3) and the subscription to their changes as

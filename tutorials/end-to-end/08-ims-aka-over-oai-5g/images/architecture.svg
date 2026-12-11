@@ -20,9 +20,9 @@
   </g>
   <path d="M145,136 L145,185 L328,185" stroke="#3b6fd8" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 
-  <!-- OpenMCX system -->
+  <!-- OpenMCS system -->
   <rect x="310" y="20" width="565" height="190" rx="16" fill="#fff7ed" stroke="#ea8a1a" stroke-width="2"/>
-  <text x="330" y="48" font-size="15" font-weight="700" fill="#9a4b05">Computer · HOST_IP · OpenMCX system</text>
+  <text x="330" y="48" font-size="15" font-weight="700" fill="#9a4b05">Computer · HOST_IP · OpenMCS system</text>
   <text x="855" y="48" text-anchor="end" font-size="12" fill="#9a4b05">on the 5G core's N6 network</text>
   <g font-size="13" fill="#1f2937">
     <rect x="330" y="62" width="525" height="38" rx="9" fill="#ffffff" stroke="#f0b46b"/>
