@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Prepares the single-system lab: runs tools/provision.py on a copy of the lab description
@@ -366,7 +366,7 @@ def add_location(fixture, reporters=()):
     """Location reporting, requests and areas (TS 24.379 clause 13, TS 24.282 clause 17,
     TS 24.281 clause 18): each client's location rights in its profile, the server's reporting
     configuration, alert and group areas, and each client's simulated position. client-d has no right
-    to report (the regression's refusal case; the right is an OpenMCX setting, see Known limitations,
+    to report (the regression's refusal case; the right is an OpenMCS setting, see Known limitations,
     "Location report authorisation") unless it is in reporters."""
     site_file = fixture / 'generated/site.json'
     site = json.loads(site_file.read_text())
@@ -2381,7 +2381,7 @@ def add_admin(fixture, compose, args):
 
 
 # ------------------------------------------------------------------------------
-# The OIDC scopes of TS 33.180 table B.4.2.2-1 OpenMCX serves.
+# The OIDC scopes of TS 33.180 table B.4.2.2-1 OpenMCS serves.
 MC_SCOPES = [
     f'3gpp:mc:{scope}'
     for scope in (
@@ -2404,7 +2404,7 @@ def key_client(site, identity):
 
 # ------------------------------------------------------------------------------
 def add_keycloak(fixture, compose, args):
-    """Keycloak (args.keycloak, an image) as the lab's IdMS instead of OpenMCX's. It answers at the same address (the service "idms", https://idms:8443) with its own paths, the
+    """Keycloak (args.keycloak, an image) as the lab's IdMS instead of OpenMCS's. It answers at the same address (the service "idms", https://idms:8443) with its own paths, the
     realm "openmcx" (issuer https://idms:8443/realms/openmcx), and signs with the lab's IdMS key, which the common
     services verify with. The realm holds the users, with their MC service IDs as attributes; the client of
     oauth_client_id (public, PKCE S256, the lab's redirect URIs) and its mappers give the tokens the claims of
@@ -3055,7 +3055,7 @@ def main():
         action='store_true',
         help='MCX Admin manages the accounts (admin mode of IdMS, CMS and user database; needs --admin-image)',
     )
-    parser.add_argument('--admin-image', help='the MCX Admin image (built from the openmcx-admin repository)')
+    parser.add_argument('--admin-image', help='the MCX Admin image (built from the openmcs-admin repository)')
     parser.add_argument(
         '--aka',
         action='store_true',
@@ -3095,7 +3095,7 @@ def main():
     parser.add_argument(
         '--keycloak',
         metavar='IMAGE',
-        help='Keycloak (this image) as IdMS instead of OpenMCX\'s (TS 33.180 annex B)',
+        help='Keycloak (this image) as IdMS instead of OpenMCS\'s (TS 33.180 annex B)',
     )
     parser.add_argument(
         '--token-ttl',
@@ -3116,7 +3116,7 @@ def main():
         help='per-program images openmcx-<program>:TAG (docker/Dockerfile targets) instead of one application image',
     )
     parser.add_argument(
-        '--client-image', help='mcx-client image (built from the openmcx-client repository) instead of the compose default'
+        '--client-image', help='mcx-client image (built from the openmcs-client repository) instead of the compose default'
     )
     parser.add_argument(
         '--username', action='append', metavar='ROLE=NAME',
@@ -3176,7 +3176,7 @@ def main():
     if args.admin and not args.admin_image:
         parser.error('--admin needs --admin-image')
     if args.keycloak and args.admin:
-        parser.error('--keycloak and --admin exclude each other: MCX Admin manages the accounts of OpenMCX\'s IdMS')
+        parser.error('--keycloak and --admin exclude each other: MCX Admin manages the accounts of OpenMCS\'s IdMS')
     if args.admin:
         source['extra_roles'] = [*source.get('extra_roles', []), 'mcxadmin', 'credentials', 'client-e']
     if [user['role'] for user in source['users']] != ['client-a', 'client-b']:
@@ -3710,7 +3710,7 @@ def main():
             compose['services'][name].setdefault('depends_on', {})['kms'] = {'condition': 'service_healthy'}
         compose['services']['gms']['depends_on'] = {'kms': {'condition': 'service_healthy'}}
     if args.log_level == 'debug':
-        # MCX_LOG overrides the configured log_level of every OpenMCX program (C++ servers and clients, Go services).
+        # MCX_LOG overrides the configured log_level of every OpenMCS program (C++ servers and clients, Go services).
         for name, service in compose['services'].items():
             if name in ('sip-core', 'sip-db') or str(service.get('image', '')).startswith(('mysql', 'mongo')):
                 continue

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """IMS AKA admission at the P-CSCF; run inside a digest client's container of the aka lab, for the IMS AKA identity

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // HTTPS client and OpenID Connect user authentication of the IdM client: the authorization code grant with PKCE,
@@ -605,7 +605,7 @@ json verify_id_token(std::string_view token, const json &jwks, std::string_view 
                      std::string_view nonce, bool refreshed) {
   auto claims = signed_claims(token, jwks);
   // TS 33.180 tables B.2.1.2-1 and B.2.1.3-1: sub is any identifier of the user that IdMS never reassigns, and
-  // mcptt_id the MCPTT ID; the client checks the IDs against its configuration. client_id and sip_uri (an OpenMCX
+  // mcptt_id the MCPTT ID; the client checks the IDs against its configuration. client_id and sip_uri (an OpenMCS
   // extension, not in those tables) are checked where an IdMS gives them.
   bool bound = named(claims, "sub") && named(claims, "mcptt_id");
   for (const auto *name : {"client_id", "sip_uri", "mcdata_id", "mcvideo_id"})
@@ -1024,8 +1024,8 @@ std::string cookie_header(const HttpResponse &response) {
 // table 5.3.2.3.1-1 steps 3a1 to 9: the OpenID Connect Authentication Request (an HTTP GET), the IdMS's HTML page
 // with the user authentication form (table 5.3.2.3.2-5), the form posted to its action with the user name and
 // password (table 5.5.4.3-1, condition USERAUTH) and the cookies the page set, the 302 (Found) to the redirect URI
-// with the authorization code, and the code exchange. An IdMS that offers no form but the OpenMCX request ID (its
-// scripted login of OpenMCX 1.0.0) is answered with POST {issuer}/login.
+// with the authorization code, and the code exchange. An IdMS that offers no form but the OpenMCS request ID (its
+// scripted login of OpenMCS 1.0.0) is answered with POST {issuer}/login.
 json oidc_login(const HttpClient &http, const json &cfg) {
   const std::string issuer = cfg.at("issuer"), redirect = cfg.at("redirect_uri");
   const auto request = oidc_authorization_request(http, cfg);

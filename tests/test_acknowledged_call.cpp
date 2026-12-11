@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The acknowledged group call (include/mcx/acknowledged_call.hpp): what the controlling function does with the

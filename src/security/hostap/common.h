@@ -1,10 +1,10 @@
 /*
- * OpenMCX Licence Information : AGPL-3.0-or-later
+ * OpenMCS Licence Information : AGPL-3.0-or-later
  */
 
-/* OpenMCX's stand-in for hostap's common.h, for the vendored dependencies/hostap/milenage.c: its byte type, the os_mem*
+/* OpenMCS's stand-in for hostap's common.h, for the vendored dependencies/hostap/milenage.c: its byte type, the os_mem*
  * functions and the debug print functions, which print nothing (the keys and results never reach a log from here).
- * OpenMCX build glue, no 3GPP behaviour. */
+ * OpenMCS build glue, no 3GPP behaviour. */
 #ifndef OPENMCX_HOSTAP_COMMON_H
 #define OPENMCX_HOSTAP_COMMON_H
 

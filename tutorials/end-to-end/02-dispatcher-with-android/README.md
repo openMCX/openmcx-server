@@ -4,7 +4,7 @@ Tutorial 1's system and phones, plus a **dispatcher position**: an MC user who w
 activates from MCX Admin like a phone, then calls the group `operations`, where Alice and Bob join on their phones,
 and talks to them with the browser's microphone.
 
-<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 2: the phones and a dispatcher position (on this computer or another one) reach tutorial 1's OpenMCX system over the Wi-Fi"></p>
+<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 2: the phones and a dispatcher position (on this computer or another one) reach tutorial 1's OpenMCS system over the Wi-Fi"></p>
 
 The position reaches the system the way the phones do: through `HOST_IP` and the ports tutorial 1 publishes. So it
 runs on tutorial 1's computer or on another computer on the same network, unchanged.
@@ -15,7 +15,7 @@ runs on tutorial 1's computer or on another computer on the same network, unchan
 - **Docker** with Docker Compose v2 on the dispatcher's computer (tutorial 1's, or another one).
 - **A browser** on the dispatcher's computer, with a microphone and a speaker or headset.
 - Nothing to compile: the tutorial uses the **prebuilt image from Docker Hub** (`openmcx/openmcx-dispatcher:1.0.0`). To
-  build it yourself, see [Build](https://github.com/openMCX/openmcx-client#build) in openmcx-client, then set
+  build it yourself, see [Build](https://github.com/openMCS/openmcs-client#build) in openmcs-client, then set
   `OPENMCX_IMAGE_PREFIX=` (empty) and your tag in `.env`.
 
 ## 1. Set the addresses
@@ -41,7 +41,7 @@ NAME                 STATUS
 openmcx-dispatcher   Up 10 seconds (healthy)
 ```
 
-The image is `openmcx/openmcx-dispatcher:1.0.0` from Docker Hub: the OpenMCX client engine and the dispatcher's web
+The image is `openmcx/openmcx-dispatcher:1.0.0` from Docker Hub: the OpenMCS client engine and the dispatcher's web
 service. The position has no user yet; it gets one in step 4.
 
 ## 3. Create the dispatcher user
@@ -113,7 +113,7 @@ Tutorial 1's system is not affected by either. After `down -v` the position has 
     port whatever address the NAT shows, and answered to the address they came from;
   - `media.bind` on `DISPATCHER_IP`: the position's packets leave from its own address.
 - **Limits of the position** (dispatcher v1): one call at a time; several monitored groups, video, recording and a
-  map are shown as "coming soon". See the dispatcher's [README](https://github.com/openMCX/openmcx-client/tree/main/dispatcher).
+  map are shown as "coming soon". See the dispatcher's [README](https://github.com/openMCS/openmcs-client/tree/main/dispatcher).
 
 ## Running the dispatcher on another computer on the network
 

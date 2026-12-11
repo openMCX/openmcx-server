@@ -1,9 +1,9 @@
 /*
- * OpenMCX Licence Information : AGPL-3.0-or-later
+ * OpenMCS Licence Information : AGPL-3.0-or-later
  */
 
-/* OpenMCX's stand-in for hostap's crypto/aes_wrap.h, for the vendored dependencies/hostap/milenage.c: the one AES
- * function it calls, implemented on OpenSSL in src/security/hostap_aes.cpp. OpenMCX build glue, no 3GPP behaviour. */
+/* OpenMCS's stand-in for hostap's crypto/aes_wrap.h, for the vendored dependencies/hostap/milenage.c: the one AES
+ * function it calls, implemented on OpenSSL in src/security/hostap_aes.cpp. OpenMCS build glue, no 3GPP behaviour. */
 #ifndef OPENMCX_HOSTAP_AES_WRAP_H
 #define OPENMCX_HOSTAP_AES_WRAP_H
 

@@ -1,4 +1,4 @@
-# Open5GS v2.8.0 for tutorial 6, with openMCX's PCRF patch (patches/open5gs/, NOTICE): the source is pinned to the
+# Open5GS v2.8.0 for tutorial 6, with openMCS's PCRF patch (patches/open5gs/, NOTICE): the source is pinned to the
 # commit of the release tag (the build stops if the tag no longer points to it) and built on the Debian release of
 # gradiant/open5gs:2.8.0, whose binaries and libraries it replaces; the rest of that image (entrypoint, user, layout)
 # is kept. Open5GS is under the GNU AGPL v3 (https://github.com/open5gs/open5gs).
@@ -27,10 +27,10 @@ RUN set -e; cd /src; \
     if [ -n "${OPEN5GS_PATCHES_SHA256}" ] && [ "$sum" != "${OPEN5GS_PATCHES_SHA256}" ]; then \
       echo "patches/open5gs/ has SHA-256 $sum, expected ${OPEN5GS_PATCHES_SHA256}" >&2; exit 1; fi; \
     for p in /patches/*.patch; do \
-      git -c user.name=openMCX -c user.email=noreply@openmcx.invalid am --3way -q "$p" \
+      git -c user.name=openMCS -c user.email=noreply@openmcx.invalid am --3way -q "$p" \
         || { echo "patch $(basename "$p") does not apply to open5gs ${OPEN5GS_COMMIT}" >&2; exit 1; }; \
     done; \
-    { echo "Open5GS built by OpenMCX"; \
+    { echo "Open5GS built by OpenMCS"; \
       echo "upstream: https://github.com/open5gs/open5gs.git"; \
       echo "tag: ${OPEN5GS_TAG}"; echo "commit: ${OPEN5GS_COMMIT}"; \
       echo "patches (sha256 of all: $sum):"; \

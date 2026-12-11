@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The runtime helpers of the MC servers (src/server/parts/counters.hpp, task_queue.hpp): the named counts of the

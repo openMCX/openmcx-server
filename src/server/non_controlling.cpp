@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Temporary group sessions through the non-controlling MCPTT function of a constituent group (members of McServer):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """MCX Admin manages the accounts of a lab.
@@ -475,7 +475,7 @@ def main():
         oauth = clients['client-a']['oauth']
         ui = helper('console', oauth['username'], oauth['password'])
         check(
-            'ADM-08 the console page is served with the openMCX logo and a strict CSP',
+            'ADM-08 the console page is served with the openMCS logo and a strict CSP',
             ui['page'] == 200 and ui['page_logo'] and ui['page_csp'],
             ui,
         )

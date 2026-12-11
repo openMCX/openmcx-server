@@ -47,13 +47,13 @@ for nf in "${NFS[@]}"; do
   cat > "$tmp/Dockerfile" <<EOF
 FROM oai-$nf:mcx-n5
 COPY doc /usr/share/doc/openmcx-oai
-LABEL org.opencontainers.image.title="oai-$nf (OpenMCX MCX N5 QoS)" \\
+LABEL org.opencontainers.image.title="oai-$nf (OpenMCS MCX N5 QoS)" \\
       org.opencontainers.image.version="v2.2.1" \\
       org.opencontainers.image.revision="$revision" \\
       org.openmcx.patches.sha256="$patches_sha" \\
       org.opencontainers.image.source="https://github.com/OPENAIRINTERFACE/oai-cn5g-$nf" \\
       org.opencontainers.image.licenses="LicenseRef-CSSL-1.0" \\
-      org.opencontainers.image.description="OAI CN5G $nf v2.2.1 modified by OpenMCX; see /usr/share/doc/openmcx-oai/NOTICE and SOURCE"
+      org.opencontainers.image.description="OAI CN5G $nf v2.2.1 modified by OpenMCS; see /usr/share/doc/openmcx-oai/NOTICE and SOURCE"
 EOF
   docker build -q -t "openmcx/oai-$nf:mcx-n5" "$tmp" >/dev/null
   rm -rf "$tmp"

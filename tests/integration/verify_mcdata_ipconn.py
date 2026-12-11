@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Check a capture of MCData IP connectivity against TS 24.282 clause 20 and TS 24.582 clause 13.

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
-# OpenMCX Tutorial 10: the walk-through of TS 37.579-2 test 5.1 (README.md, step 3), each check before the next.
+# OpenMCS Tutorial 10: the walk-through of TS 37.579-2 test 5.1 (README.md, step 3), each check before the next.
 # Usage: ./run.sh            (the system must be up: docker compose up -d --wait)
 # Writes captures/run-ue-conformance.pcap.gz and, when the system runs with MCX_LOG=debug, the keys of the MC
 # client's IPsec security associations as captures/run-ue-conformance.esp_sa (README.md, step 4), and the MC client's

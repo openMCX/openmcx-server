@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MSRP (RFC 4975) as the MCData media plane uses it (TS 24.582): SEND requests carrying the MCData bodies of TS 24.282

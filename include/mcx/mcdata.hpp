@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCData application content: the mcdata-info XML body (TS 24.282 annex D.1), the control of communications storage

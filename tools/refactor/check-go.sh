@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # gofmt the given Go files, then vet and build the services module (and optionally run its tests),

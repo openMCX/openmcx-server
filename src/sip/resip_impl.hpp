@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The private implementation of mcx::SipEngine (include/mcx/sip.hpp) on reSIProcate 1.14 (prototype/resiprocate/

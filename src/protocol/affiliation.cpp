@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Affiliation documents (application/pidf+xml with the MC service affiliation extension) and the PoC settings document.

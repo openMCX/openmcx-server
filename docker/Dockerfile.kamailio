@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # The SIP core and the P-CSCF of IMS AKA (docker/pcscf.cfg): upstream Kamailio 6.1.4 with the tls, auth_db, db_mysql

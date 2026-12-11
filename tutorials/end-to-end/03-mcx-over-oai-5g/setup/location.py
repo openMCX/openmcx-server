@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Tutorial 3's addition to tutorial 1's configuration: the location reporting configuration of the MCPTT, MCVideo

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The ICE attributes of the SDP of a pre-established session (RFC 8839, TS 24.379 clauses 4.9, 8.2.1 and 8.2.2): the

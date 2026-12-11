@@ -1,8 +1,8 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
-# OpenMCX server images for Red Hat Enterprise Linux family clusters (docs/BUILD.md), valid for CentOS Stream 10:
+# OpenMCS server images for Red Hat Enterprise Linux family clusters (docs/BUILD.md), valid for CentOS Stream 10:
 # the same programs and targets as docker/Dockerfile, built on CentOS Stream 10 (GCC 14) and run on CentOS Stream 10
 # minimal, in the manner of OpenAirInterface's Dockerfile.<nf>.centos.
 #
@@ -28,7 +28,7 @@ ARG GO_FILE=go1.27.1.linux-amd64.tar.gz
 ARG GO_URL=https://go.dev/dl/go1.27.1.linux-amd64.tar.gz
 ARG GO_SHA256=63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445
 ARG RESIPROCATE_FILE=resiprocate-6e114d3cb1cfad67c9136033ac2ed52e111c204e.tar.gz
-ARG RESIPROCATE_URL=https://github.com/openMCX/resiprocate/archive/6e114d3cb1cfad67c9136033ac2ed52e111c204e.tar.gz
+ARG RESIPROCATE_URL=https://github.com/openMCS/resiprocate/archive/6e114d3cb1cfad67c9136033ac2ed52e111c204e.tar.gz
 ARG RESIPROCATE_SHA256=6541a3950c0b5b9727580b927ff31fb90d2f0c4ea789c4dea0083998e717f2ef
 ARG FREEDIAMETER_FILE=freeDiameter-1.5.0.tar.gz
 ARG FREEDIAMETER_URL=https://github.com/freeDiameter/freeDiameter/archive/refs/tags/1.5.0.tar.gz
@@ -62,8 +62,8 @@ ENV PATH="/usr/local/go/bin:${PATH}" \
 COPY docker/fetch /usr/local/bin/fetch
 RUN fetch "$GO_FILE" "$GO_URL" "$GO_SHA256" /tmp/go.tar.gz \
     && tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
-# libsrtp from its pinned source with OpenMCX's patch (dependencies/libsrtp/README.md): the first SRTCP index is zero
-# (RFC 3711 section 3.4). A static library in /usr/local, used by the OpenMCX programs.
+# libsrtp from its pinned source with OpenMCS's patch (dependencies/libsrtp/README.md): the first SRTCP index is zero
+# (RFC 3711 section 3.4). A static library in /usr/local, used by the OpenMCS programs.
 COPY dependencies/libsrtp/${LIBSRTP_PATCH} /tmp/libsrtp-patches/
 RUN fetch "$LIBSRTP_FILE" "$LIBSRTP_URL" "$LIBSRTP_SHA256" /tmp/libsrtp.tar.gz \
     && echo "$LIBSRTP_PATCH_SHA256  /tmp/libsrtp-patches/$LIBSRTP_PATCH" | sha256sum --check --strict - \
@@ -74,7 +74,7 @@ RUN fetch "$LIBSRTP_FILE" "$LIBSRTP_URL" "$LIBSRTP_SHA256" /tmp/libsrtp.tar.gz \
     && make -j4 && make install \
     && install -D -m 644 LICENSE /usr/local/share/doc/libsrtp/LICENSE \
     && rm -rf /tmp/libsrtp /tmp/libsrtp.tar.gz /tmp/libsrtp-patches
-# reSIProcate from OpenMCX's fork, with its patches (dependencies/resiprocate/README.md), the SIP stack of the SIP
+# reSIProcate from OpenMCS's fork, with its patches (dependencies/resiprocate/README.md), the SIP stack of the SIP
 # engine: static rutil, resip and dum in /opt/resiprocate, found by CMakeLists.txt.
 COPY dependencies/resiprocate/ /tmp/resiprocate/
 RUN mkdir -p /tmp/resiprocate-work \
@@ -82,7 +82,7 @@ RUN mkdir -p /tmp/resiprocate-work \
     && MCX_BUILD_JOBS=4 bash /tmp/resiprocate/build.sh /opt/resiprocate /tmp/resiprocate-work \
     && rm -rf /tmp/resiprocate /tmp/resiprocate-work
 # freeDiameter 1.5.0 (the version Ubuntu 24.04 packages): libfdcore and libfdproto for the Diameter client of the
-# servers and the user database (TS 29.283); OpenMCX loads no extension.
+# servers and the user database (TS 29.283); OpenMCS loads no extension.
 RUN fetch "$FREEDIAMETER_FILE" "$FREEDIAMETER_URL" "$FREEDIAMETER_SHA256" /tmp/freediameter.tar.gz \
     && mkdir /tmp/freediameter && tar -xzf /tmp/freediameter.tar.gz -C /tmp/freediameter --strip-components=1 \
     && cmake -S /tmp/freediameter -B /tmp/freediameter/build -DCMAKE_INSTALL_PREFIX=/usr/local \
@@ -130,7 +130,7 @@ RUN microdnf update -y \
     && microdnf clean all -y && rm -rf /var/cache/yum /var/cache/dnf \
     && echo "/usr/local/lib64" > /etc/ld.so.conf.d/local-lib.conf
 COPY --from=build /install/libs/ /usr/local/lib64/
-# The licence of OpenMCX and the third-party notices, in every image (NOTICE lists the sources), as the Ubuntu images.
+# The licence of OpenMCS and the third-party notices, in every image (NOTICE lists the sources), as the Ubuntu images.
 COPY LICENSE NOTICE /usr/share/doc/openmcx/
 # hostap's licence (BSD), which its MILENAGE (dependencies/hostap) in the SIP library asks binaries to carry.
 COPY dependencies/hostap/README /usr/share/doc/openmcx/hostap-README

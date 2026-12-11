@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Runtime boundaries: the --disable-tls debug flag, the SIP transport it selects, and the P-Asserted-Identity check.

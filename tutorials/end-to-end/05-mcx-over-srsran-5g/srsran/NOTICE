@@ -1,9 +1,9 @@
-openMCX modifications of the srsRAN Project gNB
+openMCS modifications of the srsRAN Project gNB
 ================================================
 
 The image openmcx-srsran-gnb built from this directory contains the srsRAN Project gNB (Software Radio Systems
 Limited, https://github.com/srsran/srsRAN_Project), tag release_25_10, commit
-d2f4b70dda8e2c557d5b05a0ac5f92dbddda19bc, modified by openMCX for tutorial 5. The image openmcx-srsue contains srsUE
+d2f4b70dda8e2c557d5b05a0ac5f92dbddda19bc, modified by openMCS for tutorial 5. The image openmcx-srsue contains srsUE
 from srsRAN 4G (https://github.com/srsran/srsRAN_4G), tag release_25_10, commit
 6bcbd9e5bf8686aa7085202cd847c5ddd64a9c16, unmodified.
 
@@ -16,7 +16,7 @@ distributed under the same license.
 
 Modifications (AGPL-3.0 section 5(a))
 -------------------------------------
-Each modified file carries the notice "Modified by OpenMCX, 2026-10-05 (MCX N5 QoS)". The changes, as patches against
+Each modified file carries the notice "Modified by OpenMCS, 2026-10-05 (MCX N5 QoS)". The changes, as patches against
 commit d2f4b70:
 
   patches/srsran-project/0001   A PDU Session Resource Modify Request whose QoS flows cannot be added (for example

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Key management clients of the MC servers and the GMS (TS 33.180 clause 5.3.2): each is a confidential OAuth client

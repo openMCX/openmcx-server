@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The location reporting triggers of the SEAL location management server (SLM-S): the <triggering-criteria> of the

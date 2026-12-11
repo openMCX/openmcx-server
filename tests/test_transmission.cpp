@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCVideo transmission control: the MCV0, MCV1 and MCV2 message and field codec of TS 24.581 clause 9.2.

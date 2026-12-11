@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCVideo media: H.264 (AVC) encoding and decoding with OpenH264 (TS 26.281 clause 4.1.1) and its RTP payload

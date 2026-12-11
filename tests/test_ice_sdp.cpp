@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The ICE attributes of a pre-established session's SDP (include/mcx/protocol.hpp, src/protocol/ice_sdp.cpp): the

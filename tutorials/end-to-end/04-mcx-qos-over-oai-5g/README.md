@@ -1,7 +1,7 @@
 # Tutorial 4: MCX QoS over the OAI 5G core and RAN (rfsim)
 
-[Tutorial 3](../03-mcx-over-oai-5g/README.md)'s system, with the OAI RAN and core replaced by openMCX's QoS versions
-([github.com/openMCX/oai](https://github.com/openMCX/oai)). In tutorial 3 the core sets up a QoS flow for an MC call,
+[Tutorial 3](../03-mcx-over-oai-5g/README.md)'s system, with the OAI RAN and core replaced by openMCS's QoS versions
+([github.com/openMCS/oai](https://github.com/openMCS/oai)). In tutorial 3 the core sets up a QoS flow for an MC call,
 5QI 65 for speech or 67 for video, but the gNB's scheduler does not look at it. Here the gNB schedules by the flow's
 5QI, guaranteed bit rate (GFBR), delay budget (PDB) and priority (ARP):
 
@@ -25,17 +25,17 @@ The walk-through: an MCVideo call at 4 Mbit/s in a small cell, which best effort
   walk-through was measured on 16 cores.
 - **On the computer**: `git`, `python3`, Wireshark's `dumpcap` and `tshark`, `tcpdump`, `nsenter` (util-linux) and
   `iptables`, for the measurements of step 6.
-- **openmcx-server** checked out (this repository); **openMCX/oai** and **openmcx-client** side by side with it only
+- **openmcs-server** checked out (this repository); **openMCS/oai** and **openmcs-client** side by side with it only
   to build the images yourself (step 1):
 
   ```
   openmcx/
-    oai/              github.com/openMCX/oai
-    openmcx-server/   this repository
-    openmcx-client/
+    oai/              github.com/openMCS/oai
+    openmcs-server/   this repository
+    openmcs-client/
   ```
 
-- No phones: the MC clients are emulated. The OpenMCX servers are the `develop` images from Docker Hub, as in
+- No phones: the MC clients are emulated. The OpenMCS servers are the `develop` images from Docker Hub, as in
   tutorial 3.
 
 The OAI RAN and core are under the Collaborative Standards Software License v1.0: its patent license covers study,
@@ -43,14 +43,14 @@ testing and research only.
 
 ## 1. The images
 
-The QoS RAN and core, and an MC client recent enough for the video at a set rate (`mcvideo.live`, in openmcx-client
+The QoS RAN and core, and an MC client recent enough for the video at a set rate (`mcvideo.live`, in openmcs-client
 since 2026-10-28; the client's `develop` image predates it), are on Docker Hub; `./qos.sh up` (step 4) pulls them:
 
 | Image | What |
 |---|---|
-| `openmcx/oai-gnb:mcx-qos`, `openmcx/oai-nr-ue:mcx-qos` | OAI RAN `2026.w39` with openMCX's QoS scheduler and bearers |
-| `openmcx/oai-amf:mcx-qos`, `openmcx/oai-smf:mcx-qos`, `openmcx/oai-upf:mcx-qos` | OAI CN5G `v2.2.1` with tutorial 3's N5 patches and openMCX's QoS changes |
-| `openmcx/openmcx-client:mcx-qos` | openmcx-client's main branch |
+| `openmcx/oai-gnb:mcx-qos`, `openmcx/oai-nr-ue:mcx-qos` | OAI RAN `2026.w39` with openMCS's QoS scheduler and bearers |
+| `openmcx/oai-amf:mcx-qos`, `openmcx/oai-smf:mcx-qos`, `openmcx/oai-upf:mcx-qos` | OAI CN5G `v2.2.1` with tutorial 3's N5 patches and openMCS's QoS changes |
+| `openmcx/openmcx-client:mcx-qos` | openmcs-client's main branch |
 
 The PCF and the other core functions stay tutorial 3's.
 
@@ -59,25 +59,25 @@ To build them yourself instead (then set the image names in `.env`, step 2):
 ```bash
 cd oai
 tools/build.sh gnb nr-ue upf smf amf
-cd ../openmcx-client
-linux/tools/build-image -t openmcx-client:mcx-qos --server ../openmcx-server
+cd ../openmcs-client
+linux/tools/build-image -t openmcx-client:mcx-qos --server ../openmcs-server
 ```
 
 `tools/build.sh` clones the pinned OAI trees once: the RAN at `2026.w39` from OAI's GitLab, the core functions at
-`v2.2.1` from GitHub with tutorial 3's N5 patches (`oai/cn5g/patches/` there). It copies openMCX's changed files on top,
+`v2.2.1` from GitHub with tutorial 3's N5 patches (`oai/cn5g/patches/` there). It copies openMCS's changed files on top,
 compiles in OAI's build container, and layers the new programs onto the stock images: `oai-gnb:mcx-qos`,
 `oai-nr-ue:mcx-qos`, `oai-upf:mcx-qos`, `oai-smf:mcx-qos`, `oai-amf:mcx-qos`. The first RAN build takes the longest;
 the trees and the compiler cache stay in `~/.cache/openmcx-oai`, so later builds are incremental. The same changes
-as patch series, for review: `patches/` in openMCX/oai.
+as patch series, for review: `patches/` in openMCS/oai.
 
 ## 2. Settings
 
 ```bash
-cd openmcx-server/tutorials/end-to-end/04-mcx-qos-over-oai-5g
+cd openmcs-server/tutorials/end-to-end/04-mcx-qos-over-oai-5g
 cp .env.example .env
 ```
 
-`qos.sh` reads tutorial 3's `.env` (`HOST_IP`, the OpenMCX images), then this one. A variable set in the shell wins
+`qos.sh` reads tutorial 3's `.env` (`HOST_IP`, the OpenMCS images), then this one. A variable set in the shell wins
 over both: `GNB_OPTS= ./qos.sh up` starts the system with the full cell without editing a file.
 
 | Setting | Default | |
@@ -237,7 +237,7 @@ After `down`, `./qos.sh up` starts the same system again; a setting changed in t
   images and the gNB's and UPF's settings, mounts `generated/` over tutorial 3's subscription data and core and nr-UE
   configuration, and adds UE 2 with `ue2-route` and `ue2-client`, the load UEs 3 and 4 and the iperf server
   (`192.168.72.150` on N6). Tutorial 3's dispatcher position is left out (profile `dispatcher`).
-- **The gNB** (openMCX/oai `gnb/`): the 5QI, PDB, GFBR, MFBR and ARP of each flow reach the MAC; uplink logical
+- **The gNB** (openMCS/oai `gnb/`): the 5QI, PDB, GFBR, MFBR and ARP of each flow reach the MAC; uplink logical
   channel priorities, prioritised bit rates and groups follow the QoS class; the `qos` policies schedule
   retransmissions first, then GBR flows up to their rates and urgent MC signalling, in order of urgency, then the
   rest by proportional fair weighted by the 5QI's priority level. The admission and pre-emption run at PDU Session Resource Modify
@@ -250,4 +250,4 @@ After `down`, `./qos.sh up` starts the same system again; a setting changed in t
   samples and the load), `hops.py` on one clock: the delays are one-way.
 - **Limits**: a simulated radio, one cell; the UPF knows the MC traffic by its UE pool, not by its 5QI; a pre-empted
   flow is released in the RAN and the UPF but not removed from the UE's QoS rules; the gNB does not notify the core
-  when a GBR flow falls below its GFBR. The open points are in openMCX/oai's `PLAN.md`.
+  when a GBR flow falls below its GFBR. The open points are in openMCS/oai's `PLAN.md`.

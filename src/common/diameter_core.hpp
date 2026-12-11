@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The freeDiameter core of a process, shared by its Diameter applications (MCPTT-2's Diameter Data Management and

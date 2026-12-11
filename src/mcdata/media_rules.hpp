@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 #pragma once
@@ -92,7 +92,7 @@ inline std::map<std::string, std::string> one_to_one_called_alias(const std::str
 // is not handed over.
 constexpr std::uint64_t max_store_copy_bytes = 4U * 1024U * 1024U;
 
-// The OpenMCX body that marks that SIP MESSAGE request as a copy to store, not a request to deliver: a JSON object
+// The OpenMCS body that marks that SIP MESSAGE request as a copy to store, not a request to deliver: a JSON object
 // with the "direction" of the copy ("In" or "Out") and the "file_name" and "file_type" of its file.
 inline constexpr const char *store_copy_mime = "application/vnd.openmcx.mcdata-msgstore-copy+json";
 

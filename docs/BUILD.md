@@ -1,4 +1,4 @@
-# Building OpenMCX
+# Building OpenMCS
 
 Everything builds in Docker; nothing is installed on the host. The images and what runs in which container are
 listed in `docs/IMAGES.md`.
@@ -80,10 +80,10 @@ there (it says so); the platform verifies no SHA-1 signature either.
 docker build --target openmcx-mcptt-server -t openmcx-mcptt-server:0.1-centos -f docker/Dockerfile.centos .
 ```
 
-## 3. Client image (openmcx-client repository)
+## 3. Client image (openmcs-client repository)
 
 ```sh
-linux/tools/build-image -t openmcx-client:0.1 --server ../openmcx-server
+linux/tools/build-image -t openmcx-client:0.1 --server ../openmcs-server
 ```
 
 The client builds against this repository's libraries; the image is a slim Ubuntu image like the server targets,

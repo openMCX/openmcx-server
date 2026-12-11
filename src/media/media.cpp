@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Media plane: AMR-WB speech coding and its RTP payload format, RTP packets, SRTP protection with libsrtp2 and

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 # reSIProcate for the SIP engine (prototype/resiprocate, dependencies/resiprocate/README.md): downloads the pinned tag
-# of OpenMCX's fork (github.com/openMCX/resiprocate: the 1.14.0 release with OpenMCX's patches as commits), checks its
+# of OpenMCS's fork (github.com/openMCS/resiprocate: the 1.14.0 release with OpenMCS's patches as commits), checks its
 # SHA-256, and builds the static rutil, resip and dum libraries with OpenSSL only (no repro, media, TURN, tests, popt,
 # GeoIP, DTLS).
 #
@@ -12,7 +12,7 @@ set -euo pipefail
 prefix=${1:?usage: build.sh INSTALL_PREFIX [WORK_DIRECTORY]}
 work=${2:-/tmp/openmcx-resiprocate-build}
 version=6e114d3cb1cfad67c9136033ac2ed52e111c204e
-url="https://github.com/openMCX/resiprocate/archive/$version.tar.gz"
+url="https://github.com/openMCS/resiprocate/archive/$version.tar.gz"
 sha256=6541a3950c0b5b9727580b927ff31fb90d2f0c4ea789c4dea0083998e717f2ef
 archive="$work/resiprocate-$version.tar.gz"
 source="$work/resiprocate-$version"

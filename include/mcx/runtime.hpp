@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Process runtime of the clients and servers: the configuration, UDP sockets, the control FIFO, the status file and
@@ -119,7 +119,7 @@ void write_status(const Json &cfg, const Json &status);
 void event(std::string_view kind, const Json &detail = Json::object());
 
 //------------------------------------------------------------------------------
-// The log level of the process (OpenMCX, no 3GPP specification): "info" (the default) writes the events only;
+// The log level of the process (OpenMCS, no 3GPP specification): "info" (the default) writes the events only;
 // "debug" adds a text line on stderr per SIP message sent and received (debug_line), without its body. Set from the configuration's
 // "log_level" by load_config(); the environment variable MCX_LOG overrides it.
 enum class LogLevel { info, debug };
@@ -129,7 +129,7 @@ LogLevel log_level();
 LogLevel parse_log_level(std::string_view name);
 
 //------------------------------------------------------------------------------
-// Helper: one human-readable debug log line on stderr, "YYYY/MM/DD HH:MM:SS OpenMCX DEBUG [<program>] <text>" in
+// Helper: one human-readable debug log line on stderr, "YYYY/MM/DD HH:MM:SS OpenMCS DEBUG [<program>] <text>" in
 // local time; stdout stays the JSON event stream.
 void debug_line(std::string_view text);
 

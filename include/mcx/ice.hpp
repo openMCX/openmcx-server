@@ -1,10 +1,10 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // ICE for a pre-established session (TS 24.379 clauses 4.9, 8.2.1 steps 1 and 9, 8.2.2 steps 9 e and 12): an agent
 // with host candidates on the session's own UDP sockets (the speech RTP and RTCP ports and the media plane control
-// port) that runs the connectivity checks of RFC 8445 (src/media/ice.cpp, OpenMCX's own agent), one check list per
+// port) that runs the connectivity checks of RFC 8445 (src/media/ice.cpp, OpenMCS's own agent), one check list per
 // media section, with the same credentials. The caller owns the sockets: it passes received STUN packets
 // (is_stun_packet, RFC 7983) to receive, transmits what the sender callback gives it, and calls tick on its poll
 // loop; the state moves to Completed or Failed in tick only, never in receive.

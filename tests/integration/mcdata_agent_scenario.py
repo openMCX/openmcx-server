@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
-"""Exercise mcx-agent, the MCData plumbing for AI agents (openmcx-client agent/), against the real servers: client-a
+"""Exercise mcx-agent, the MCData plumbing for AI agents (openmcs-client agent/), against the real servers: client-a
 runs as the agent (the mcx-agent daemon with mcx-client as its engine) holding the functional alias front-desk; the
 chat bot of agent/examples (chat-bot.py: it marks each message read and answers time, ping and help) runs in client-b's
 container, as a third-party agent would, and reaches it over MCP on HTTP with a bearer token; client-c is the field

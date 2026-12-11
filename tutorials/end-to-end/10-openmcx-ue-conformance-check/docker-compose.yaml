@@ -1,4 +1,4 @@
-# OpenMCX: Tutorial 10, OpenMCX UE conformance check (TS 37.579-2 test 5.1) (tutorials/end-to-end/10-openmcx-ue-conformance-check/README.md).
+# OpenMCS: Tutorial 10, OpenMCS UE conformance check (TS 37.579-2 test 5.1) (tutorials/end-to-end/10-openmcx-ue-conformance-check/README.md).
 #
 # A lab of the regression's generator, from the published images: the MCPTT and MCData servers, the common
 # services, the SIP core, a P-CSCF and four headless clients (client-a, client-b, client-c and mc-client). SIP is in clear (5060/tcp,

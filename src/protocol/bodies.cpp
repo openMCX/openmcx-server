@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Multipart SIP message bodies: writing and reading multipart/mixed and multipart/related, and the body of a

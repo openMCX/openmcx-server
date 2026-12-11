@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MC service information documents the protocol library writes (service_info_xml: <mcpttinfo>, <mcvideoinfo>),

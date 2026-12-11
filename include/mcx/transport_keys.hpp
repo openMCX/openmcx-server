@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The KM client's transport key (TrK) and integrity key (InK) for KMS traffic: the pre-provisioned keys with their
@@ -50,7 +50,7 @@ struct TransportKeys {
 // "trk" and "ink" members, each {"file": <path>, "id": <32-bit identifier>}; the file holds the key in hexadecimal
 // (the out-of-band format is local, clause 5.3.3). The TrK is 256 bits (clause 9.3.3); the InK 128 or 256 bits (the
 // two XPK sizes of annex F.1.4). Clause 5.11.1: the TrK and InK "shall be stored in a protected state within the UE"
-// (the method is out of scope); OpenMCX's method: a key file that is not a regular file readable and writable by its
+// (the method is out of scope); OpenMCS's method: a key file that is not a regular file readable and writable by its
 // owner only is refused (checked on the descriptor it is read from). An empty
 // or absent object gives no keys.
 TransportKeys load(const nlohmann::json &cfg, const std::string &user);

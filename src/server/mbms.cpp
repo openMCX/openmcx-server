@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The participating function's MBMS usage procedures (TS 24.379 clause 14.2, TS 24.281 clause 16.3) over

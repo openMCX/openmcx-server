@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The STUN messages of ICE connectivity checks (RFC 5389 with the ICE attributes of RFC 8445 section 16.1): Binding

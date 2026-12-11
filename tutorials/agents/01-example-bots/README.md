@@ -1,11 +1,11 @@
 # Agent Tutorial 1: the example bots of mcx-agent (chat, voice and video)
 
 End-to-End Tutorial 1's system and phones, plus an **agent**: an MC user that is a program. `bots` is that user. It
-runs [mcx-agent](https://github.com/openMCX/openmcx-client/tree/main/agent), the plumbing that lets a program take
+runs [mcx-agent](https://github.com/openMCS/openmcs-client/tree/main/agent), the plumbing that lets a program take
 part in mission critical communication: mcx-agent runs the MC client `mcx-client` as the user's device and offers its
 services as tools over MCP (the Model Context Protocol).
 
-Three example bots use those tools. Each is a short Python program with nothing of OpenMCX inside:
+Three example bots use those tools. Each is a short Python program with nothing of OpenMCS inside:
 
 - the **chat bot** (MCData): it marks each message read and answers `time`, `ping` and `help`;
 - the **voice bot** (MCPTT): in a private call to `bots`, or a group call of its groups, it plays back what you said,
@@ -15,7 +15,7 @@ Three example bots use those tools. Each is a short Python program with nothing 
 
 Alice and Bob talk to them on their Android phones: they write to `bots`, call it, and video call it.
 
-<p align="center"><img src="images/architecture.svg" width="900" alt="Agent Tutorial 1: the phones of Alice and Bob reach tutorial 1's OpenMCX system over the Wi-Fi; on the computer, the agent bots (mcx-agent and its MC client) reaches the system the same way, and the chat, voice and video bots reach the agent over MCP on 127.0.0.1:8765"></p>
+<p align="center"><img src="images/architecture.svg" width="900" alt="Agent Tutorial 1: the phones of Alice and Bob reach tutorial 1's OpenMCS system over the Wi-Fi; on the computer, the agent bots (mcx-agent and its MC client) reaches the system the same way, and the chat, voice and video bots reach the agent over MCP on 127.0.0.1:8765"></p>
 
 The agent reaches the system the way the phones and the dispatcher of End-to-End Tutorial 2 do: through `HOST_IP` and
 the ports tutorial 1 publishes. It activates from MCX Admin like a phone.
@@ -27,7 +27,7 @@ the ports tutorial 1 publishes. It activates from MCX Admin like a phone.
 
 - **Tutorial 1 done**: its system running, the phones activated as `alice` and `bob` in the group `operations`.
 - **Docker** with Docker Compose v2 on tutorial 1's computer (or another computer on the same network, see the end).
-- **The agent's image**, built from a checkout of [openmcx-client](https://github.com/openMCX/openmcx-client) (it is
+- **The agent's image**, built from a checkout of [openmcs-client](https://github.com/openMCS/openmcs-client) (it is
   not on Docker Hub yet). From the root of the checkout:
 
   ```bash
@@ -43,7 +43,7 @@ the ports tutorial 1 publishes. It activates from MCX Admin like a phone.
 | Part | What it is | Here |
 |---|---|---|
 | The MC user | A user with MCPTT, MCData and MCVideo, created in MCX Admin as for a phone | `bots`: `sip:bots.mcptt@mcx.test`, `sip:bots.mcdata@mcx.test`, `sip:bots.mcvideo@mcx.test` |
-| mcx-agent | A daemon that runs `mcx-client` as the user's device and turns its services into tools: `wait_message`, `reply_message`, `wait_speech`, `speak`, `video_status`, ... ([API.md](https://github.com/openMCX/openmcx-client/blob/main/agent/API.md)). It enforces the rules: whom it may write to, how often, which services are on | container `openmcx-agent`, `setup/agent.json` |
+| mcx-agent | A daemon that runs `mcx-client` as the user's device and turns its services into tools: `wait_message`, `reply_message`, `wait_speech`, `speak`, `video_status`, ... ([API.md](https://github.com/openMCS/openmcs-client/blob/main/agent/API.md)). It enforces the rules: whom it may write to, how often, which services are on | container `openmcx-agent`, `setup/agent.json` |
 | MCP over HTTP | The tools as an MCP server on `http://127.0.0.1:8765/mcp`, with a bearer token; pictures to show go to `POST /video` on the same port (raw I420) | the token in the agent's volume |
 | The bots | Programs that call the tools: an AI agent puts a model where they answer with fixed rules | containers `chat-bot`, `voice-bot`, `video-bot` |
 
@@ -184,10 +184,10 @@ claude mcp add --transport http mcx http://127.0.0.1:8765/mcp --header "Authoriz
 ```
 
 The tools, their results and error codes are in
-[API.md](https://github.com/openMCX/openmcx-client/blob/main/agent/API.md), and the bots' sources in
-[agent/examples](https://github.com/openMCX/openmcx-client/tree/main/agent/examples). The chat bot step by step is
+[API.md](https://github.com/openMCS/openmcs-client/blob/main/agent/API.md), and the bots' sources in
+[agent/examples](https://github.com/openMCS/openmcs-client/tree/main/agent/examples). The chat bot step by step is
 [Agent Tutorial 2](../02-first-agent/README.md). The agent's rules
-(`setup/agent.json`) are in mcx-agent's [README](https://github.com/openMCX/openmcx-client/blob/main/agent/README.md).
+(`setup/agent.json`) are in mcx-agent's [README](https://github.com/openMCS/openmcs-client/blob/main/agent/README.md).
 
 ## When something does not work
 

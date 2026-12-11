@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 # The reSIProcate prototype's IMS AKA registration against a lab (prototype/resiprocate/README.md): builds
 # reSIProcate (dependencies/resiprocate/build.sh) and aka_probe in the development image, prepares an IMS AKA lab

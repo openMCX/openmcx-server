@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # One UE of the --srsran lab (docker/srsran): an eNodeB of its own with eMBMS (SIB13, MCCH, MTCH from the MBMS

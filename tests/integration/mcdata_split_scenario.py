@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Exercise MCData on separate participating and controlling servers (TS 23.282 clause 6.4.3.1.2): mcdata-server is

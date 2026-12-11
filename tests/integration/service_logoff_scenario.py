@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Log-off and the end of a binding (TS 24.379 and TS 24.282 clauses 7.2.1A, 7.3.3 and 7.3.5) in a running lab.

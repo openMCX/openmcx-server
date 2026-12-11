@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """AKA-06 (aka_protected_ports.py) in a running aka lab, from client-a's container (an IMS AKA UE).

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The key management client: KMS provisioning of user key material, CSK creation and acceptance, GMK reception
@@ -325,7 +325,7 @@ int main() {
     bob.set_warning_handler([&](std::string_view text) { warnings.emplace_back(text); });
     auto short_csk = csk;
     short_csk.csb_id ^= 4;
-    // OpenMCX writes 16 octets: the I_MESSAGE is cut to a 15-octet RAND (RAND len at offset 21) and signed again.
+    // OpenMCS writes 16 octets: the I_MESSAGE is cut to a 15-octet RAND (RAND len at offset 21) and signed again.
     auto short_body = mcx::keying::create_mikey(authority.public_parameters, alice_identity, "sip:bob@example.org",
                                                 short_csk, &profile);
     short_body.resize(short_body.size() - 129);

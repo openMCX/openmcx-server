@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Hostile inputs to the ECCSI and SAKKE primitives (src/security/ibe.hpp): every one is refused, none crashes.

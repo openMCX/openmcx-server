@@ -1,6 +1,6 @@
 {{/*
 Tutorial 7's 5G network: helpers. The Services keep the names of tutorial 3's Compose services (oai-amf, oai-pcf,
-...), which the OAI configuration and the OpenMCX configuration use.
+...), which the OAI configuration and the OpenMCS configuration use.
 */}}
 
 {{- define "oai5g.labels" -}}

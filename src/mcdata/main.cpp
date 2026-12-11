@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // openmcx-mcdata-server: the entry point of the MCData server (class DataServer, data_server.hpp).

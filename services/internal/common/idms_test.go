@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 package common
@@ -428,7 +428,7 @@ func TestAuthorizationStateBoundedAndExpired(test *testing.T) {
 }
 
 // ------------------------------------------------------------------------------
-// Helper: an Authentication Request by GET that asks for the OpenMCX request ID (JSON) instead of the form.
+// Helper: an Authentication Request by GET that asks for the OpenMCS request ID (JSON) instead of the form.
 func jsonAuthorize(target string) *http.Request {
 	request := httptest.NewRequest(http.MethodGet, target, nil)
 	request.Header.Set("Accept", "application/json")

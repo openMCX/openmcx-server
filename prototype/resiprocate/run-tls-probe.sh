@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
-# The reSIProcate prototype's SIP over TLS with OpenMCX's TLS profile (prototype/resiprocate/README.md), on loopback
+# The reSIProcate prototype's SIP over TLS with OpenMCS's TLS profile (prototype/resiprocate/README.md), on loopback
 # in the development image, judged by the regression's own rules (tests/integration/tls_profile_check.py: its
 # refused handshakes and its allowed suites and groups):
 #   1. mutual TLS: a call to a TLS listener that requires a client certificate gets its 200;

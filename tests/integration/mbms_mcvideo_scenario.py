@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """MBMS delivery of an MCVideo group call's video over a pre-activated MBMS bearer (TS 24.281 clause 16, TS 24.581

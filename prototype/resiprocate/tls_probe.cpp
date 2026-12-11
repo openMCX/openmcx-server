@@ -1,8 +1,8 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
-// Prototype (not part of any program): SIP over TLS on reSIProcate 1.14 with OpenMCX's TLS profile, TS 33.210 clause
+// Prototype (not part of any program): SIP over TLS on reSIProcate 1.14 with OpenMCS's TLS profile, TS 33.210 clause
 // 6.2 (include/mcx/tls_profile.hpp), as src/sip/lifecycle.cpp sets it on pjsip's TLS transport: TLS 1.2 and TLS 1.3
 // only, for TLS 1.2 only the ECDHE AEAD suites, the groups of the profile (no ffdhe), the server requiring a client
 // certificate, the client verifying the server's. ProfileSecurity applies the profile to every SSL_CTX the stack

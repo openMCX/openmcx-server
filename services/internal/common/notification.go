@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MCData notification server: LongPolling notification channels on MCData-10 and the callback of MCData-11.
@@ -57,7 +57,7 @@ const (
 	defaultChannelLifetime = 3600
 	maxChannelLifetime     = 86400
 	maxQueuedNotifications = 200
-	// OpenMCX limits (OMA-TS-REST_NetAPI_NotificationChannel-V1_0 leaves them to the server): channels per user,
+	// OpenMCS limits (OMA-TS-REST_NetAPI_NotificationChannel-V1_0 leaves them to the server): channels per user,
 	// and the default and largest maxNotifications per poll.
 	maxChannelsPerUser      = 8
 	defaultMaxNotifications = 20

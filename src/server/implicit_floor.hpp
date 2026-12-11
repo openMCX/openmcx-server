@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The implicit floor request of an MCPTT call at the controlling MCPTT function (TS 24.379 clause 6.4): whether

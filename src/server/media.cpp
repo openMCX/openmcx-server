@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Media relay of audio (TS 24.380 clause 6.3, floor control; TS 24.581 clause 6.3, transmission control), with one

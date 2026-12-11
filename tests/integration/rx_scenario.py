@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Lab tooling: the Rx lab scenario. It implements no 3GPP procedure; its checks follow TS 29.214 V19.3.0 clauses

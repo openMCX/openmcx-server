@@ -21,8 +21,8 @@ curl -fsSL -o README "https://w1.fi/cgit/hostap/plain/README?id=e313f6c0a8e8a95e
 ```
 
 CMakeLists.txt checks the SHA-256 of `milenage.c` and `milenage.h` at configure time and stops on a difference.
-The headers `milenage.c` includes (`includes.h`, `common.h`, `crypto/aes_wrap.h`) are not hostap's: OpenMCX
+The headers `milenage.c` includes (`includes.h`, `common.h`, `crypto/aes_wrap.h`) are not hostap's: OpenMCS
 supplies them in `src/security/hostap/`, with the AES-128 block function on OpenSSL (`aes_128_encrypt_block`),
-the `os_mem*` functions and the debug print functions as no-ops. OpenMCX's own code (`src/security/ims_aka.cpp`:
+the `os_mem*` functions and the debug print functions as no-ops. OpenMCS's own code (`src/security/ims_aka.cpp`:
 the ISIM's sequence numbers of TS 33.102 annex C.2, AUTS, the HTTP Digest AKA passwords, sec-agree, the ESP keys)
 calls `milenage_f1` and `milenage_f2345` only.

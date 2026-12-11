@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
-# Tutorial 4: tutorial 3 with the openMCX QoS RAN and core (docker-compose-qos.yaml), two MC UEs and two load UEs.
+# Tutorial 4: tutorial 3 with the openMCS QoS RAN and core (docker-compose-qos.yaml), two MC UEs and two load UEs.
 #
 #   ./qos.sh setup                   make tutorial 3's configuration, with client-b as the second UE's MC client and
 #                                    MCVideo over N5

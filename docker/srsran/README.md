@@ -97,10 +97,10 @@ container whose namespace it shares.
 - eMBMS only: the 5G MBS labs (`--mbs`) have no srsRAN equivalent here.
 - Four eNodeB/UE pairs take about 65 % of a core each, so the labs run alone (`alone=True`).
 
-## What the radio found in OpenMCX
+## What the radio found in OpenMCS
 
 The radio's delay (up to an MCH scheduling period) exposed three client faults the emulated lab could not
-(openmcx-client `MBMS: radio delay at path changes`; finding M25 in `docs/3GPP_CORRECTION_CANDIDATES.md`):
+(openmcs-client `MBMS: radio delay at path changes`; finding M25 in `docs/3GPP_CORRECTION_CANDIDATES.md`):
 
 1. A Floor Idle repeated on T7 over the subchannel arrived after the unicast Floor Granted that followed it, and the
    talker released the floor 47 ms after the grant.

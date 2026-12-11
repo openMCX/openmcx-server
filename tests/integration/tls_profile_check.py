@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Check a running TLS lab against the 3GPP TLS profile, TS 33.210 V19.3.0 clause 6.2 (TS 33.180 clause 6.1).

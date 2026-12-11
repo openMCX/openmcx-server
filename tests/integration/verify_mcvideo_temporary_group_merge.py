@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Verify the calls of mcvideo_temporary_group_merge_scenario.py through the non-controlling MCVideo function from a

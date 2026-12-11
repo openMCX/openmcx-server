@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The lab-only reactions and actions of the MCData server (lab_hooks.hpp): the control FIFO's "lab" commands and the

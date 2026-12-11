@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // IdMS tokens: the claims of the ID and access tokens of TS 33.180 annex B.2, their RS256 signature and
@@ -34,19 +34,19 @@ type TokenClaims struct {
 	Nonce     string `json:"nonce,omitempty"`
 	// ID token: the authentication context class (OpenID Connect Core 1.0 section 2).
 	ACR string `json:"acr,omitempty"`
-	// OpenMCX: the user's MC ID.
+	// OpenMCS: the user's MC ID.
 	MCID     string `json:"mc_id,omitempty"`
 	MCPTTID  string `json:"mcptt_id"`
 	MCDataID string `json:"mcdata_id,omitempty"`
 	// The MCVideo ID the MCVideo server binds at service authorisation (TS 24.281 clause 7.3).
 	MCVideoID string `json:"mcvideo_id,omitempty"`
-	// OpenMCX: the user's public user identity.
+	// OpenMCS: the user's public user identity.
 	SIPURI string `json:"sip_uri,omitempty"`
-	// ID token (OpenMCX): the user's MC client ID. Access token (TS 33.180 table B.2.2.2-1): the OAuth client
+	// ID token (OpenMCS): the user's MC client ID. Access token (TS 33.180 table B.2.2.2-1): the OAuth client
 	// registered with IdMS (annex B.3), the user's MC client ID being in mc_client_id.
 	ClientID   string `json:"client_id,omitempty"`
 	MCClientID string `json:"mc_client_id,omitempty"`
-	// OpenMCX: "access" or "id".
+	// OpenMCS: "access" or "id".
 	Type  string `json:"token_type,omitempty"`
 	Scope string `json:"scope,omitempty"`
 }
@@ -93,10 +93,10 @@ func (aud Audience) Has(name string) bool {
 }
 
 // ------------------------------------------------------------------------------
-// Helper: an access token of this IdMS's profile (OpenMCX), which binds the token to the user's public user
+// Helper: an access token of this IdMS's profile (OpenMCS), which binds the token to the user's public user
 // identity (sip_uri) and MC client (mc_client_id) as well; a token of another IdMS has the claims of TS 33.180
 // annex B.2.2 only.
-func (claims TokenClaims) OpenMCX() bool { return claims.MCID != "" }
+func (claims TokenClaims) OpenMCS() bool { return claims.MCID != "" }
 
 // ------------------------------------------------------------------------------
 // Helper: a random identifier (32 random bytes, base64url): token IDs ("jti", RFC 7519 section 4.1.7),
@@ -231,8 +231,8 @@ func VerifyToken(token string, key *rsa.PublicKey, issuer, audience string, now 
 
 // ------------------------------------------------------------------------------
 // TS 33.180 annex B.11.2: validates an access token (VerifyToken) and its claims: scope and client_id (table
-// B.2.2.2-1) and the MCPTT ID (table B.2.2.3-1), the users of the common services being MCPTT users. An OpenMCX
-// token (TokenClaims.OpenMCX) carries its binding claims as well, and is of type "access".
+// B.2.2.2-1) and the MCPTT ID (table B.2.2.3-1), the users of the common services being MCPTT users. An OpenMCS
+// token (TokenClaims.OpenMCS) carries its binding claims as well, and is of type "access".
 func VerifyAccessToken(token string, key *rsa.PublicKey, issuer, audience string, now time.Time) (TokenClaims, error) {
 	claims, err := VerifyToken(token, key, issuer, audience, now)
 	if err != nil {
@@ -241,7 +241,7 @@ func VerifyAccessToken(token string, key *rsa.PublicKey, issuer, audience string
 	if claims.Scope == "" || claims.ClientID == "" || claims.MCPTTID == "" || (claims.Type != "" && claims.Type != "access") {
 		return TokenClaims{}, errors.New("not an access token")
 	}
-	if claims.OpenMCX() && (claims.SIPURI == "" || claims.MCClientID == "" || claims.Type != "access") {
+	if claims.OpenMCS() && (claims.SIPURI == "" || claims.MCClientID == "" || claims.Type != "access") {
 		return TokenClaims{}, errors.New("missing identity binding")
 	}
 	return claims, nil

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Canonical XML 1.1 clause 2.4 on top of libxml2 (src/security/c14n11.hpp) and its join-URI-References function

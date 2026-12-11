@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The revocation check of the services' TLS peers by the CRLs of the distribution points their certificates name
@@ -30,7 +30,7 @@ import (
 	"time"
 )
 
-// CRLRetrievalLimits: OpenMCX's choices (TS 33.310 gives none), the same as the C++ programs' (mcx/crl.hpp).
+// CRLRetrievalLimits: OpenMCS's choices (TS 33.310 gives none), the same as the C++ programs' (mcx/crl.hpp).
 type CRLRetrievalLimits struct {
 	FetchTimeout time.Duration // the whole fetch
 	MaxCRLBytes  int64         // the largest CRL accepted (clause 7.6: "not expected to grow too large")

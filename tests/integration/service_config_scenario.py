@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """The MC servers follow their service configuration documents (TS 24.484 V19.6.0 clauses 6.3.13.2.3 and 6.3.3.2.3).

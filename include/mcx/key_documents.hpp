@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Key management documents: the KMS response XML (KmsInit, KmsKeyProv, KmsCertCache), the KMS Redirect Response, and
@@ -42,7 +42,7 @@ PublicParameters parse_kms_init(std::string_view xml, std::string_view user, std
 
 //------------------------------------------------------------------------------
 // TS 33.180 annex F.2.1.1 (the UID form is not stated, spec defect): which UID forms a key set may be validated for.
-// text_only: the base64 text (OpenMCX's form; the MC servers, the GMS and the KMS). raw_then_text: the 32 octets first
+// text_only: the base64 text (OpenMCS's form; the MC servers, the GMS and the KMS). raw_then_text: the 32 octets first
 // (the ETSI test suite's reading for TS 37.579), then the text; asked for by the Linux client only.
 enum class UidDetection : std::uint8_t { text_only, raw_then_text };
 

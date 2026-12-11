@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The tasks an MC server runs after the request it is handling has been answered (a NOTIFY after the 200 to a

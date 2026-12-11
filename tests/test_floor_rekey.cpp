@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Floor and transmission control SRTCP under a new CSK (ProtectedCall::set_floor), and the SSRC a peer allocates
@@ -12,7 +12,7 @@
 // - RFC 7714 sections 8.4, 9.1 and 9.4, RFC 3711 section 9.1: an SSRC already used under the key for another stream
 //   is refused for a new one; the stream going on keeps its SSRC; an unused SSRC is accepted; an SSRC negotiated
 //   for a stream without a packet yet is not issued.
-// Skipped (exit 77) without OpenMCX's libsrtp patch (dependencies/libsrtp): the indices checked start at 0.
+// Skipped (exit 77) without OpenMCS's libsrtp patch (dependencies/libsrtp): the indices checked start at 0.
 //
 // Specifications: TS 33.180 V19.4.0 (Rel-19), TS 24.380 V19.2.0 (Rel-19); RFC 3711, RFC 7714.
 
@@ -421,7 +421,7 @@ void learned_ssrc() {
 
 int main() {
 #ifndef SRTP_OPENMCX_SRTCP_INDEX_ZERO
-  std::cout << "skipped: libsrtp without OpenMCX's patch (dependencies/libsrtp), its first SRTCP index is 1\n";
+  std::cout << "skipped: libsrtp without OpenMCS's patch (dependencies/libsrtp), its first SRTCP index is 1\n";
   return 77;
 #else
   unsigned failures = 0;

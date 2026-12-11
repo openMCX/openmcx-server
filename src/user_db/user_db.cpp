@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // mcx-user-db: the Diameter user database that serves the MCPTT user profile of each configured user by Data-Pull,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Verify, in a clear-SIP capture at the MCPTT server, the protection of the clients' CMS, GMS and GKTP subscriptions.
@@ -10,7 +10,7 @@ The configuration management subscription (TS 24.484 clause 6.3.13), the group d
 required", the subscriber including the CSK in an application/mikey body of the initial SUBSCRIBE (TS 24.484 clause
 6.3.13.2.2 step d, TS 24.481 clause 6.3.13.2.1 step d), and the CMS or GMS then protects its NOTIFYs ("if the CSK is
 received in an application/mikey MIME body of the initial SIP SUBSCRIBE request", clause 6.3.13.3.2.2 of both). The
-OpenMCX clients do not apply identity hiding.
+OpenMCS clients do not apply identity hiding.
 
 A subscription is told by its initial SUBSCRIBE (Event xcap-diff, no To tag) and the documents its resource list names:
 configuration management documents (org.3gpp.mcptt/mcvideo/mcdata application usages), group documents

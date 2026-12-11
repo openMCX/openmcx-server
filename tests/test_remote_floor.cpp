@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The emergency remote floor request trigger at the MCPTT server (include/mcx/remote_floor.hpp): its recognition, the

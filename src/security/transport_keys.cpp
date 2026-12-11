@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The KM client's transport key (TrK) and integrity key (InK) for KMS traffic (include/mcx/transport_keys.hpp).
@@ -88,7 +88,7 @@ Xpk key(const nlohmann::json &cfg, const std::string &name, std::initializer_lis
     throw std::runtime_error(name + ": cannot read " + path);
   }
   require(owner_only, name + ": " + path +
-                          " must be a regular file readable by its owner only (OpenMCX's storage of "
+                          " must be a regular file readable by its owner only (OpenMCS's storage of "
                           "TS 33.180 5.11.1 'stored in a protected state', whose method is out of scope)");
   Xpk out{{}, id.get<std::uint32_t>()};
   try {

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MIKEY-SAKKE UID form (TS 33.180 annex F.2.1.1 does not say whether its 32 octets or their base64 text enters
@@ -94,7 +94,7 @@ int main() {
     check(throws([&] { parse_kms_keyprov(raw_document, text_kms, user, request, now); }),
           "the text-only policy refuses a raw key set");
 
-    // OpenMCX's key set (text): text under both policies.
+    // OpenMCS's key set (text): text under both policies.
     const auto text_document = kms_keyprov_xml(text_kms, text_keys, request, now);
     check(parse_kms_keyprov(text_document, text_kms, user, request, now, nullptr, UidDetection::raw_then_text).uid_form ==
               UidForm::text,

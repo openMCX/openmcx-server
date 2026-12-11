@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // HTTP/2 over cleartext with prior knowledge (RFC 9113 3.3), the server side of one

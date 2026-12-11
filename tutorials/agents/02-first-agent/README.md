@@ -7,13 +7,13 @@ does it, then change its answers and run it as your agent. Once it runs, its `an
 your own logic: a language model, a lookup in your systems, anything.
 
 ```
-Alice's phone ──MCData──▶ OpenMCX system ◀──SIP── mcx-agent (bots) ◀──MCP over HTTP── my-agent.py
+Alice's phone ──MCData──▶ OpenMCS system ◀──SIP── mcx-agent (bots) ◀──MCP over HTTP── my-agent.py
                           (tutorial 1)             Agent Tutorial 1                 this tutorial
 ```
 
 mcx-agent does the MC side: it is registered as the user `bots`, keeps every message, and enforces whom the agent may
 write to. Your agent only calls tools. The full contract is
-[API.md](https://github.com/openMCX/openmcx-client/blob/main/agent/API.md); this tutorial uses five of its tools.
+[API.md](https://github.com/openMCS/openmcs-client/blob/main/agent/API.md); this tutorial uses five of its tools.
 
 ## What you need
 
@@ -74,7 +74,7 @@ docker exec openmcx-agent mcx-agent reply_message --message-id 229df9e2-3462-473
 
 Alice's phone shows her message as read, then the answer, in the same conversation. `mcx-agent tools` lists every
 tool; a refused call answers `{"ok": false, "code": ...}` (the codes are in
-[API.md](https://github.com/openMCX/openmcx-client/blob/main/agent/API.md#errors)).
+[API.md](https://github.com/openMCS/openmcs-client/blob/main/agent/API.md#errors)).
 
 ## 3. The agent, step by step
 
@@ -173,7 +173,7 @@ mcx-agent's own rules back them up: with no recipient list (`recipients: []` in 
 `setup/agent.json`) and `allow_senders_hours: 24`, the agent can only answer users who wrote to it in the last 24
 hours. It cannot start a conversation, so a bug or a model cannot message anyone else.
 
-[API.md](https://github.com/openMCX/openmcx-client/blob/main/agent/API.md#building-a-chat-agent-on-it) has these
+[API.md](https://github.com/openMCS/openmcs-client/blob/main/agent/API.md#building-a-chat-agent-on-it) has these
 rules in full, and every tool: sending to others (`send_message`, when `recipients` allows it), delivery and read
 reports (`message_status`), and files (`send_file`, `respond_file`).
 
@@ -202,11 +202,11 @@ Run one chat agent at a time: two would answer each message twice.
 
 - **A role address.** Instead of its own MCData ID, an agent can answer on a functional alias, e.g. a help desk that
   another user can take over: set `alias` in its configuration (mcx-agent's
-  [README](https://github.com/openMCX/openmcx-client/blob/main/agent/README.md)). The Android app cannot write to a
+  [README](https://github.com/openMCS/openmcs-client/blob/main/agent/README.md)). The Android app cannot write to a
   functional alias yet, so this tutorial does not use one.
 - **Calls and video.** The voice and video bots of Agent Tutorial 1 are built the same way, on `wait_speech` and
   `speak`, and on `POST /video` and `video_transmit`: their sources are in
-  [agent/examples](https://github.com/openMCX/openmcx-client/tree/main/agent/examples).
+  [agent/examples](https://github.com/openMCS/openmcs-client/tree/main/agent/examples).
 
 Checked on 2026-10-28 on Agent Tutorial 1's system: the tools by hand, and `my-agent.py` with the unit lookup above,
 answering a client activated as Alice from MCX Admin.

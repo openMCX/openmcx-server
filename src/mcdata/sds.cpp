@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Standalone SDS over the signalling control plane (one-to-one, group, ad hoc group) and its disposition notifications.

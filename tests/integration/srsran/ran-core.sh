@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # The core of the --srsran lab (docker/srsran): the EPC (srsepc: MME, HSS and SP-GW) the eNodeBs attach to, and the

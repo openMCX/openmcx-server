@@ -1,12 +1,12 @@
 # Tutorial 5: MCX over the OAI 5G core and srsRAN (ZeroMQ), with MCPTT QoS over N5
 
-Tutorial 3 with another radio access network: the same OpenMCX system, phones and OAI 5G core, but the srsRAN
+Tutorial 3 with another radio access network: the same OpenMCS system, phones and OAI 5G core, but the srsRAN
 Project gNB and srsUE instead of the OAI gNB and nr-UE, connected by srsRAN's ZeroMQ virtual radio (no radio
 hardware). The Dispatcher Client runs inside srsUE, so all its traffic crosses the 5G radio and core. When it calls,
 the MCPTT server asks the 5G core, over **N5**, for the QoS of mission-critical voice (**5QI 65**), exactly as in
 tutorial 3.
 
-<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 5: the phones reach the OpenMCX system over the Wi-Fi; the Dispatcher Client runs inside srsUE and reaches it over the ZeroMQ radio, the srsRAN gNB, the UPF (N3, N6) of the OAI 5G core; the MCPTT server asks the PCF for MCPTT QoS over N5"></p>
+<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 5: the phones reach the OpenMCS system over the Wi-Fi; the Dispatcher Client runs inside srsUE and reaches it over the ZeroMQ radio, the srsRAN gNB, the UPF (N3, N6) of the OAI 5G core; the MCPTT server asks the PCF for MCPTT QoS over N5"></p>
 
 What differs is the outcome: srsUE supports one QoS flow only, so the RAN cannot set up the dedicated 5QI 65 flow.
 This tutorial shows what the standards foresee for that case: the RAN refuses the flow, the 5G core removes it and
@@ -22,17 +22,17 @@ TS 37.579-2 test 5.1 at every start ([walk-through](#walk-through-of-ts-37579-2-
 ## What you need
 
 - **Tutorial 3 done once**: its `.env`, its configuration (`tutorials/end-to-end/03-mcx-over-oai-5g/config`) and the route to the
-  UE pool. Tutorial 5 starts tutorial 3's OpenMCX system and 5G core from tutorial 3's files, so tutorials 1 and 3
+  UE pool. Tutorial 5 starts tutorial 3's OpenMCS system and 5G core from tutorial 3's files, so tutorials 1 and 3
   must be **stopped**: tutorial 5 uses the same containers and ports.
 - **A Linux computer** with Docker and Docker Compose v2, about 8 CPU cores free (the gNB and srsUE keep several cores
   busy) and **sudo** (for the route, as in tutorial 3).
-- **Images**: nothing to compile. The OpenMCX images and OAI's come prebuilt from Docker Hub, as in tutorial 3, and so do the
-  srsRAN gNB (`openmcx/openmcx-srsran-gnb:25.10-mcx`, with OpenMCX's patch) and srsUE (`openmcx/openmcx-srsue:25.10`),
+- **Images**: nothing to compile. The OpenMCS images and OAI's come prebuilt from Docker Hub, as in tutorial 3, and so do the
+  srsRAN gNB (`openmcx/openmcx-srsran-gnb:25.10-mcx`, with OpenMCS's patch) and srsUE (`openmcx/openmcx-srsue:25.10`),
   built from [`srsran/Dockerfile`](srsran/Dockerfile) from the srsRAN sources pinned to the release 25.10 commits. To
   build them yourself, see step 2.
 
   srsRAN Project and srsRAN 4G are under the GNU Affero General Public License v3. The gNB is built with a small
-  OpenMCX patch (see [How it is put together](#how-it-is-put-together) and [`srsran/NOTICE`](srsran/NOTICE)); srsUE
+  OpenMCS patch (see [How it is put together](#how-it-is-put-together) and [`srsran/NOTICE`](srsran/NOTICE)); srsUE
   is unmodified.
 
 ## 1. Tutorial 3's steps 1 to 3
@@ -64,7 +64,7 @@ docker compose -f docker-compose-srsran-mcx.yaml up -d
 docker compose -f docker-compose-srsran-mcx.yaml ps --format 'table {{.Name}}\t{{.Status}}'
 ```
 
-After about two minutes every service is `(healthy)`: the OpenMCX system, the 5G core, the gNB, srsUE, `ue-route` and
+After about two minutes every service is `(healthy)`: the OpenMCS system, the 5G core, the gNB, srsUE, `ue-route` and
 the Dispatcher Client. With `--profile ims-aka` after `-f docker-compose-srsran-mcx.yaml` (in every command), also the
 P-CSCF (`pcscf`, `pcscf-route`) and the IMS AKA client (`ue-client`, healthy once it is authorised).
 `openmcx-ue-route` shows srsUE's address:
@@ -247,7 +247,7 @@ python3 -c 'import json; print(json.dumps(json.load(open("../03-mcx-over-oai-5g/
 ## How it is put together
 
 - **Tutorial 3's core, shared**: `docker-compose-srsran-mcx.yaml` includes tutorial 3's `docker-compose-5g-core.yaml`
-  with its `docker-compose-5g-core-aka.yaml` (the OpenMCX system on the N6 network and the OAI 5G core, with the same
+  with its `docker-compose-5g-core-aka.yaml` (the OpenMCS system on the N6 network and the OAI 5G core, with the same
   images, and the setup's IMS AKA user) and adds `srsran-gnb`, `srsue`, `ue-route` and the Dispatcher Client, which
   runs in srsUE's network namespace; the profile `ims-aka` adds the MC client of `client-d`, also in srsUE's network
   namespace, and the P-CSCF with `pcscf-route`. `.env` is a link to

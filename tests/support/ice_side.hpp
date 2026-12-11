@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Helper of the ICE tests (test_ice): one side of a pre-established session on real UDP sockets on the loopback

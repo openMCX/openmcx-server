@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Wire check of reinvite_ssrc_scenario.py at the MCPTT server: re-INVITEs that change the floor control SSRC.

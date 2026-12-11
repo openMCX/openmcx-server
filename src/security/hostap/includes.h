@@ -1,9 +1,9 @@
 /*
- * OpenMCX Licence Information : AGPL-3.0-or-later
+ * OpenMCS Licence Information : AGPL-3.0-or-later
  */
 
-/* OpenMCX's stand-in for hostap's includes.h, for the vendored dependencies/hostap/milenage.c (README.md there): the
- * C library headers that file needs. OpenMCX build glue, no 3GPP behaviour. */
+/* OpenMCS's stand-in for hostap's includes.h, for the vendored dependencies/hostap/milenage.c (README.md there): the
+ * C library headers that file needs. OpenMCS build glue, no 3GPP behaviour. */
 #ifndef OPENMCX_HOSTAP_INCLUDES_H
 #define OPENMCX_HOSTAP_INCLUDES_H
 

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The subscription to group dynamic data (include/mcx/group_dynamic_data.hpp): the application/pidf+xml body

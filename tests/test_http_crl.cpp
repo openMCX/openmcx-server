@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // CRL revocation verification of the HTTPS client, against an openssl s_server whose certificate a test CA issued
@@ -275,9 +275,9 @@ int main() {
                          " basicConstraints=critical,CA:TRUE,pathlen:0 -addext keyUsage=critical,keyCertSign,cRLSign";
   const std::string make =
       "mkdir -p " + dir + " && cd " + dir + " && openssl req -x509" + ca +
-      " -subj '/O=OpenMCX test/CN=CRL test CA' -keyout ca.key -out ca.crt >/dev/null 2>&1 && openssl req -x509" + ca +
-      " -subj '/O=OpenMCX test/CN=other CA' -keyout other.key -out other.crt >/dev/null 2>&1"
-      " && openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj '/O=OpenMCX test/CN=crl.test'"
+      " -subj '/O=OpenMCS test/CN=CRL test CA' -keyout ca.key -out ca.crt >/dev/null 2>&1 && openssl req -x509" + ca +
+      " -subj '/O=OpenMCS test/CN=other CA' -keyout other.key -out other.crt >/dev/null 2>&1"
+      " && openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj '/O=OpenMCS test/CN=crl.test'"
       " -keyout key.pem -out server.csr >/dev/null 2>&1 && printf '%s\\n' 'subjectAltName=DNS:crl.test'"
       " 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth'"
       " 'crlDistributionPoints=URI:http://127.0.0.1:" +

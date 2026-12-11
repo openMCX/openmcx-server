@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Inside an admin lab's network: sign in at IdMS as a user and call MCX Admin.
@@ -227,7 +227,7 @@ def console(user, password):
     bad.pop('session')
     return dict(
         page=page['status'],
-        page_logo='openMCX' in page['body'],
+        page_logo='openMCS' in page['body'],
         page_csp="default-src 'self'" in page['csp'],
         signin=good,
         session=bool(token),

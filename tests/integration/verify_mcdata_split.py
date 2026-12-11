@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Check a capture at the controlling MCData server of a split lab (mcdata_split_scenario.py) against TS 24.282.
@@ -17,7 +17,7 @@ loose Route naming mcdata-server or an mcdata-part-N, RFC 3261 section 8.1.2), n
   <mcdata-request-uri> (clause 9.2.2.4.1.1 step 6);
 - the media plane INVITEs are passed on both ways (clauses 9.2.3.3.3 and 9.2.3.4.3);
 - the controlling server hands the message store copies of the communications over the media plane to the
-  participating servers (clause 21.3.1; MESSAGE requests marked by an OpenMCX body, docs/LIMITATIONS.md);
+  participating servers (clause 21.3.1; MESSAGE requests marked by an OpenMCS body, docs/LIMITATIONS.md);
 - the functional aliases: a participating server passes each status change of its user on with a PUBLISH for one
   alias and one user (clause 22.2.2.2.6: the alias in <mcdata-request-uri>, the user in <mcdata-calling-user-id>, the
   per-functional alias PIDF of clause 22.3.1.2 with a <p-id-fa>, <take-over> for a take-over, no entry for a
@@ -295,7 +295,7 @@ def main():
             and any(message['method'] == 'INVITE' for message in down),
         )
         # TS 24.282 clause 21.3.1: the copies of the communications over the media plane, for the message store of the
-        # users the participating servers serve (an OpenMCX body marks them: docs/LIMITATIONS.md).
+        # users the participating servers serve (an OpenMCS body marks them: docs/LIMITATIONS.md).
         copies = [message for message in peer if STORE_COPY in message['parts']]
         directions = set()
         for message in copies:

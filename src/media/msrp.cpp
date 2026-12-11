@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MSRP endpoint for the MCData media plane: message framing and chunking, MSRP URIs, multipart bodies, and

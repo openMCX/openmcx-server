@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MCVideo server: its construction and the MCVideo-only rules of the shared core's service hooks: the SDP of

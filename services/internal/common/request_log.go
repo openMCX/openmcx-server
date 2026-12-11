@@ -1,10 +1,10 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
-// The HTTP request log of the common services and the HTTP proxy (OpenMCX, no 3GPP specification): at log level
+// The HTTP request log of the common services and the HTTP proxy (OpenMCS, no 3GPP specification): at log level
 // "debug" (the configuration's "log_level", or the environment variable MCX_LOG, which overrides it), one
-// human-readable line per request on stderr, "YYYY/MM/DD HH:MM:SS OpenMCX DEBUG [<program>] HTTP <method> <path> |
+// human-readable line per request on stderr, "YYYY/MM/DD HH:MM:SS OpenMCS DEBUG [<program>] HTTP <method> <path> |
 // <status> | <n> ms | <remote>" in local time; stdout keeps the JSON events. Never the query string, the headers or the body:
 // they carry access tokens, passwords and keys.
 package common
@@ -51,7 +51,7 @@ func WithRequestLog(handler http.Handler, program string) http.Handler {
 		if request.URL.IsAbs() {
 			target = request.URL.Scheme + "://" + request.URL.Host + request.URL.Path
 		}
-		debugLog.Printf("%s OpenMCX DEBUG [%s] HTTP %s %s | %d | %d ms | %s", start.Format("2006/01/02 15:04:05"),
+		debugLog.Printf("%s OpenMCS DEBUG [%s] HTTP %s %s | %d | %d ms | %s", start.Format("2006/01/02 15:04:05"),
 			program, request.Method, target, recorder.status, time.Since(start).Milliseconds(), request.RemoteAddr)
 	})
 }

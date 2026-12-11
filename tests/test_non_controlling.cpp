@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The non-controlling MCPTT function of an MCPTT group (include/mcx/non_controlling.hpp): the Track Info field, the

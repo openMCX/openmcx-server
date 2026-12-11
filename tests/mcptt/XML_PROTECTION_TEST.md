@@ -101,7 +101,7 @@ Expiry time, a message it applies to is not sent (TS 24.379 clauses 6.6.2.3.1 an
 | XK-04 | With MCData (mixed configuration), a one-to-one SDS is delivered |
 | wire | `verify_xml_keys.py`: every service authorisation carries the CSK; no clear sensitive mcptt-info element with confidentiality protection; every authorisation signed with integrity protection; integrity alone encrypts nothing, confidentiality alone signs nothing (`verify_xml_signatures.py` checks every later XML body in the integrity labs) |
 
-The missing, expired and revoked key cases of the gate itself are unit tests (openmcx-client `linux/tests/test_xml_gate.cpp`).
+The missing, expired and revoked key cases of the gate itself are unit tests (openmcs-client `linux/tests/test_xml_gate.cpp`).
 
 In the same labs the protected private call scenario (automatic, manual, tampered key, first-to-answer, ambient
 listening, emergency) and the prearranged scenario run with the protection on.

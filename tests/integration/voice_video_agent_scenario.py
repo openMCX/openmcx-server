@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
-"""Exercise mcx-agent's voice (MCPTT) and video (MCVideo) plumbing for AI agents (openmcx-client agent/) against
+"""Exercise mcx-agent's voice (MCPTT) and video (MCVideo) plumbing for AI agents (openmcs-client agent/) against
 the real servers: client-a runs as the agent (the mcx-agent daemon with mcx-client as its engine, voice and video
 on, no MCData); in client-d's container, as third-party agents would, the hello-world voice bot (agent/examples/
 voice-bot.py: it plays back every talk burst it hears) and the camera agent (video-bot.py: a generated test card

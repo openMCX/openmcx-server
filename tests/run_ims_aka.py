@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Run the IMS AKA UE of the SIP engine against a raw P-CSCF/S-CSCF written here, over real IPsec ESP.

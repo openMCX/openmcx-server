@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Tutorial 6's addition to tutorial 1's configuration: the MCPTT server's "rx" block (Rx, TS 29.214, MCPTT-5) and the
@@ -51,7 +51,7 @@ def openssl(*args):
 
 
 if not (tls / 'ca.crt').exists():
-    openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=openMCX EPC CA',
+    openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=openMCS EPC CA',
             '-keyout', str(tls / 'ca.key'), '-out', str(tls / 'ca.crt'))
     for name in ('mme', 'hss', 'smf', 'pcrf'):
         key, csr, crt = (str(tls / f'{name}.{suffix}') for suffix in ('key', 'csr', 'crt'))

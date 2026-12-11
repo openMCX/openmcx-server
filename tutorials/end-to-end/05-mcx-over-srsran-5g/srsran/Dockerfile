@@ -1,7 +1,7 @@
 # srsRAN Project gNB and srsUE, both with the ZeroMQ virtual radio, for tutorial 5.
 # Both are under the GNU AGPL v3 (https://github.com/srsran). Each source is pinned to the commit of its release tag:
 # the build stops if the tag no longer points to it; the images carry the tag and the commit as labels. The gNB is
-# built with openMCX's patches in patches/srsran-project/ (see NOTICE); srsUE is unmodified.
+# built with openMCS's patches in patches/srsran-project/ (see NOTICE); srsUE is unmodified.
 #   srsran/build-images.sh             both images (computes the patches' SHA-256 for the gNB's label), or:
 #   docker build --target gnb -t openmcx-srsran-gnb:25.10-mcx srsran/
 #   docker build --target ue  -t openmcx-srsue:25.10 srsran/
@@ -16,7 +16,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 RUN git clone --depth 1 --branch ${SRSRAN_PROJECT_TAG} https://github.com/srsran/srsRAN_Project.git /src \
  && test "$(git -C /src rev-parse HEAD)" = "${SRSRAN_PROJECT_COMMIT}" \
  || { echo "srsRAN_Project ${SRSRAN_PROJECT_TAG} is not ${SRSRAN_PROJECT_COMMIT}" >&2; exit 1; }
-# openMCX's patches, applied in order; the build stops naming the first one that does not apply. SOURCE records what
+# openMCS's patches, applied in order; the build stops naming the first one that does not apply. SOURCE records what
 # the image is built from (AGPL-3.0 corresponding source: the upstream commit plus these patches).
 ARG SRSRAN_PROJECT_PATCHES_SHA256=
 COPY patches/srsran-project/ /patches/
@@ -25,10 +25,10 @@ RUN set -e; cd /src; \
     if [ -n "${SRSRAN_PROJECT_PATCHES_SHA256}" ] && [ "$sum" != "${SRSRAN_PROJECT_PATCHES_SHA256}" ]; then \
       echo "patches/srsran-project/ has SHA-256 $sum, expected ${SRSRAN_PROJECT_PATCHES_SHA256}" >&2; exit 1; fi; \
     for p in /patches/*.patch; do \
-      git -c user.name=openMCX -c user.email=noreply@openmcx.invalid am --3way -q "$p" \
+      git -c user.name=openMCS -c user.email=noreply@openmcx.invalid am --3way -q "$p" \
         || { echo "patch $(basename "$p") does not apply to srsRAN_Project ${SRSRAN_PROJECT_COMMIT}" >&2; exit 1; }; \
     done; \
-    { echo "srsRAN Project gNB built by OpenMCX"; \
+    { echo "srsRAN Project gNB built by OpenMCS"; \
       echo "upstream: https://github.com/srsran/srsRAN_Project.git"; \
       echo "tag: ${SRSRAN_PROJECT_TAG}"; echo "commit: ${SRSRAN_PROJECT_COMMIT}"; \
       echo "patches (sha256 of all: $sum):"; \

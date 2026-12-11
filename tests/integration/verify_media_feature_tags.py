@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Wire check at an MC server: the MC clients' media feature tags of RFC 3840 in initial INVITEs and their answers.

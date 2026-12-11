@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Starts the pre-initialised MySQL of Dockerfile.sipdb and applies what the official

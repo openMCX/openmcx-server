@@ -1,5 +1,5 @@
 {{- /*
-The node's part of the path between the OpenMCX pods and the UEs, tutorial 3's host-network.sh in a DaemonSet:
+The node's part of the path between the OpenMCS pods and the UEs, tutorial 3's host-network.sh in a DaemonSet:
 - the UE pool is routed through the UPF pod (its address is looked up again every few seconds: a new UPF pod has a
   new address);
 - packets of the pods to the UE pool leave from externalAddress (SNAT, before the CNI's masquerading): the UE sees one

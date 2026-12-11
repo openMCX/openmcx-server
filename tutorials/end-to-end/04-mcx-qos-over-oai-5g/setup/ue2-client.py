@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """The MC client of the second emulated UE (oai-nr-ue2): tutorial 3's setup/ue-client.py for client-b instead of

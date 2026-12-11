@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The latching of a client's media addresses (include/mcx/latching.hpp, RFC 4961): the source check before and after

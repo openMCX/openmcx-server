@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCData IP connectivity: the SDP of the GRE-in-UDP tunnel, GRE encapsulation and a minimal IPv4/ICMP endpoint.

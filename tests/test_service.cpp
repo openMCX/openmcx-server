@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MC service profiles (include/mcx/service.hpp) and the places that tell the services apart: MCData has its own

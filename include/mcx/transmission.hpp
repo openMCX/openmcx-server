@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCVideo transmission control messages (TS 24.581 clause 9.2): RTCP APP packets named MCV0 (sent by the transmission

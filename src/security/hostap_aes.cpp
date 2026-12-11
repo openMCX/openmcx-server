@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The AES-128 block function the vendored MILENAGE of hostap (dependencies/hostap/milenage.c) calls, on OpenSSL's AES.

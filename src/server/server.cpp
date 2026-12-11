@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The shared core of the MCPTT and MCVideo servers: construction, the run loop, the SIP dialog state callback, the

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MC service information documents (<mcpttinfo>, <mcvideoinfo>) with their private call service elements, and the

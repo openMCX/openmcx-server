@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // A mock PCF for the N5 lab: Npcf_PolicyAuthorization (TS 29.514) over HTTP/2

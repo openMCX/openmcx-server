@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // SDP offers and answers: the MCPTT and MCVideo media (AMR-WB speech, H.264 video) with their floor or transmission
@@ -473,7 +473,7 @@ void parse_format(const std::string &value, MediaDescription &out, const SdpStat
   if (section == "application" && format != state.control_name) invalid("conflicting floor format");
   const bool transmission = section == "application" && out.control == MediaControl::transmission;
   // TS 24.581 clause 12.1.2.3 lists the MCVideo parameters with COLON between them;
-  // ';' as in TS 24.380 clause 12.1.2.3 is accepted as well, and is what OpenMCX sends.
+  // ';' as in TS 24.380 clause 12.1.2.3 is accepted as well, and is what OpenMCS sends.
   auto parameters = tokens(value.substr(space + 1), ';');
   if (transmission) {
     std::vector<std::string> split;

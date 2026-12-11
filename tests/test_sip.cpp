@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // SIP engine (reSIProcate): configuration checks, header lookup, and the transaction, dialog, subscription and INVITE

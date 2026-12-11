@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The controlling function's SIP MESSAGE to the originator of an emergency alert, its cancellation, an in-progress

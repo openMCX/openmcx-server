@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """Affiliation of other users. In a split lab (tools/prepare-prearranged-test.py --split --remote-affiliation), the

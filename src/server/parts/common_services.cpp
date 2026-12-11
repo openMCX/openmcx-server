@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // What the MC servers read from the common services (common_services.hpp).
@@ -59,11 +59,11 @@ std::optional<Json> AccessTokens::verify(const std::string &token, const Service
 }
 
 //------------------------------------------------------------------------------
-// Helper: OpenMCX's IdMS names the user's MC ID.
+// Helper: OpenMCS's IdMS names the user's MC ID.
 bool openmcx_token(const Json &claims) { return claims.contains("mc_id"); }
 
 //------------------------------------------------------------------------------
-// TS 33.180 clause 5.1.2: the access token's claims bind the MC service ID; an OpenMCX token binds the client and the
+// TS 33.180 clause 5.1.2: the access token's claims bind the MC service ID; an OpenMCS token binds the client and the
 // asserted identity as well.
 std::optional<Json> service_claims(AccessTokens &tokens, const std::string &token, const ServiceProfile &svc,
                                    const std::string &asserted, const std::string &client_id) {

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Pre-established sessions at the participating MCPTT function: establishment (TS 24.379 clause 8.2.2) behind the

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MIKEY-SAKKE keying: the MC key periods and UIDs, KMS authority and user key issue, ECCSI signatures, SAKKE key
@@ -538,7 +538,7 @@ std::array<byte, 32> uid_digest(std::string_view identity, const Period &period,
 
 //------------------------------------------------------------------------------
 // TS 33.180 annex F.2.1.1: "The resulting UID shall be base64 encoded": the UID's text form (the UserID of a key set,
-// annex D.3.3.2, and the identifier OpenMCX's KMS issues keys for).
+// annex D.3.3.2, and the identifier OpenMCS's KMS issues keys for).
 std::string uid(std::string_view identity, const Period &period, std::uint64_t time) {
   const auto hash = uid_digest(identity, period, time);
   std::string encoded(45, '\0');
@@ -561,7 +561,7 @@ namespace {
 // Helper: the identifier that enters ECCSI (RFC 6507 "ID") and SAKKE (RFC 6508 "a"/"b") under a KMS, in the form of
 // that KMS's keys (PublicParameters::uid_form). TS 33.180 annex F.2.1.1 does not say whether the 32 octets or their
 // base64 text is that identifier (spec defect, reported; Known limitations "MIKEY-SAKKE UID form"): the text form is
-// OpenMCX's; the 32 octets are the reading of the ETSI test suite for TS 37.579 (f_MCX_MIKEY_SAKKE_GenerateUID,
+// OpenMCS's; the 32 octets are the reading of the ETSI test suite for TS 37.579 (f_MCX_MIKEY_SAKKE_GenerateUID,
 // f_ECCSI_GenerateSskPvtPair, f_MIKEY_SAKKE_Signature_Validate, fx_SAKKE_EncapsulateKey, fx_SAKKE_GenerateRSK), used
 // only where the KMS's keys are for them (maintainer decision 2026-11-02, a labelled exception to rule 7).
 std::string identifier(std::string_view identity, const PublicParameters &parameters, std::uint64_t time) {

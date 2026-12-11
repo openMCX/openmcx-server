@@ -1,11 +1,11 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """The per-program images of the lab (docker/Dockerfile targets, docs/IMAGES.md): which image runs which program.
 
-Used by the lab preparation tools for --images TAG: every service of the OpenMCX application image runs the image
-of the program its entrypoint starts. OpenMCX lab tooling, no 3GPP behaviour.
+Used by the lab preparation tools for --images TAG: every service of the OpenMCS application image runs the image
+of the program its entrypoint starts. OpenMCS lab tooling, no 3GPP behaviour.
 """
 
 from pathlib import PurePosixPath

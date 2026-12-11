@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Location procedures of the participating function, shared by the MCPTT and MCVideo servers (TS 24.379 clause 13,

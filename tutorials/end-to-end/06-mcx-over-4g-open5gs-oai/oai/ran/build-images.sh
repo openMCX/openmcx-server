@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds tutorial 6's OAI eNB and LTE UE: OpenAirInterface at the pinned commit of tag 2026.w39 with openMCX's
+# Builds tutorial 6's OAI eNB and LTE UE: OpenAirInterface at the pinned commit of tag 2026.w39 with openMCS's
 # patches (patches/openairinterface5g/, NOTICE), built with OAI's own Dockerfiles (ran-base, ran-build, then the eNB
 # and the LTE UE). About 40 minutes (ran-build compiles every OAI target).
 #   oai/ran/build-images.sh                 ->  oai-enb:2026.w39-mcx, oai-lte-ue:2026.w39-mcx
@@ -17,11 +17,11 @@ test "$(git -C "$SRC" rev-parse HEAD)" = "$OAI_COMMIT" \
   || { echo "openairinterface5g $OAI_TAG is not $OAI_COMMIT" >&2; exit 1; }
 sum=$(cat "$HERE"/patches/openairinterface5g/*.patch | sha256sum | cut -d' ' -f1)
 for patch in "$HERE"/patches/openairinterface5g/*.patch; do
-  git -C "$SRC" -c user.name=openMCX -c user.email=noreply@openmcx.invalid am --3way -q "$patch" \
+  git -C "$SRC" -c user.name=openMCS -c user.email=noreply@openmcx.invalid am --3way -q "$patch" \
     || { echo "patch $(basename "$patch") does not apply to openairinterface5g $OAI_COMMIT" >&2; exit 1; }
 done
 {
-  echo "OpenAirInterface eNB and LTE UE built by OpenMCX"
+  echo "OpenAirInterface eNB and LTE UE built by OpenMCS"
   echo "upstream: https://github.com/OPENAIRINTERFACE/openairinterface5g.git"
   echo "tag: $OAI_TAG"; echo "commit: $OAI_COMMIT"
   echo "patches (sha256 of all: $sum):"

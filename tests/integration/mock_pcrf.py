@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Lab tooling: a recording mock PCRF for the Rx lab (tests/integration/rx_scenario.py). It is the Diameter peer of
@@ -193,7 +193,7 @@ class Pcrf:
                 [
                     avp(257, struct.pack('!H', 1) + ip),
                     u32(266, VENDOR_3GPP),
-                    utf8(269, 'openMCX mock PCRF', mandatory=False),
+                    utf8(269, 'openMCS mock PCRF', mandatory=False),
                     u32(258, RX_APPLICATION_ID),
                     grouped(260, [u32(266, VENDOR_3GPP), u32(258, RX_APPLICATION_ID)]),
                 ],

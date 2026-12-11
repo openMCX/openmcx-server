@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCData message store: stored objects, their flags and payloads (TS 24.282 clauses 21.2.1, 21.2.3, 21.2.4,

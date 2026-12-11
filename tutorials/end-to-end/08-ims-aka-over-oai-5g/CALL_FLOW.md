@@ -5,10 +5,10 @@ This page follows the [walk-through of test 5.1](README.md#5-walk-through-of-ts-
 - the messages the MC client sends and receives, with the frame numbers of the
   [reference capture](captures/08-ims-aka-over-oai-5g-full.pcapng.gz) (GTP off, ESP decrypted, see
   [Look at the capture](README.md#6-look-at-the-capture));
-- where OpenMCX or this tutorial **differs from the test's procedure**, marked **⚠ G*n*** and listed in
+- where OpenMCS or this tutorial **differs from the test's procedure**, marked **⚠ G*n*** and listed in
   [Gaps](#gaps) at the end.
 
-The MC client is OpenMCX's Linux client in the nr-UE. The OAI 5G core and RAN and the OpenMCX system take the system
+The MC client is OpenMCS's Linux client in the nr-UE. The OAI 5G core and RAN and the OpenMCS system take the system
 simulator's place: this is a walk-through, not a conformance test.
 
 The reference capture was made before the reg event subscriptions (TS 24.229 clause 5.1.1.3) and before a fix to the
@@ -22,8 +22,8 @@ answers at log-off. Where today's client sends more or answers differently, the 
 | 5GC | gNB, AMF, SMF, UPF of the OAI 5G core | `192.168.71.128/26` |
 | P-CSCF | Kamailio with `docker/pcscf.cfg` | `192.168.72.140` |
 | SIP core | the S-CSCF and registrar (Kamailio) | `192.168.72.170` |
-| IdMS | OpenMCX IdMS | `HOST_IP:8443` |
-| KMS | OpenMCX KMS | `HOST_IP:8445` |
+| IdMS | OpenMCS IdMS | `HOST_IP:8443` |
+| KMS | OpenMCS KMS | `HOST_IP:8445` |
 | Proxy | home HTTP proxy, forward mode | `HOST_IP:8444` |
 | CMS, GMS | configuration and group management servers, behind the proxy | `cms:8443`, `gms:8443` |
 | MCPTT | MCPTT server (also the CMS and GMS subscription target, see G6) | `192.168.72.176` |
@@ -198,7 +198,7 @@ sequenceDiagram
     participant UE
     participant PX as Proxy
     participant KMS
-    Note over UE,PX: ⚠ G2: the table sends steps 11-14 through the TLS tunnel to the HTTP proxy,<br/>OpenMCX sends them to the KMS directly
+    Note over UE,PX: ⚠ G2: the table sends steps 11-14 through the TLS tunnel to the HTTP proxy,<br/>OpenMCS sends them to the KMS directly
     UE->>KMS: TLS, server name kms (frame 1457)
     UE->>KMS: (11) HTTP POST KMS Initialize with the access token
     KMS->>UE: (12) 200: KMS certificate (KPAK, Z_T, key period)
@@ -300,7 +300,7 @@ sequenceDiagram
 ## Gaps
 
 Each gap is one of:
-- **spec gap**: the specifications leave the detail open or contradict each other; OpenMCX keeps its behaviour and
+- **spec gap**: the specifications leave the detail open or contradict each other; OpenMCS keeps its behaviour and
   reports it ([Known limitations](../../../docs/LIMITATIONS.md));
 - **tutorial**: a choice of this tutorial or its test bed, not of the MC client;
 - **order**: the client does what the test checks, in another order;

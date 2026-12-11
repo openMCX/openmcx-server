@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Peer registration, both sides (peer_registration.hpp). The clauses are those of TS 24.379 clause 9.2.2; TS 24.281

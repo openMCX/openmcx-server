@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MCData server's decisions of src/mcdata/adhoc_security.hpp: the preconfigured group whose GMK protects an ad hoc

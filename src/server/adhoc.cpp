@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Ad hoc group calls and ad hoc group emergency alerts: setup, rejoin, participant list or criteria and their

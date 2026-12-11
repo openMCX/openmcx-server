@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 """AKA-10: the P-CSCF's refusals of requests received over a set go back over that set; run in an IMS AKA UE's network

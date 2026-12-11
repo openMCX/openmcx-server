@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # Lab tooling, no 3GPP behaviour (prototype/resiprocate/PLAN.md phase 4): the server's relay delay of RTP packets in a

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The IPsec ESP security associations of an IMS AKA UE in the Linux kernel (XFRM), written over a raw NETLINK_XFRM

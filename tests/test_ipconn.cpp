@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCData IP connectivity media plane (TS 24.582 clause 13): SDP, GRE-in-UDP

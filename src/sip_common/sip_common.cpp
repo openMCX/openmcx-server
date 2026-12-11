@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The SIP engine's stack-independent helpers (the engine is in src/sip/): ASCII header name comparison, SIP identities, the configuration checks, the Contact target and

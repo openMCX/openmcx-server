@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Diameter data management client and server: the Data-Pull-Request and Data-Pull-Answer carrying the MCPTT user

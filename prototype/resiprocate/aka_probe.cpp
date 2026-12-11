@@ -1,11 +1,11 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Prototype (not part of any program): IMS AKA over reSIProcate 1.14, against the lab's P-CSCF (Kamailio with
 // ims_ipsec_pcscf) and HSS, in the TCP and UDP cases of TS 33.203 clause 7.1. The requests are written as text and
 // sent through reSIProcate's transaction layer (as src/sip/ims_aka.cpp sends them through pjsip's); the ISIM, the
-// digest, the sec-agree mechanisms and the ESP keys are OpenMCX's (include/mcx/ims_aka.hpp), the SAs its XFRM code
+// digest, the sec-agree mechanisms and the ESP keys are OpenMCS's (include/mcx/ims_aka.hpp), the SAs its XFRM code
 // (include/mcx/xfrm.hpp). What reSIProcate has to provide is the transport behaviour of the pjproject patches
 // (dependencies/pjproject):
 //   - TCP (0001): requests on a TCP connection from port_uc to port_ps: a TCP transport on port_uc in reSIProcate's

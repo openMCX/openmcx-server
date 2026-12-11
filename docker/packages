@@ -5,7 +5,7 @@
 # Parts: dev, dev-autotools, dev-openh264, runtime, mcptt (also MCVideo), mcdata, common, http-proxy, user-db,
 # kamailio (the SIP core's run-time libraries and nc for its health check), kamailio-dev (the build libraries of the
 # SIP core's IMS modules that dev lacks). libsrtp is not among them: docker/Dockerfile.dev builds it from source with
-# OpenMCX's patch (dependencies/libsrtp) and links it statically.
+# OpenMCS's patch (dependencies/libsrtp) and links it statically.
 set -eu
 release=$1
 part=$2

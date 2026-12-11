@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // IMS AKA in the UE (include/mcx/ims_aka.hpp): the software ISIM around hostap's MILENAGE, its sequence numbers

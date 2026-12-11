@@ -1,7 +1,7 @@
 # Migrating the SIP engine from pjproject to reSIProcate
 
-Why: pjproject is GPL-2.0-or-later and statically linked into every OpenMCX program (the MCPTT, MCVideo and MCData
-servers, mcx-keytool, the Linux client and the dispatcher), which blocks selling OpenMCX under a commercial licence.
+Why: pjproject is GPL-2.0-or-later and statically linked into every OpenMCS program (the MCPTT, MCVideo and MCData
+servers, mcx-keytool, the Linux client and the dispatcher), which blocks selling OpenMCS under a commercial licence.
 reSIProcate is under the Vovida licence (BSD-style). The prototype (`README.md` here) showed that it covers what the
 engine needs.
 
@@ -24,16 +24,16 @@ rolled back until pjproject is removed.
 | # | Phase | Work | Done when | Estimate |
 |---|---|---|---|---|
 | 0 | Prototype (done) | One event loop, 100rel, session timers, subscriptions, IMS AKA over TCP; reSIProcate patch 0001 (NOTIFY before its 200) | Probes pass on loopback and against the AKA lab | done |
-| 1 | Remaining risks | IMS AKA over UDP (send from port_uc, Via port_us, requests of 1300 bytes or more over TCP); requests of the P-CSCF to port_us with responses from port_uc; re-registration with the switch to the new set of SAs; TLS with OpenMCX's cipher profile; multipart bodies (MIKEY and XML) | Probes pass in the `aka-udp` and `tls_profile_check` labs | 1 to 2 weeks |
+| 1 | Remaining risks | IMS AKA over UDP (send from port_uc, Via port_us, requests of 1300 bytes or more over TCP); requests of the P-CSCF to port_us with responses from port_uc; re-registration with the switch to the new set of SAs; TLS with OpenMCS's cipher profile; multipart bodies (MIKEY and XML) | Probes pass in the `aka-udp` and `tls_profile_check` labs | 1 to 2 weeks |
 | 2 | Foundations | reSIProcate in `docker/Dockerfile.dev` (`dependencies/resiprocate/build.sh` with its patches); the CMake switch | The development image builds both | 1 week |
 | 3a | Engine core | start, stop, poll; UDP, TCP and TLS transports; requests and responses outside dialogs; message and body conversion; the body protection filters; deferred responses | The core cases of `test_sip` pass with `resip` | 1 to 2 weeks |
 | 3b | Registration | Digest; the port of `src/sip/ims_aka.cpp` (about 1,200 lines: only its pjsip transport hooks change) | `test_ims_aka_sip`, the `aka` and `aka-udp` labs pass | 1 to 2 weeks |
 | 3c | Dialogs | INVITE as caller and callee, answer, re-INVITE and UPDATE, 100rel, session timers, BYE, `dialog_identifiers` | The call scenarios pass | 1 to 2 weeks |
 | 3d | Subscriptions and the rest | subscribe, notify, `subscription_count`, refer, publish | All C++ tests pass on both | 1 week |
 | 4 | One event loop | The engine takes media and floor control sockets into its epoll; the server and client loops drop the 5 ms SIP poll | Wire captures show relay delay near 0.1 ms (today a median of 2.75 ms) | 1 week |
-| 5 | ICE without pjnath (done) | OpenMCX's own ICE agent: host candidates, STUN binding checks, nomination | `test_ice`, `test_ice_sdp` and the pre-established session labs pass | 1 to 2 weeks |
+| 5 | ICE without pjnath (done) | OpenMCS's own ICE agent: host candidates, STUN binding checks, nomination | `test_ice`, `test_ice_sdp` and the pre-established session labs pass | 1 to 2 weeks |
 | 6 | Verification (done) | The full IP regression (no RAN labs) over TCP and TLS on both; the MCPTT, MCData and MCVideo conformance suites; a client on one and a server on the other; a soak run; call setup time and CPU | No new failures compared with pjproject | 2 weeks |
-| 7 | Switch and remove (done) | `resip` the default; pjproject removed from the development images, `dependencies/lock.json`, `dependencies/pjproject` and the NOTICE files of both repositories; the binaries checked for pjsip symbols; the licence scan repeated | No GPL code linked into any OpenMCX program | 1 week |
+| 7 | Switch and remove (done) | `resip` the default; pjproject removed from the development images, `dependencies/lock.json`, `dependencies/pjproject` and the NOTICE files of both repositories; the binaries checked for pjsip symbols; the licence scan repeated | No GPL code linked into any OpenMCS program | 1 week |
 
 In all, about 11 to 15 weeks, mostly phases 3 and 6.
 
@@ -45,8 +45,8 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
    re-INVITEs, a Contact per answer and pinned route sets; under DUM each would be a rewrite of messages DUM built.
    Requests are written as text as the rest of the engine's are, so the outgoing protection and the IMS AKA hop
    apply to every one. DUM is no longer linked by the engine (the prototype's probe still uses it).
-2. **Patch 0001 stays OpenMCX's** (decided 2026-11-22: not proposed upstream). reSIProcate is kept in OpenMCX's fork
-   (github.com/openMCX/resiprocate, decided 2026-11-22): the release with OpenMCX's commits on `openmcx-1.14`, pinned by
+2. **Patch 0001 stays OpenMCS's** (decided 2026-11-22: not proposed upstream). reSIProcate is kept in OpenMCS's fork
+   (github.com/openMCS/resiprocate, decided 2026-11-22): the release with OpenMCS's commits on `openmcx-1.14`, pinned by
    tag (`dependencies/resiprocate/README.md`); a new upstream release gets a new branch with the commits cherry-picked. With decision 1 it only matters to the prototype's DUM probe; it can go
    once the engine's subscriptions (phase 3d) replace that probe's coverage.
 3. **The event loop (phase 4) within this project**: the main performance gain, but it changes the server and client
@@ -56,7 +56,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
 
 - DUM answers some requests by itself (the prototype found its 481 to a NOTIFY before the 200); the conformance
   suites are what finds the others.
-- One main maintainer upstream (217 of 299 commits in the last year); the licence lets OpenMCX carry fixes itself.
+- One main maintainer upstream (217 of 299 commits in the last year); the licence lets OpenMCS carry fixes itself.
 - IMS AKA over UDP is the last transport behaviour without a known reSIProcate equivalent: phase 1 takes it first.
 
 ## Progress
@@ -145,7 +145,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
   one is readable. On reSIProcate they form an epoll set of their own (kept by descriptor and inode, since a closed
   descriptor leaves the set and its number comes back), itself one item of the stack's poll group; pjsip waits as
   before. The MCPTT/MCVideo server passes the sockets of its legs, relays and pre-established sessions, the client
-  (openmcx-client branch `resiprocate-prototype`) its floor control, audio, live audio and video, MCVideo, multicast,
+  (openmcs-client branch `resiprocate-prototype`) its floor control, audio, live audio and video, MCVideo, multicast,
   MBMS, pre-established and IP connectivity sockets; the MCData server, whose media plane is MSRP in its tick, keeps
   its loop. Both images take `--build-arg MCX_SIP_STACK=resip` (on `openmcx-dev:0.4-resip`).
   - Measured (`prototype/resiprocate/relay_delay.py` on the server's capture of the `smoke` lab, 692 relayed RTP
@@ -165,7 +165,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
     a, b`, RFC 3261 section 7.3.1). `tests/integration/verify_mcdata_sds.py` now reads list header fields value by
     value; the other wire verifiers may need the same (phase 6).
   - Seen once: `sip_tcp` failed under load during an image build (quiet output, not reproduced in 12 runs since).
-- Phase 5, done (2026-11-23): OpenMCX's own ICE agent (`src/media/ice.cpp`, the interface of `include/mcx/ice.hpp`
+- Phase 5, done (2026-11-23): OpenMCS's own ICE agent (`src/media/ice.cpp`, the interface of `include/mcx/ice.hpp`
   unchanged) on its own STUN messages (`src/media/stun.cpp`: Binding requests, responses and indications,
   MESSAGE-INTEGRITY, FINGERPRINT, XOR-MAPPED-ADDRESS); no pjnath in either build.
   - The agent: host candidates, a check list per stream with the frozen and waiting states, paced and triggered
@@ -194,7 +194,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
   - engine (`1695c88`): the response to this side's CANCEL (it has the INVITE's transaction identifier) was taken for
     the INVITE's final response; the advertised Via sent-by host was replaced by the stack's address (hostnames now
     kept, also on the stack's own CANCEL and failure ACK).
-  - client (openmcx-client `0d97581`): after log-off and log-on, Kamailio's first reg NOTIFY still lists the binding
+  - client (openmcs-client `0d97581`): after log-off and log-on, Kamailio's first reg NOTIFY still lists the binding
     the log-off removed, under the same REGISTER Call-ID; the client took it for its own and stayed deregistered
     (bootstrap-recovery BR-04). A contact whose cseq is below the current REGISTER's is stale (RFC 3680 section 5.1).
     reSIProcate exposed it by subscribing 1 ms after the 200, pjsip 75 ms.
@@ -232,7 +232,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
   - Not changed: the wire verifiers' exact P-Preferred-Service compares (`verify_mcdata_media.py`,
     `verify_mcdata_fd.py`): one ICSI per request on both engines, and the regression passes.
 - Phase 7, done (2026-11-23): reSIProcate is the only SIP engine. pjproject is gone from both repositories and every
-  image; no OpenMCX program links GPL code.
+  image; no OpenMCS program links GPL code.
   - The reSIProcate engine moved from `src/sip_resip/` to `src/sip/` (the pjsip engine removed), `MCX_SIP_STACK`
     removed, reSIProcate required by CMake. Removed with it: `dependencies/pjproject`, its `dependencies/lock.json`
     entry, `test_ice_interop` and the pjnath test peer, the pjproject build of `docker/Dockerfile.dev` and
@@ -242,7 +242,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
   - Found: the reSIProcate engine wrote none of the `SIP <-` / `SIP ->` debug lines of docs/USAGE.md. They are back
     (`src/sip/lifecycle.cpp`, a transport message logging handler, headers and peer but no body), tested in
     `test_sip`.
-  - Found: the CentOS images lacked OpenMCX's LICENSE and NOTICE, the hostap README, and the licences of the libraries
+  - Found: the CentOS images lacked OpenMCS's LICENSE and NOTICE, the hostap README, and the licences of the libraries
     copied in (OpenH264, freeDiameter, opencore-amrwb, vo-amrwbenc, libidn); all are now copied.
   - Symbols: none of the 8 programs of the 7 Ubuntu images has a pjproject symbol or string; nor the CentOS MCPTT
     server. The dispatcher image (`openmcx-dispatcher:p7` on `openmcx-client:p7`): its Go program is static, with
@@ -269,7 +269,7 @@ In all, about 11 to 15 weeks, mostly phases 3 and 6.
     moved, its recording a 20 ms frame shorter, which the final comparison of client-c's and client-d's speech
     (warm-up bursts included, where the listeners join "while it goes on") catches. The ICE agent is not created in
     this lab.
-  - The miss found and fixed (openmcx-client, "Client loop: floor control packets again before the speech"): the
+  - The miss found and fixed (openmcs-client, "Client loop: floor control packets again before the speech"): the
     lost packet is the talk burst's first, sent by unicast. Each pass of the client loop serves the floor control
     socket, then the MBMS subchannels (where a listener joins on Map Group To Bearer and sends a SIP request), then
     the speech. A Floor Taken that arrived during the subchannel work waited for the next pass, and the speech packet

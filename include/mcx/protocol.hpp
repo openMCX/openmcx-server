@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The SIP bodies of the MC services: the MCPTT and MCVideo service information (mcptt-info, mcvideo-info), location,

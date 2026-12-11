@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // MCData message store: subscriptions and notifications (TS 24.282 clauses 21.2.12A to 21.2.14A and 21.2.16;
@@ -181,7 +181,7 @@ func (svc *service) notifyLocked(box *storeBox) {
 	go svc.deliverEvents(box)
 }
 
-// OpenMCX: a notification is tried deliveryAttempts times, waiting one, two, ... deliveryRetryDelay in between.
+// OpenMCS: a notification is tried deliveryAttempts times, waiting one, two, ... deliveryRetryDelay in between.
 const (
 	deliveryAttempts   = 5
 	deliveryRetryDelay = 500 * time.Millisecond

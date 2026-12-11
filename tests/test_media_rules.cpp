@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MCData server's decisions of src/mcdata/media_rules.hpp: a service authorisation that uploads a new CSK is not

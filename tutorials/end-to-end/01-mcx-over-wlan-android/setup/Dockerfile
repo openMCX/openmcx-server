@@ -1,5 +1,5 @@
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 # The tutorial's setup image: it writes a new system's configuration (CA and certificates, users, servers, MCX Admin)
@@ -28,5 +28,5 @@ COPY tutorials/end-to-end/01-mcx-over-wlan-android/setup /opt/tutorials
 COPY tutorials/end-to-end/09-keycloak-idms/setup /opt/tutorials-08
 COPY LICENSE NOTICE /usr/share/doc/openmcx/
 LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later" \
-      org.opencontainers.image.source="https://github.com/openMCX/openmcx-server"
+      org.opencontainers.image.source="https://github.com/openMCS/openmcs-server"
 ENTRYPOINT ["python3", "/opt/tutorials/configure.py"]

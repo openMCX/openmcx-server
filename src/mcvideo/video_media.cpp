@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Video media of the MCVideo server: the H.264 video ports of a leg or relay, the video part of a group call's SDP

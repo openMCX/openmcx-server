@@ -1,6 +1,6 @@
 # libsrtp patch
 
-OpenMCX builds libsrtp 2.8.1 from its pinned archive (commit 6ff02afa8d2dc3f2e8896af391d137c1c66ff6fa, tag v2.8.1;
+OpenMCS builds libsrtp 2.8.1 from its pinned archive (commit 6ff02afa8d2dc3f2e8896af391d137c1c66ff6fa, tag v2.8.1;
 archive SHA-256 `1ef3e6315e0ea3cd05f4980c8b5f7a9df369e3d586f5e0616e6cc4c778401d4c`, dependencies/lock.json) as a
 static library in /usr/local, in place of the distribution's package, and applies this patch in docker/Dockerfile.dev
 and docker/Dockerfile.centos after checking it against its SHA-256:
@@ -15,7 +15,7 @@ and docker/Dockerfile.centos after checking it against its SHA-256:
   The patch defines `SRTP_OPENMCX_SRTCP_INDEX_ZERO` in srtp.h; the unit test tests/test_srtcp_index.cpp checks the
   first two indices with it (skipped without the patch).
 
-OpenMCX also relies on srtp_update_stream() of libsrtp 2.8.1 unchanged: for an ssrc_specific stream it replaces the
+OpenMCS also relies on srtp_update_stream() of libsrtp 2.8.1 unchanged: for an ssrc_specific stream it replaces the
 master key and restores the stream's SRTCP replay database (rtcp_rdb) and extended RTP index (rtp_rdbx.index), so a
 floor or transmission control stream that goes on under a new CSK keeps its SRTCP index and replay window (RFC 3711
 section 3.4: "after a re-key, the SRTCP index MUST NOT be reset to zero again"; src/security/security.cpp
@@ -25,4 +25,4 @@ libsrtp's own reference test srtp_driver ("srtp_protect and srtp_unprotect again
 SRTCP index of 1 in its reference ciphertext and fails with the patch; the image builds do not run libsrtp's tests.
 
 libsrtp and the patch are under libsrtp's licence (BSD-3-Clause, LICENSE in the archive); the changed lines carry
-the notice "Modified by OpenMCX, 2026-10-25 (the first SRTCP index is zero)".
+the notice "Modified by OpenMCS, 2026-10-25 (the first SRTCP index is zero)".

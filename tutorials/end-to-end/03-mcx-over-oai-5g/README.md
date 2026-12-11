@@ -7,13 +7,13 @@ mission-critical voice: the core sets up a dedicated QoS flow (**5QI 65**) for t
 [Tutorial 8](../08-ims-aka-over-oai-5g/README.md) runs the same network with an MC client that registers with **IMS
 AKA** through a P-CSCF, and walks through test 5.1 of TS 37.579-2.
 
-<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 3: the phones reach the OpenMCX system over the Wi-Fi; the dispatcher runs inside the nr-UE and reaches it over the rfsim radio, the gNB, the UPF (N3, N6) of the OAI 5G core; the MCPTT server asks the PCF for MCPTT QoS over N5"></p>
+<p align="center"><img src="images/architecture.svg" width="900" alt="Tutorial 3: the phones reach the OpenMCS system over the Wi-Fi; the dispatcher runs inside the nr-UE and reaches it over the rfsim radio, the gNB, the UPF (N3, N6) of the OAI 5G core; the MCPTT server asks the PCF for MCPTT QoS over N5"></p>
 
 The phones reach the system on the Wi-Fi as in tutorial 1; their calls get no 5G QoS (they are not on 5G). The MCPTT
 server asks for QoS only for call legs of UEs in the 5G pool (12.1.1.0/24).
 
 The 5G addresses: the 5G core's functions (AMF, SMF, PCF, ...) and the gNB run on `192.168.71.128/26`; the data
-network (N6) is `192.168.72.128/26`, with the UPF's N6 address `192.168.72.134` and the OpenMCX servers; the UE gets
+network (N6) is `192.168.72.128/26`, with the UPF's N6 address `192.168.72.134` and the OpenMCS servers; the UE gets
 its address from the pool `12.1.1.0/24` (the dispatcher's UE: `12.1.1.2`).
 
 ## What you need
@@ -31,13 +31,13 @@ its address from the pool `12.1.1.0/24` (the dispatcher's UE: `12.1.1.2`).
 
   The OAI 5G core is under the Collaborative Standards Software License v1.0: its patent license covers study,
   testing and research only ([`oai/cn5g/NOTICE`](oai/cn5g/NOTICE)).
-- **Two Android phones** on the same Wi-Fi as in tutorial 1, with the OpenMCX app from the `develop` build
-  ([`android/apk/openmcx-client-develop.apk`](https://github.com/openMCX/openmcx-client/tree/main/android/apk)): the
+- **Two Android phones** on the same Wi-Fi as in tutorial 1, with the OpenMCS app from the `develop` build
+  ([`android/apk/openmcx-client-develop.apk`](https://github.com/openMCS/openmcs-client/tree/main/android/apk)): the
   servers of the `develop` images check the scopes of the access token, which the app of release 1.0.0 does not ask for.
-- Nothing to compile: the tutorial uses **prebuilt images from Docker Hub**, OpenMCX's `develop` images
-  (`openmcx/openmcx-*:develop`, the main branch) and OAI's. To build the OpenMCX
+- Nothing to compile: the tutorial uses **prebuilt images from Docker Hub**, OpenMCS's `develop` images
+  (`openmcx/openmcx-*:develop`, the main branch) and OAI's. To build the OpenMCS
   images yourself, see [tutorial 1's Images](../01-mcx-over-wlan-android/README.md#images) and [Building
-  OpenMCX](../../../docs/BUILD.md); for the three OAI images, [`oai/cn5g/`](oai/cn5g/README.md).
+  OpenMCS](../../../docs/BUILD.md); for the three OAI images, [`oai/cn5g/`](oai/cn5g/README.md).
 
 ## 1. Set the computer's address
 
@@ -87,7 +87,7 @@ docker compose -f docker-compose-5g-mcx.yaml up -d
 docker compose -f docker-compose-5g-mcx.yaml ps --format 'table {{.Name}}\t{{.Status}}'
 ```
 
-After about two minutes all 30 services are `(healthy)`: the OpenMCX system, the 5G core, the gNB, the nr-UE,
+After about two minutes all 30 services are `(healthy)`: the OpenMCS system, the 5G core, the gNB, the nr-UE,
 `ue-route` and the dispatcher. `openmcx-ue-route` shows the UE's address:
 
 ```bash
@@ -156,7 +156,7 @@ call from the dispatcher with PTT, Bob talking back, the hang-up, and the phones
 compressed file directly. The frame numbers below are those of the reference.
 
 It was captured on the two Docker networks, the 5G core's (`192.168.71.128/26`: N2, N3, N4, SBI and N5) and N6 with
-the OpenMCX system (`192.168.72.128/26`), and reduced by port so that every TCP segment of a kept stream stays:
+the OpenMCS system (`192.168.72.128/26`), and reduced by port so that every TCP segment of a kept stream stays:
 
 - NGAP and NAS-5GS (SCTP), PFCP, GTP-U (with IP fragments), the SBI of the core functions and N5 (HTTP/2 on 8080; the
   NRF's registrations and heartbeats are left out);
@@ -164,7 +164,7 @@ the OpenMCX system (`192.168.72.128/26`), and reduced by port so that every TCP 
   block), so Wireshark shows the SIP messages without further setup;
 - every UDP flow (speech and floor control) and ICMP.
 
-The databases, DNS, the encrypted HTTPS between the OpenMCX services and the simulated radio between the gNB and the
+The databases, DNS, the encrypted HTTPS between the OpenMCS services and the simulated radio between the gNB and the
 UE (rfsimulator, TCP 4043) are left out.
 
 The UE's packets appear more than once: inside GTP-U on N3 between the gNB (`192.168.71.140`) and the UPF
@@ -229,7 +229,7 @@ included; then run `sudo ./host-network.sh add` again (step 3): its route goes w
 
 ## How it is put together
 
-- **Three compose files**: `docker-compose-5g-core.yaml` has tutorial 1's OpenMCX services, unchanged, on the 5G core's
+- **Three compose files**: `docker-compose-5g-core.yaml` has tutorial 1's OpenMCS services, unchanged, on the 5G core's
   **N6 network** (`openmcx-5g-n6`, 192.168.72.128/26) and the OAI 5G core on the **core network** (`openmcx-5g-core`,
   192.168.71.128/26); [tutorial 5](../05-mcx-over-srsran-5g/README.md) uses it too. `docker-compose-5g-mcx.yaml`
   includes it, with tutorial 3's change to its setup (`docker-compose-5g-core-aka.yaml`: the IMS AKA user), and adds the
@@ -257,7 +257,7 @@ included; then run `sudo ./host-network.sh add` again (step 3): its route goes w
 - **The dispatcher** is the image and settings of tutorial 2, with its address the UE's. The UE's address can change
   when the UE or the core restarts; the dispatcher then updates its activated accounts at start.
 - **Routing**: the UPF sends a UE's packets for `HOST_IP` out of the core network (its default route), so they reach
-  this computer from another Docker network than the OpenMCX system's and Docker's NAT keeps the UE's address (the
+  this computer from another Docker network than the OpenMCS system's and Docker's NAT keeps the UE's address (the
   SIP core checks that the SDP address is the sender's). The replies come back through `host-network.sh`'s route and
   leave from `HOST_IP`.
 - **The phones** are not on 5G: their legs are outside the UE pool and get no app session.

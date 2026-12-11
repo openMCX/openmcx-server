@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The IPsec ESP security associations of an IMS AKA UE in the kernel (mcx::xfrm): without CAP_NET_ADMIN the clear

@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Media security: MIKEY key derivation of the SRTP and SRTCP master keys from the GMK, PCK and CSK, and SRTP and

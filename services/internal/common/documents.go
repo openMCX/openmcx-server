@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // HTTP routes of the GMS and the CMS: group documents addressed by group ID, user profile documents, the bearer

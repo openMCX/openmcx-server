@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The identity-based primitives of MIKEY-SAKKE on OpenSSL (src/security/ibe.hpp): the known-answer tests of

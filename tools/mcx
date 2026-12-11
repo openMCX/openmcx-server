@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# OpenMCX Licence Information : AGPL-3.0-or-later
+# OpenMCS Licence Information : AGPL-3.0-or-later
 #
 
 set -euo pipefail
@@ -16,11 +16,11 @@ case "${1:-help}" in
     docker build -t openmcx-kamailio:6.1.4-14 -f docker/Dockerfile.kamailio .
     docker build -t openmcx-sipdb:8.0-1 -f docker/Dockerfile.sipdb .
     docker build -t openmcx:0.1 -f docker/Dockerfile .
-    # mcx-client lives in the openmcx-client repository (directory linux/), checked out beside this one.
-    if [ -x "${MCX_CLIENT_DIR:-$MCX_ROOT/../openmcx-client/linux}/tools/build-image" ]; then
-      "${MCX_CLIENT_DIR:-$MCX_ROOT/../openmcx-client/linux}/tools/build-image" -t openmcx-client:0.1 --server "$MCX_ROOT"
+    # mcx-client lives in the openmcs-client repository (directory linux/), checked out beside this one.
+    if [ -x "${MCX_CLIENT_DIR:-$MCX_ROOT/../openmcs-client/linux}/tools/build-image" ]; then
+      "${MCX_CLIENT_DIR:-$MCX_ROOT/../openmcs-client/linux}/tools/build-image" -t openmcx-client:0.1 --server "$MCX_ROOT"
     else
-      echo 'openmcx-client:0.1 not built: check out openmcx-client beside this repository' >&2
+      echo 'openmcx-client:0.1 not built: check out openmcs-client beside this repository' >&2
     fi
     ;;
   up)

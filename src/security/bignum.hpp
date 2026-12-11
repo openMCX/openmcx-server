@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Owned OpenSSL big numbers and elliptic curve objects for the identity-based cryptography of MIKEY-SAKKE (ECCSI and

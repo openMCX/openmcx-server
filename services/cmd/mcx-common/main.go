@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // mcx-common runs one common service role (IdMS, GMS, CMS, LMS, KMS, MCData content server, message store or

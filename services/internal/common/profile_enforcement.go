@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The MCPTT user profile document an authorised CMC has uploaded (TS 24.484 clause 6.3.4.3) is the user's profile:

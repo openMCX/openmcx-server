@@ -1,10 +1,10 @@
 # reSIProcate as the SIP stack: prototype
 
-A prototype, not part of any program: does reSIProcate 1.14 (Vovida licence, BSD-style) cover what OpenMCX's SIP
-engine (`src/sip/`, today on pjproject, GPL-2.0-or-later) needs, inside one OpenMCX-owned event loop?
+A prototype, not part of any program: does reSIProcate 1.14 (Vovida licence, BSD-style) cover what OpenMCS's SIP
+engine (`src/sip/`, today on pjproject, GPL-2.0-or-later) needs, inside one OpenMCS-owned event loop?
 
 `resip_probe.cpp` runs two user agents, alice and bob, on loopback TCP in one process and one epoll poll group
-(`resip::FdPollGrp`, given to both `SipStack`s), with an OpenMCX-style UDP media socket registered in the same poll
+(`resip::FdPollGrp`, given to both `SipStack`s), with an OpenMCS-style UDP media socket registered in the same poll
 group. It checks:
 
 | Check | Specification | Result |
@@ -32,7 +32,7 @@ group. It checks:
   refuses any NOTIFY with a To tag for which no dialog exists yet), and the notifier then ends the subscription. On TCP
   this happens when the NOTIFY comes on a connection of the notifier's while the 200 comes on the subscriber's: it was
   first seen in a `--refresh` run. The probe forces that order (bob sends the 200 only after alice answered the
-  NOTIFY): the unpatched library fails, OpenMCX's commit on its reSIProcate fork (`dependencies/resiprocate/README.md`)
+  NOTIFY): the unpatched library fails, OpenMCS's commit on its reSIProcate fork (`dependencies/resiprocate/README.md`)
   lets the NOTIFY create the dialog when its dialog set sent the SUBSCRIBE (or REFER), which DUM's `Dialog` already
   supports. Kept in the fork, not proposed upstream (PLAN.md decision 2).
 - **API notes for the port.** reSIProcate parses message contents lazily from the buffer it was given (keep SDP text
@@ -45,7 +45,7 @@ group. It checks:
 `aka_probe.cpp` registers the lab's `sip:aka-probe@mcx.test` subscriber (its own ISIM, provisioned in the HSS)
 through the lab's Kamailio P-CSCF (`ims_ipsec_pcscf`), in the TCP and the UDP case of TS 33.203 clause 7.1. The
 requests are written as text and sent through reSIProcate's transaction layer; the ISIM, digest, sec-agree
-mechanisms and ESP keys are OpenMCX's `include/mcx/ims_aka.hpp`, the SAs its `include/mcx/xfrm.hpp`.
+mechanisms and ESP keys are OpenMCS's `include/mcx/ims_aka.hpp`, the SAs its `include/mcx/xfrm.hpp`.
 `run-aka-probe.sh ... tcp|udp` builds it, prepares and starts the lab (`udp`: as the regression's `aka-udp` lab),
 runs the probe in a container with CAP_NET_ADMIN, and tears the lab down (about 90 s).
 
@@ -80,7 +80,7 @@ Findings:
   MESSAGE to the own identity), so a large request from the P-CSCF over TCP to port_us in the UDP case is not
   exercised; the TCP case shows the P-CSCF's requests on its connection to port_us.
 
-## SIP over TLS with OpenMCX's TLS profile
+## SIP over TLS with OpenMCS's TLS profile
 
 `tls_probe.cpp` runs a TLS listener and a TLS client on reSIProcate with the profile of `include/mcx/tls_profile.hpp`
 (TS 33.210 clause 6.2), as `src/sip/lifecycle.cpp` sets it on pjsip: `ProfileSecurity` applies TLS 1.2 to 1.3, the

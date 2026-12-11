@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // The IPsec ESP security associations and security policies of an IMS AKA UE in the Linux kernel (XFRM), written as
@@ -307,7 +307,7 @@ void Xfrm::add(const SecurityAssociation &sa) {
     throw;
   }
 
-  // OpenMCX, not TS 33.203: the SA and its keys at log level debug, so that a capture of the protected SIP signalling
+  // OpenMCS, not TS 33.203: the SA and its keys at log level debug, so that a capture of the protected SIP signalling
   // can be decrypted (Wireshark's ESP SA table), like the TLS key log of the digest clients.
   if (log_level() == LogLevel::debug) {
     char spi[16];

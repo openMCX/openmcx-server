@@ -1,5 +1,5 @@
 //
-// OpenMCX Licence Information : AGPL-3.0-or-later
+// OpenMCS Licence Information : AGPL-3.0-or-later
 //
 
 // Tests of the TS 33.210 clause 6.2 TLS profile (tls_profile.go): a profiled server accepts TLS 1.3 and TLS 1.2 with
