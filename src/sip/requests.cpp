@@ -271,8 +271,24 @@ bool SipEngine::Impl::retry_with_credentials(const resip::SipMessage &challenge,
   cseq.sequence() = cseq.sequence() + 1;
   request->header(resip::h_Vias).front().param(resip::p_branch).reset(resip::Data(random_hex(12)));
   try {
+    // RFC 7616 section 3.4: the nonce count is "the count of the number of requests (including the current request)
+    // that the client has sent with the nonce value in this request", so each nonce has its own, from 00000001. One
+    // count for every nonce grew with each challenged request; a proxy checking it (Kamailio's nonce_count, whose
+    // counts stop at 255) then challenged every request again and the retry failed with 407. The nonce the stack
+    // answers is learnt on a copy first.
+    resip::SipMessage probe(*request);
+    unsigned zero = 0;
+    resip::Helper::addAuthorization(probe, challenge, resip::Data(config.username), resip::Data(config.password),
+                                    resip::Data(random_hex(8)), zero);
+    std::string nonce;
+    for (const auto *headers : {probe.exists(resip::h_Authorizations) ? &probe.header(resip::h_Authorizations) : nullptr,
+                                probe.exists(resip::h_ProxyAuthorizations) ? &probe.header(resip::h_ProxyAuthorizations)
+                                                                           : nullptr})
+      if (headers && !headers->empty() && headers->back().exists(resip::p_nonce))
+        nonce = headers->back().param(resip::p_nonce).c_str();
+    if (nonce_counts.size() >= max_nonce_counts && !nonce_counts.contains(nonce)) nonce_counts.clear();
     resip::Helper::addAuthorization(*request, challenge, resip::Data(config.username), resip::Data(config.password),
-                                    resip::Data(random_hex(8)), nonce_count);
+                                    resip::Data(random_hex(8)), nonce_counts[nonce]);
   } catch (const std::exception &error) {
     report_error(std::string("SIP digest authentication: ") + error.what());
     return false;
