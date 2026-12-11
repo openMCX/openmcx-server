@@ -15,11 +15,11 @@ import (
 // (include/mcx/banner.hpp); stdout stays free for the program's output.
 func PrintBanner(program string) {
 	fmt.Fprint(os.Stderr, `
-  ___                   __  __  ______  __
- / _ \ _ __   ___ _ __ |  \/  |/ ___\ \/ /
-| | | | '_ \ / _ \ '_ \| |\/| | |    \  /
-| |_| | |_) |  __/ | | | |  | | |___ /  \
- \___/| .__/ \___|_| |_|_|  |_|\____/_/\_\
+  ___                   __  __  ____ ____
+ / _ \ _ __   ___ _ __ |  \/  |/ ___/ ___|
+| | | | '_ \ / _ \ '_ \| |\/| | |   \___ \
+| |_| | |_) |  __/ | | | |  | | |___ ___) |
+ \___/| .__/ \___|_| |_|_|  |_|\____|____/
       |_|
 `)
 	fmt.Fprintf(os.Stderr, "  3GPP Release 19 %s - MCX Services\n\n", program)
