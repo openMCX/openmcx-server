@@ -404,8 +404,10 @@ struct SipEngine::Impl {
     bool udp = false;
   };
   std::map<std::string, TransactionEnd> transactions;
-  // RFC 2617 section 3.2.2: the nonce count of the digest responses.
-  unsigned nonce_count = 0;
+  // RFC 7616 section 3.4 (RFC 2617 section 3.2.2): the nonce count of the digest responses, per nonce answered (each
+  // challenge brings a fresh one; forgotten all at once past a bound, a forgotten nonce being one no longer offered).
+  std::map<std::string, unsigned> nonce_counts;
+  static constexpr std::size_t max_nonce_counts = 256;
 };
 
 namespace resip_engine {

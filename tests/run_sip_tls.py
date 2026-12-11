@@ -85,7 +85,7 @@ def digest_values(header):
 
 
 # ------------------------------------------------------------------------------
-def check_digest(header, method, username, password, realm, nonce, algorithm='MD5'):
+def check_digest(header, method, username, password, realm, nonce, algorithm='MD5', nonce_counts=None):
     """RFC 7616 section 3.4.1 (RFC 2617 section 3.2.2.1): the response of credentials with qop auth (or without qop),
     made with the algorithm of the challenge answered. Returns the Authentication-Info value with the response digest
     of RFC 7616 section 3.5 (rspauth: A2 is ":" request-uri), or None without qop."""
@@ -100,6 +100,10 @@ def check_digest(header, method, username, password, realm, nonce, algorithm='MD
     else:
         expected = digest(':'.join([ha1, nonce, ha2]))
     assert hmac.compare_digest(values['response'], expected), 'digest response is incorrect: ' + header
+    if nonce_counts is not None:
+        # RFC 7616 section 3.4: each nonce's own count, from 00000001, one more with each request sent with it.
+        nonce_counts[nonce] = nonce_counts.get(nonce, 0) + 1
+        assert values['nc'] == f'{nonce_counts[nonce]:08x}', f'nonce count {values["nc"]} for nonce {nonce}: ' + header
     if values.get('qop') != 'auth':
         return None
     rspauth = digest(':'.join([ha1, nonce, values['nc'], values['cnonce'], 'auth', digest(':' + values['uri'])]))
@@ -121,6 +125,7 @@ def run_register_digest(binary, directory, env):
     listener.listen(4)
     username, password = 'registering-user', 'registering-test-password'
     realm, nonce = 'openmcx-register-test', 'register-nonce-1'
+    counts = {}  # the nonce counts seen, per nonce
     role_env = env.copy()
     role_env['OPENMCX_SIP_TEST_ROLE'] = 'register-digest'
     process = subprocess.Popen([binary], env=role_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -175,7 +180,7 @@ def run_register_digest(binary, directory, env):
                     continue
                 assert len(fields['authorization']) == 1, 'one challenge is answered'
                 info = check_digest(fields['authorization'][0], 'REGISTER', username, password, realm, nonce + '-256',
-                                    'SHA-256')
+                                    'SHA-256', counts)
                 assert info, 'the response uses qop auth when offered'
                 if expires == 0:
                     assert expect_removal, 'removal before the MESSAGE'
@@ -196,7 +201,7 @@ def run_register_digest(binary, directory, env):
                     wire.respond(request, '407 Proxy Authentication Required',
                                  [('Proxy-Authenticate', f'Digest realm="{realm}", nonce="{nonce}", algorithm=MD5, qop="auth"')])
                     continue
-                check_digest(fields['proxy-authorization'][0], 'MESSAGE', username, password, realm, nonce)
+                check_digest(fields['proxy-authorization'][0], 'MESSAGE', username, password, realm, nonce, 'MD5', counts)
                 wire.respond(request, '200 OK')
                 expect_removal = True
             else:
